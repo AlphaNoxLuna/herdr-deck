@@ -142,7 +142,7 @@ export class Agents {
     ]
     return v_flex().id('deck-agents').size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().h(40).flex_none().pl(14).pr(10).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(label(t, 'Agents', '01'))
+        .child(label(t, 'Agents', '02'))
         .child(label(t, String(top.length), undefined, t.dim))
         .child(div().flex_1())
         .child(seg(t, 'group', [{ value: 'status', label: 'Status' }, { value: 'machine', label: 'Machine' }], this.groupBy, (v, cx) => this.setGroup(v, cx), { h: 22, size: 10 })))

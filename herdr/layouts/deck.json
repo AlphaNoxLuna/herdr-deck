@@ -26,12 +26,24 @@
       "children": [
         {
           "id": "deck-left",
-          "type": "block",
+          "type": "column",
           "size": { "px": 288 },
           "min": 220,
           "max": 440,
           "background": "chrome",
-          "content": { "mod": "deck", "props": { "part": "agents" } }
+          "resizable": false,
+          "children": [
+            {
+              "id": "deck-lists",
+              "type": "column",
+              "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+              "children": [
+                { "id": "deck-spaces", "type": "block", "size": { "weight": 1 }, "min": 96, "content": { "mod": "deck", "props": { "part": "spaces" } } },
+                { "id": "deck-agents", "type": "block", "size": { "weight": 2 }, "min": 140, "content": { "mod": "deck", "props": { "part": "agents" } } }
+              ]
+            },
+            { "id": "deck-foot", "type": "block", "size": { "px": 40 }, "content": { "mod": "deck", "props": { "part": "foot" } } }
+          ]
         },
         {
           "id": "deck-center",
