@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore, SPACES } from '../store'
-import { LIMITS, PROGRAMS, STATUS_LABEL, type Agent } from '../lib/mock'
+import { ACCOUNTS, MACHINES, PROGRAMS, STATUS_LABEL, type Account, type Agent, type Window } from '../lib/mock'
 import { ago, cls, copyText, duration, kfmt, num } from '../lib/util'
 import { usePersist, useNow, useToast } from './ui'
-import { ctxUsed, ProgramTile } from './AgentsColumn'
+import { ctxUsed, MachineTag, ProgramTile } from './AgentsColumn'
 
 const BUCKET_MIN = 10
 const AUTO_COMPACT = 0.8
@@ -79,30 +79,116 @@ function ContextCard({ a }: { a: Agent }) {
   )
 }
 
-function LimitsCard({ n }: { n: string }) {
-  const now = useNow(1000)
+function WindowMeter({ w, now }: { w: Window; now: number }) {
+  const parts = MACHINES.filter((m) => (w.byMachine[m.id] ?? 0) > 0)
   return (
-    <Card n={n} title="Plan limits" right={<span className="mono dim" style={{ fontSize: 11 }}>all sessions</span>}>
-      <div className="col" style={{ gap: 14 }}>
-        {LIMITS.map((p) => (
-          <div key={p.provider} className="col" style={{ gap: 9 }}>
-            <div className="row">
-              <ProgramTile id={p.program} size={16} />
-              <span style={{ fontWeight: 500 }}>{p.provider}</span>
-              <span className="pill" style={{ height: 18 }}>{p.plan}</span>
+    <div className="meter">
+      <span className="name">{w.label}</span>
+      <span className="val">
+        {w.pct}% <span className="dim">· resets {duration(w.resetsAt - now)}</span>
+      </span>
+      <span className="mbar" title={parts.map((m) => `${m.name} ${w.byMachine[m.id]}%`).join(' · ')}>
+        {parts.map((m) => (
+          <i key={m.id} style={{ width: `${w.byMachine[m.id]}%`, background: m.color }} />
+        ))}
+      </span>
+      {w.pct >= 80 && (
+        <span className="sub" style={{ color: 'var(--warn)' }}>
+          ▲ near the limit
+        </span>
+      )}
+    </div>
+  )
+}
+
+function AccountBlock({ acc, mine, now }: { acc: Account; mine: boolean; now: number }) {
+  const { agents } = useStore()
+  const users = agents.filter((a) => a.account === acc.id)
+  const machines = MACHINES.filter((m) => users.some((a) => a.machine === m.id))
+  return (
+    <div className={cls('acct', mine && 'mine')}>
+      <div className="row">
+        <ProgramTile id={acc.program} size={16} />
+        <span style={{ fontWeight: 500 }}>{acc.provider}</span>
+        <span className="pill" style={{ height: 18 }}>{acc.plan}</span>
+        {mine && <span className="pill working" style={{ height: 18 }}>this agent</span>}
+        <span className="grow" />
+        {machines.map((m) => (
+          <MachineTag key={m.id} id={m.id} />
+        ))}
+      </div>
+      <div className="who">
+        {acc.identity} · {users.length} agent{users.length === 1 ? '' : 's'}
+        {machines.length > 1 && ` · same login on ${machines.length} machines, counted once`}
+      </div>
+      {acc.kind === 'subscription' ? (
+        <>
+          {acc.windows.map((w) => (
+            <WindowMeter key={w.label} w={w} now={now} />
+          ))}
+          {machines.length > 1 && (
+            <div className="mlegend">
+              {machines.map((m) => (
+                <span key={m.id}>
+                  <i style={{ background: m.color }} />
+                  {m.name}
+                </span>
+              ))}
             </div>
-            {p.items.map((it) => (
-              <div className="meter" key={it.label}>
-                <span className="name">{it.label}</span>
-                <span className="val">
-                  {it.pct}% <span className="dim">· resets {duration(it.resetsAt - now)}</span>
-                </span>
-                <span className={cls('bar', it.pct >= 90 ? 'hot' : it.pct >= 70 && 'warn')}>
-                  <i style={{ width: `${it.pct}%` }} />
-                </span>
-              </div>
+          )}
+        </>
+      ) : (
+        <ApiBlock acc={acc} />
+      )}
+    </div>
+  )
+}
+
+function ApiBlock({ acc }: { acc: Extract<Account, { kind: 'api' }> }) {
+  const budget = acc.budgetMonth
+  return (
+    <>
+      <div className="apigrid">
+        <div>
+          <span className="label">Today</span>
+          <span className="v">${acc.spendToday.toFixed(2)}</span>
+          <span className="d">{kfmt(acc.tokensToday)} tokens</span>
+        </div>
+        <div>
+          <span className="label">This month</span>
+          <span className="v">${acc.spendMonth.toFixed(0)}</span>
+          <span className="d">{budget ? `of $${budget} budget` : 'no budget set'}</span>
+        </div>
+        <div>
+          <span className="label">Rate limit</span>
+          <span className="v">{Math.round(acc.tpmLeft * 100)}%</span>
+          <span className="d">tokens/min left</span>
+        </div>
+      </div>
+      {budget !== null && (
+        <div className="meter">
+          <span className="name">Monthly budget</span>
+          <span className="val">{Math.round((acc.spendMonth / budget) * 100)}%</span>
+          <span className="mbar">
+            {MACHINES.filter((m) => acc.byMachine[m.id]).map((m) => (
+              <i key={m.id} style={{ width: `${(acc.spendMonth / budget) * 100}%`, background: m.color }} />
             ))}
-          </div>
+          </span>
+        </div>
+      )}
+      <div className="note">Pay as you go: no 5h or weekly window. Spend is estimated from token counts × list price.</div>
+    </>
+  )
+}
+
+function AccountsCard({ n, current }: { n: string; current?: Agent }) {
+  const now = useNow(1000)
+  const list = current ? [...ACCOUNTS].sort((a, b) => Number(b.id === current.account) - Number(a.id === current.account)) : ACCOUNTS
+  return (
+    <Card n={n} title="Accounts & limits" right={<span className="mono dim" style={{ fontSize: 11 }}>per login, all machines</span>}>
+      <div className="col" style={{ gap: 14 }}>
+        {list.map((acc) => (
+          <AccountBlock key={acc.id} acc={acc} mine={acc.id === current?.account} now={now} />
         ))}
       </div>
     </Card>
@@ -199,6 +285,7 @@ function ThisAgent({ a }: { a: Agent }) {
   const helpers = agents.filter((x) => x.parent === a.id)
   const maxTool = Math.max(...a.tools.map((t) => t.count))
   const totalTokens = a.tokens.input + a.tokens.output
+  const account = ACCOUNTS.find((x) => x.id === a.account)
   const cacheHit = a.tokens.cacheRead / Math.max(1, a.tokens.cacheRead + a.tokens.input + a.tokens.cacheWrite)
 
   return (
@@ -219,6 +306,14 @@ function ThisAgent({ a }: { a: Agent }) {
             <span className="k">terminal</span>
             <span className="v link" onClick={() => (copyText(a.address), toast(<>Copied <b>{a.address}</b></>))} title="Copy address">
               {a.address}
+            </span>
+            <span className="k">machine</span>
+            <span className="v">
+              <MachineTag id={a.machine} host />
+            </span>
+            <span className="k">account</span>
+            <span className="v">
+              {account?.provider} · {account?.plan} · {account?.identity}
             </span>
             <span className="k">space</span>
             <span className="v">
@@ -332,7 +427,7 @@ function ThisAgent({ a }: { a: Agent }) {
         </Card>
       )}
 
-      <LimitsCard n="08" />
+      <AccountsCard n="08" current={a} />
     </>
   )
 }
@@ -385,6 +480,7 @@ function AllAgents({ onPick }: { onPick: () => void }) {
                   <td style={{ maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     <span className={cls('dot', a.status)} style={{ display: 'inline-block', width: 7, height: 7, marginRight: 7, verticalAlign: 0 }} />
                     {a.parent ? '↳ ' : ''}
+                    {a.machine !== 'local' && <span style={{ marginRight: 6 }}><MachineTag id={a.machine} /></span>}
                     {a.title}
                   </td>
                   <td>
@@ -401,7 +497,7 @@ function AllAgents({ onPick }: { onPick: () => void }) {
           </tbody>
         </table>
       </Card>
-      <LimitsCard n="02" />
+      <AccountsCard n="02" />
     </>
   )
 }
