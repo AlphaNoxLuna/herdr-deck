@@ -1,0 +1,144 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, writeFileSync, utimesSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
+
+function home() {
+  const h = mkdtempSync(join(tmpdir(), 'deck-home-'))
+  return h
+}
+function put(path, text, ageSec = 0) {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, text)
+  if (ageSec) {
+    const t = Date.now() / 1000 - ageSec
+    utimesSync(path, t, t)
+  }
+}
+const run = (h, script, args) => execFileSync('sh', ['-c', script, 'deck', ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+const ECHO = '{ print "L\\t" FILENAME }'
+
+test('a claude agent finds its transcript through its process session file', () => {
+  const h = home()
+  put(join(h, '.claude/sessions/123.json'), '{"pid":123,"sessionId":"s1","cwd":"/r/a b","name":"Fix login"}')
+  put(join(h, '.claude/projects/-r-a-b/s1.jsonl'), '{"x":1}\n', 60)
+  put(join(h, '.claude/projects/-r-a-b/s2.jsonl'), '{"x":2}\n')
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r/a b', '123', '', ECHO]))
+  assert.equal(r.file, join(h, '.claude/projects/-r-a-b/s1.jsonl'))
+  assert.equal(r.size, 8)
+  assert.equal(r.name, 'Fix login')
+  assert.equal(r.same, false)
+  assert.match(r.body, /s1\.jsonl/)
+})
+
+test('without a pid the newest session file for the folder wins, else the newest transcript', () => {
+  const h = home()
+  put(join(h, '.claude/sessions/9.json'), '{"pid":9,"sessionId":"old","cwd":"/r/a"}', 120)
+  put(join(h, '.claude/sessions/10.json'), '{"pid":10,"sessionId":"s1","cwd":"/r/a"}', 30)
+  put(join(h, '.claude/sessions/11.json'), '{"pid":11,"sessionId":"s9","cwd":"/r/other"}')
+  put(join(h, '.claude/projects/-r-a/s1.jsonl'), '{}\n', 60)
+  put(join(h, '.claude/projects/-r-a/s3.jsonl'), '{}\n')
+  assert.equal(parseUsageOutput(run(h, USAGE_SH, ['claude', '/r/a', '', '', ECHO])).file, join(h, '.claude/projects/-r-a/s1.jsonl'))
+  const bare = home()
+  put(join(bare, '.claude/projects/-r-a/s1.jsonl'), '{}\n', 60)
+  put(join(bare, '.claude/projects/-r-a/s3.jsonl'), '{}\n')
+  assert.equal(parseUsageOutput(run(bare, USAGE_SH, ['claude', '/r/a', '', '', ECHO])).file, join(bare, '.claude/projects/-r-a/s3.jsonl'))
+})
+
+test('a fresh session whose transcript does not exist yet is not mistaken for an older one', () => {
+  const h = home()
+  put(join(h, '.claude/sessions/77.json'), '{"pid":77,"sessionId":"new","cwd":"/r"}')
+  put(join(h, '.claude/projects/-r/old.jsonl'), '{}\n', 60)
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r', '77', '', ECHO]))
+  assert.equal(r.file, null)
+  assert.equal(r.fresh, true)
+})
+
+test('without a session registry, a transcript older than the agent process is not its', () => {
+  const h = home()
+  put(join(h, '.claude/projects/-r/old.jsonl'), '{}\n', 600)
+  // This test's own process started moments ago: the transcript predates it.
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r', String(process.pid), '', ECHO]))
+  assert.equal(r.file, null)
+  assert.equal(r.fresh, true)
+})
+
+test('an unchanged transcript is not read again', () => {
+  const h = home()
+  put(join(h, '.claude/projects/-r/s.jsonl'), '{"x":1}\n')
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r', '', '8', ECHO]))
+  assert.equal(r.same, true)
+  assert.equal(r.body, '')
+})
+
+test('a codex agent finds the newest rollout started in its folder', () => {
+  const h = home()
+  const meta = (cwd) => JSON.stringify({ timestamp: 't', type: 'session_meta', payload: { id: 'x', timestamp: 't', cwd } }) + '\n'
+  put(join(h, '.codex/sessions/2026/12/04/rollout-a.jsonl'), meta('/r'), 300)
+  put(join(h, '.codex/sessions/2026/12/05/rollout-b.jsonl'), meta('/r'), 100)
+  put(join(h, '.codex/sessions/2026/12/05/rollout-c.jsonl'), meta('/elsewhere'))
+  const r = parseUsageOutput(run(h, USAGE_SH, ['codex', '/r', '', '', ECHO]))
+  assert.equal(r.file, join(h, '.codex/sessions/2026/12/05/rollout-b.jsonl'))
+})
+
+test('no log at all reports nothing', () => {
+  const h = home()
+  assert.equal(parseUsageOutput(run(h, USAGE_SH, ['claude', '/r', '', '', ECHO])).file, null)
+})
+
+// Reading another process's environment needs ps -E (macOS) or /proc; sandboxes may refuse both.
+const canReadEnv = (() => {
+  try {
+    return /PATH=/.test(execFileSync('sh', ['-c', `tr '\\0' '\\n' < /proc/${process.pid}/environ 2>/dev/null || ps -wwE -p ${process.pid} -o command=`], { encoding: 'utf8' }))
+  } catch {
+    return false
+  }
+})()
+
+test('a claude agent started with CLAUDE_CONFIG_DIR keeps its logs there', { skip: !canReadEnv && 'this shell cannot read process environments' }, async () => {
+  const h = home()
+  const cfg = join(h, '.tclaude')
+  // A stand-in agent: a wrapper whose child carries the variable, as tclaude does.
+  // (macOS hides the environment of its own binaries such as sh, so the agent itself is node.)
+  const child = spawn('sh', ['-c', `"${process.execPath}" -e "setTimeout(() => {}, 30000)" & wait`], { env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: cfg } })
+  await new Promise((r) => setTimeout(r, 300))
+  try {
+    put(join(h, '.claude/projects/-r/wrong.jsonl'), '{}\n')
+    put(join(cfg, 'projects/-r/right.jsonl'), '{}\n')
+    const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r', String(child.pid), '', ECHO]))
+    assert.equal(r.cfg, cfg)
+    assert.equal(r.file, join(cfg, 'projects/-r/right.jsonl'))
+  } finally {
+    execFileSync('pkill', ['-P', String(child.pid)])
+    child.kill()
+  }
+})
+
+test('accounts read identities and limits per config folder but never secrets', () => {
+  const h = home()
+  put(join(h, '.claude.json'), JSON.stringify({
+    numStartups: 3,
+    oauthAccount: { accountUuid: 'acc-1', emailAddress: 'me@example.com', planDisplayName: 'Max', organizationName: 'Org', billingType: 'stripe' },
+  }, null, 2))
+  put(join(h, '.claude/plugins/claude-hud/heartbeat.json'), JSON.stringify({ at: 5, stdin: { session_id: 's1', rate_limits: { five_hour: { used_percentage: 62, resets_at: 1 } } } }, null, 2))
+  put(join(h, '.tclaude/.claude.json'), JSON.stringify({ primaryApiKey: 'sk-ant-secret', userID: 'u' }, null, 2))
+  put(join(h, '.codex/auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-secret', tokens: { access_token: 'tok-secret', account_id: 'org-7' } }, null, 2))
+  const out = run(h, ACCOUNT_SH, ['', join(h, '.tclaude')])
+  assert.doesNotMatch(out, /secret/)
+  const a = parseAccountOutput(out)
+  const main = a.claude['']
+  assert.deepEqual(main.account, { accountUuid: 'acc-1', emailAddress: 'me@example.com', planDisplayName: 'Max', organizationName: 'Org', billingType: 'stripe' })
+  assert.equal(main.heartbeat.sessionId, 's1')
+  assert.equal(main.heartbeat.windows[0].pct, 62)
+  // An API key login: no account, no windows, and the key stays put.
+  assert.deepEqual(a.claude[join(h, '.tclaude')], { account: null, heartbeat: null, apiKey: true })
+  assert.deepEqual(a.codex, { authMode: 'apikey', accountId: 'org-7' })
+})
+
+test('a machine with neither agent reports empty accounts', () => {
+  const a = parseAccountOutput(run(home(), ACCOUNT_SH, ['']))
+  assert.deepEqual(a, { claude: { '': { account: null, heartbeat: null, apiKey: false } }, codex: null })
+})

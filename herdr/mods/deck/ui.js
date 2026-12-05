@@ -1,0 +1,145 @@
+// Shared look: Gridline's hairlines, mono labels and lime accent, drawn in the theme's colors.
+import { div, svg, image } from 'gpui-kit'
+import { h_flex } from 'gpui-base'
+import { theme, machines } from 'herdr'
+
+export const MONO = 'JetBrains Mono'
+export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
+export const STATUS_LABEL = { blocked: 'Needs you', working: 'Working', done: 'Done', idle: 'Idle' }
+export const STATUS_ORDER = ['blocked', 'working', 'done', 'idle']
+
+/** #rrggbb a → b by w. */
+export function mix(a, b, w) {
+  if (!/^#[0-9a-f]{6}/i.test(a ?? '') || !/^#[0-9a-f]{6}/i.test(b ?? '')) return a
+  return '#' + [1, 3, 5].map((i) => {
+    const x = parseInt(a.slice(i, i + 2), 16)
+    const y = parseInt(b.slice(i, i + 2), 16)
+    return Math.round(x + (y - x) * w).toString(16).padStart(2, '0')
+  }).join('')
+}
+
+/** Theme colors plus the few the design names that a theme doesn't. */
+export function palette() {
+  const t = theme()
+  return {
+    ...t,
+    fg2: t.ansi7 ?? t.muted,
+    panel2: mix(t.surface, t.raised, 0.4),
+    line2: t.input ?? t.border,
+    add: t.ansi2,
+    del: t.ansi1,
+    warn: t.ansi3,
+  }
+}
+
+// Validated categorical order (dark surface): identity follows the machine, never its rank.
+const MACHINE_HUES = ['#e76624', '#00a888', '#d28e05', '#e24d8b']
+export const LOCAL_COLOR = '#338ced'
+export function machineColor(name) {
+  if (!name) return LOCAL_COLOR
+  const names = machines().map((m) => m.name).filter(Boolean)
+  const i = names.indexOf(name)
+  return MACHINE_HUES[(i < 0 ? names.length : i) % MACHINE_HUES.length]
+}
+export const machineOnline = (name) => (name ? machines().find((m) => m.name === name)?.layout !== 'unavailable' : true)
+
+/** "01 AGENTS": a mono caps label with a dim number. */
+export function label(t, text, n, color) {
+  return h_flex().flex_none().gap(6).items_center().font_family(MONO).text_size(10.5).font_medium().text_color(color ?? t.muted)
+    .when(n !== undefined, (el) => el.child(div().text_color(t.dim).child(n)))
+    .child(String(text).toUpperCase())
+}
+
+export const mono = (t, text, size = 11, color) => div().font_family(MONO).text_size(size).text_color(color ?? t.dim).child(String(text))
+
+export function iconButton(t, id, name, tip, onClick, { on = false, size = 28, glyph = 15 } = {}) {
+  return h_flex().id(id).size(size).flex_none().items_center().justify_center().rounded(6)
+    .text_color(on ? t.accent : t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(on ? t.accent : t.foreground))
+    .when(Boolean(tip), (el) => el.tooltip(tip))
+    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+    .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx) })
+    .child(icon(name, glyph))
+}
+
+export function chip(t, id, text, on, onClick, count) {
+  return h_flex().id(id).h(24).px(7).gap(6).flex_none().items_center().rounded(6).border_1()
+    .font_family(MONO).text_size(11).font_medium().cursor_pointer()
+    .border_color(on ? t.accent : t.line2).bg(on ? t.accent : '#00000000').text_color(on ? t.accent_foreground : t.muted)
+    .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+    .on_click(onClick)
+    .child(text)
+    .when(count !== undefined, (el) => el.child(div().opacity(0.7).child(String(count))))
+}
+
+/** A segmented control: [{ value, label }]. */
+export function seg(t, id, items, value, onPick, { h = 24, size = 10.5 } = {}) {
+  return h_flex().flex_none().rounded(6).border_1().border_color(t.line2).overflow_hidden()
+    .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(8).items_center()
+      .font_family(MONO).text_size(size).font_medium().cursor_pointer()
+      .when(i > 0, (el) => el.border_l(1).border_color(t.line2))
+      .bg(it.value === value ? t.accent : '#00000000').text_color(it.value === value ? t.accent_foreground : t.muted)
+      .when(it.value !== value, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .when(Boolean(it.tip), (el) => el.tooltip(it.tip))
+      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => onPick(it.value, cx))
+      .child(String(it.label).toUpperCase())))
+}
+
+/** Status: a filled dot, a pulsing lime one while working, a ring when idle. */
+export function dot(t, status, size = 8) {
+  const d = div().size(size).flex_none().rounded_full()
+  if (status === 'working') return d.bg(t.working).loop('opacity', { from: 0.35, to: 1, period: 1400 })
+  if (status === 'blocked') return d.bg(t.blocked)
+  if (status === 'done') return d.bg(t.done)
+  return d.border(1.5).border_color(t.idle ?? t.dim)
+}
+
+export function pill(t, status, text, h = 20) {
+  const c = status === 'working' ? t.working : status === 'blocked' ? t.blocked : status === 'done' ? t.done : null
+  return h_flex().h(h).px(8).gap(6).flex_none().items_center().rounded_full().border_1()
+    .font_family(MONO).text_size(10.5).font_medium()
+    .border_color(c ? c + '5c' : t.line2).bg(c ? c + '1c' : '#00000000').text_color(c ?? t.muted)
+    .when(status === 'working', (el) => el.child(dot(t, 'working', 6)))
+    .child(String(text).toUpperCase())
+}
+
+/** The program's tile (programs.json), its glyph on top. */
+export function tile(t, program, size = 18) {
+  const bg = program?.tile ?? t.raised
+  const glyph = program?.icon
+    ? program.tint ? svg(program.icon).size(size * 0.66).text_color(program.color ?? t.foreground) : image(program.icon).size(size * 0.66)
+    : div().font_family(MONO).text_size(size * 0.56).font_bold().text_color(program?.color ?? t.accent).child(program?.shell ? '$' : (program?.name ?? '?')[0])
+  return h_flex().size(size).flex_none().items_center().justify_center().rounded(size * 0.28).bg(bg)
+    .when(Boolean(program?.name), (el) => el.tooltip(program.name)).child(glyph)
+}
+
+/** Machine identity: a colored square and its name. */
+export function machineTag(t, name, extra) {
+  const label = name ?? 'local'
+  return h_flex().h(16).px(5).gap(5).flex_none().items_center().rounded(4).border_1().border_color(t.line2)
+    .font_family(MONO).text_size(10.5).font_medium().text_color(t.fg2)
+    .when(!machineOnline(name), (el) => el.opacity(0.55))
+    .child(div().size(6).rounded(2).bg(machineColor(name)))
+    .child(label)
+    .when(Boolean(extra), (el) => el.child(div().ml(2).text_color(t.dim).child(extra)))
+}
+
+/** A thin meter: pct 0..100. */
+export function meter(t, pct, { w, h = 4, color } = {}) {
+  const p = Math.max(0, Math.min(100, pct || 0))
+  return div().h(h).flex_none().when(w !== undefined, (el) => el.w(w)).when(w === undefined, (el) => el.w_full())
+    .rounded(h / 2).bg(t.line2).overflow_hidden()
+    .child(div().h_full().w(`${p}%`).rounded(h / 2).bg(color ?? (p >= 90 ? t.blocked : p >= 75 ? t.warn : t.accent)))
+}
+
+/** A 40 px section header with a hairline under it. */
+export const sectHead = (t) => h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
+
+export function emptyBox(t, big, sub) {
+  return div().size_full().flex().items_center().justify_center().p(24)
+    .child(div().px(18).py(14).rounded(10).border_1().border_color(t.line2).bg(t.surface).flex().flex_col().gap(8).items_center()
+      .child(div().text_size(15).font_medium().text_color(t.foreground).child(big))
+      .when(Boolean(sub), (el) => el.child(mono(t, sub, 12, t.muted).text_center())))
+}
+
+export const note = (t, text) => div().font_family(MONO).text_size(11).line_height('16px').text_color(t.dim).child(text)
