@@ -46,10 +46,6 @@ export class Head {
   }
 }
 
-// Machines by key: '' is this computer.
-const keyOf = (m) => m ?? ''
-const machineOf = (k) => k || null
-
 export class Spaces {
   constructor() {
     this.folded = load('spaces.folded', {})
@@ -105,8 +101,8 @@ export class Spaces {
     const d = this.drag
     this.drag = null
     if (!d) return
+    this.dropped = d.started
     if (d.order) {
-      this.dropped = true
       if (d.kind === 'machine') {
         this.machineOrder = d.order
         save('spaces.machineOrder', d.order)
@@ -123,7 +119,7 @@ export class Spaces {
 
   /** A click that ends a drag isn't one. */
   clicked() {
-    return !this.dropped && !this.drag?.order
+    return !this.dropped && !this.drag?.started
   }
 
   render(cx) {
@@ -134,8 +130,9 @@ export class Spaces {
     const grouped = remotes.length > 0
     const d = this.drag
     const hosts = ordered(grouped ? ['', ...remotes] : [''], this.machineOrder)
+    // Machines by key: '' is this computer.
     const sections = (d?.kind === 'machine' && d.order ? d.order : hosts).map((k) => {
-      const m = machineOf(k)
+      const m = k || null
       const ids = all.filter((s) => (s.machine ?? null) === m).map((s) => s.id)
       const order = d?.kind === 'space' && d.machine === m && d.order ? d.order : ids
       const list = order.map((id) => all.find((s) => s.id === id)).filter(Boolean)
@@ -157,12 +154,14 @@ export class Spaces {
         .child(label(t, 'Spaces', '01'))
         .child(label(t, String(all.length), undefined, t.dim))
         .child(div().flex_1())
+        // Without machine heads, this computer's New space sits here.
+        .when(!grouped, (el) => el.child(iconButton(t, 'sp-new', 'plus', 'New space', () => run('space.new'), { size: 24, glyph: 14 })))
         .child(iconButton(t, 'sp-hide', 'panel-left', 'Hide sidebar', () => toggle('deck-left'), { on: true })))
       .child(v_flex().id('spaces-scroll').flex_1().min_h(0).py(6).overflow_y_scrollbar().children(sections))
   }
 
   machineHead(t, m, folded, cx) {
-    const k = keyOf(m)
+    const k = m ?? ''
     const online = machineOnline(m)
     return h_flex().id(`sp-m-${k || 'local'}`).h(28).pl(14).pr(8).gap(8).items_center().cursor_pointer()
       .font_family(MONO).text_size(10.5).font_medium().text_color(t.muted)

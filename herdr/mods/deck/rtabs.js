@@ -15,6 +15,7 @@ export class PanelTabs {
       .children(PANELS.map((p, i) => h_flex().id(`rtab-${p.id}`).relative().h_full().px(14).gap(8).flex_none().items_center()
         .border_r(1).border_color(t.border).font_family(MONO).text_size(11).font_medium()
         .text_color(on === p.id ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
         .on_click(() => showPanel(p.id))
         .child(div().text_color(t.dim).child(String(i + 1).padStart(2, '0')))
         .child(p.label.toUpperCase())

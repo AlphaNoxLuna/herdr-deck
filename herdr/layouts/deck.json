@@ -90,6 +90,7 @@
               "id": "deck-rtabs",
               "type": "block",
               "size": { "px": 40 },
+              "window_drag": true,
               "content": { "mod": "deck", "props": { "part": "rtabs" } }
             },
             {
