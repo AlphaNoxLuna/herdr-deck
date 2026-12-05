@@ -1,8 +1,9 @@
-// The center strip: the space switcher, the space's tabs, a new tab.
+// The center strip: the space's tabs, a new tab, and show buttons for a hidden side column.
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { spaces, panes, shared, run, openOverlay } from 'herdr'
-import { palette, MONO, icon, dot, machineTag } from './ui.js'
+import { spaces, panes, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
+import { palette, MONO, icon, dot, lightsRoom, windowButtons } from './ui.js'
+import { shown, showPanel, toggle } from './nav.js'
 
 // Strong colors per sheet-side swatch, readable under a white letter.
 const STRONG = { ansi6: '#1b8a7e', ansi3: '#c8653a', ansi4: '#3f74d9', ansi5: '#7461e0', ansi2: '#2f8f55', ansi1: '#c24f84' }
@@ -34,21 +35,33 @@ function tabTitle(tab, lead) {
 }
 
 export class Tabs {
+  constructor(cx) {
+    if (checking()) return
+    // Palette entries and key bindings ("deck:files") arrive here: this strip is always shown.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand()
+        if (c === 'files' || c === 'git' || c === 'agent') showPanel(c)
+        else if (c === 'left') toggle('deck-left')
+        else if (c === 'right') toggle('deck-right')
+        cx.notify()
+      }
+    })
+  }
+
   render() {
     const t = palette()
     const space = spaces().find((s) => s.active)
     const tabs = space?.tabs ?? []
     const all = panes()
     const stop = (_e, cx) => cx.stop_propagation()
-    const switcher = h_flex().id('space-switch').h_full().px(14).gap(8).flex_none().items_center().border_r(1).border_color(t.border)
-      .text_size(12).font_medium().text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
-      .tooltip('Switch space')
+    const showLeft = !shown('deck-left')
+    const showRight = !shown('deck-right')
+    const sideButton = (id, name, tip, onClick) => h_flex().id(id).h_full().px(14).flex_none().items_center().border_color(t.border)
+      .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_mouse_down('left', stop)
-      .on_click(() => openOverlay({ mod: 'deck', kind: 'popup', width: 300, height: 360, props: { menu: 'spaces' } }))
-      .when(Boolean(space), (el) => el.child(spaceMark(space)).child(div().max_w(180).truncate().child(space.name))
-        .when(Boolean(space.machine), (el) => el.child(machineTag(t, space.machine))))
-      .when(!space, (el) => el.child(div().text_color(t.dim).child('No space')))
-      .child(div().text_color(t.dim).child('▾'))
+      .on_click(onClick)
+      .child(icon(name, 13))
     const item = (tab, i) => {
       const lead = all.find((p) => p.tab === tab.id && p.program?.agent) ?? all.find((p) => p.tab === tab.id)
       const on = tab.active
@@ -78,7 +91,7 @@ export class Tabs {
           .child(icon('x', 11)))
     }
     return h_flex().id('deck-tabs').size_full().items_center().bg(t.chrome).border_b(1).border_color(t.border).overflow_hidden()
-      .child(switcher)
+      .when(showLeft, (el) => el.pl(lightsRoom()).child(sideButton('tabs-show-left', 'panel-left', 'Show sidebar', () => toggle('deck-left')).border_r(1)))
       .child(h_flex().id('deck-tab-scroll').h_full().min_w(0).overflow_x_scroll().children(tabs.map(item)))
       .child(h_flex().id('tab-new').h_full().px(12).flex_none().items_center().border_r(1).border_color(t.border)
         .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip('New tab')
@@ -86,5 +99,7 @@ export class Tabs {
         .on_click(() => openOverlay({ mod: 'new-menu', kind: 'popup', width: 250, height: 512 }))
         .child(icon('plus', 13)))
       .child(div().flex_1().h_full())
+      .when(showRight, (el) => el.child(sideButton('tabs-show-right', 'panel-right', 'Show panel', () => toggle('deck-right')).border_l(1))
+        .when(Boolean(window()?.buttons), (el) => el.child(windowButtons(t))))
   }
 }

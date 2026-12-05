@@ -105,3 +105,35 @@ export function natural(a, b) {
 
 /** 1234567 → "1,234,567" (no Intl in Herdr's runtime). */
 export const num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+/** A folder as path crumbs: from ~ when it sits under `home`, else from /. */
+export function pathCrumbs(root, home) {
+  const base = home && (root === home || root.startsWith(home + '/')) ? home : ''
+  return [
+    { text: base ? '~' : '/', path: base || '/' },
+    ...root.slice(base.length).split('/').filter(Boolean)
+      .map((s, i, a) => ({ text: s, path: base + '/' + a.slice(0, i + 1).join('/') })),
+  ]
+}
+
+/**
+ * Crumbs that fit `width` (`measure(list)` is a list's drawn width, null standing for "…"): the
+ * middle ones fold one by one into "…", keeping the first and the current folder. `tight` once
+ * nothing is left to fold, when the current folder's name truncates instead.
+ */
+export function foldCrumbs(crumbs, width, measure) {
+  const max = Math.max(0, crumbs.length - 2)
+  const shownAt = (n) => (n ? [crumbs[0], null, ...crumbs.slice(1 + n)] : crumbs)
+  let n = 0
+  while (n < max && measure(shownAt(n)) > width) n++
+  return { shown: shownAt(n), hidden: crumbs.slice(1, 1 + n), tight: n === max }
+}
+
+/** The mark for a machine's OS (`uname -s`, a platform or a name): apple, windows, linux or monitor. */
+export function osKind(os) {
+  const s = String(os ?? '')
+  if (/mac|darwin/i.test(s)) return 'apple'
+  if (/win|mingw|msys|cygwin/i.test(s)) return 'windows'
+  if (/linux|ubuntu|debian|fedora|arch|centos|rhel|alpine/i.test(s)) return 'linux'
+  return 'monitor'
+}

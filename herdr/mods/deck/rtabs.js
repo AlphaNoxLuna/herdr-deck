@@ -1,8 +1,8 @@
 // The panel's page tabs: 01 Files, 02 Git, 03 Agent.
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { agents, shared } from 'herdr'
-import { palette, MONO, iconButton } from './ui.js'
+import { agents, shared, window } from 'herdr'
+import { palette, MONO, iconButton, windowButtons } from './ui.js'
 import { PANELS, activePanel, showPanel, toggle } from './nav.js'
 
 export class PanelTabs {
@@ -15,6 +15,7 @@ export class PanelTabs {
       .children(PANELS.map((p, i) => h_flex().id(`rtab-${p.id}`).relative().h_full().px(14).gap(8).flex_none().items_center()
         .border_r(1).border_color(t.border).font_family(MONO).text_size(11).font_medium()
         .text_color(on === p.id ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
         .on_click(() => showPanel(p.id))
         .child(div().text_color(t.dim).child(String(i + 1).padStart(2, '0')))
         .child(p.label.toUpperCase())
@@ -23,5 +24,6 @@ export class PanelTabs {
         .when(on === p.id, (el) => el.child(div().absolute().bottom(0).left(0).right(0).h(2).bg(t.accent)))))
       .child(div().flex_1())
       .child(h_flex().pr(6).child(iconButton(t, 'rtabs-hide', 'panel-right', 'Hide panel', () => toggle('deck-right'), { on: true })))
+      .when(Boolean(window()?.buttons), (el) => el.child(windowButtons(t)))
   }
 }
