@@ -2,7 +2,6 @@
 // Files / Git / Agent on the right. One mod; the layout says which part each block shows.
 import { View, div } from 'gpui-kit'
 import { props } from 'herdr'
-import { Bar } from './bar.js'
 import { Agents } from './agents.js'
 import { Tabs } from './tabs.js'
 import { PaneHead } from './pane.js'
@@ -11,9 +10,9 @@ import { Files } from './files.js'
 import { Git } from './git.js'
 import { Agent } from './agent.js'
 import { Menu } from './menu.js'
-import { Spaces, Foot } from './side.js'
+import { Head, Spaces, Foot } from './side.js'
 
-const PARTS = { bar: Bar, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, git: Git, agent: Agent }
+const PARTS = { head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, git: Git, agent: Agent }
 
 export default class Deck extends View {
   init(_props, cx) {

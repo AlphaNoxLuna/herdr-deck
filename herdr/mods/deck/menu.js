@@ -1,10 +1,9 @@
-// Popups: a context menu described by props (items with serializable actions), and the space switcher.
+// Popups: a context menu described by props (items with serializable actions).
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
-import { props, closeOverlay, run, exec, setShared, spaces, machines, notify } from 'herdr'
-import { palette, MONO, icon, dot, machineColor } from './ui.js'
+import { props, closeOverlay, run, exec, setShared, notify } from 'herdr'
+import { palette, MONO, icon } from './ui.js'
 import { insertIntoTerminal, requestFile } from './nav.js'
-import { spaceMark } from './tabs.js'
 
 /**
  * An item's `do`:
@@ -52,7 +51,6 @@ export class Menu {
   }
 
   items(t) {
-    if (this.p.menu === 'spaces') return this.spaces(t)
     const list = this.p.items ?? []
     const actionable = list.filter((i) => i.label && !i.header)
     return list.map((item, n) => {
@@ -67,35 +65,6 @@ export class Menu {
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(item.label))
         .when(Boolean(item.shortcut), (el) => el.child(div().font_family(MONO).text_size(10.5).opacity(0.6).child(item.shortcut)))
     })
-  }
-
-  spaces(t) {
-    const all = spaces()
-    const hosts = [null, ...machines().map((m) => m.name).filter(Boolean)]
-    const out = []
-    for (const m of hosts) {
-      const list = all.filter((s) => (s.machine ?? null) === m)
-      const info = machines().find((x) => x.name === m)
-      out.push(h_flex().px(8).pt(7).pb(5).gap(6).items_center().font_family(MONO).text_size(10).font_medium().text_color(t.dim)
-        .child(div().size(6).rounded(2).bg(machineColor(m)))
-        .child((m ?? 'This computer').toUpperCase())
-        .child(div().flex_1())
-        .child(m ? (info?.layout === 'unavailable' ? 'offline' : 'ssh') : 'local'))
-      for (const s of list) out.push(h_flex().id(`sp-${s.id}`).h(28).px(8).gap(10).items_center().rounded(5).cursor_pointer()
-        .bg(s.active ? t.selected : '#00000000').text_color(t.fg2).hover((st) => st.bg(t.hover).text_color(t.foreground))
-        .on_click(() => { this.close(); run('space.select', { id: s.id }) })
-        .child(spaceMark(s, 16))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(s.name))
-        .when(Boolean(s.branch), (el) => el.child(div().max_w(90).truncate().font_family(MONO).text_size(10.5).text_color(t.dim).child(s.branch)))
-        .when(Boolean(s.status) && s.status !== 'idle', (el) => el.child(dot(t, s.status, 7))))
-      if (!list.length) out.push(div().px(8).pb(6).font_family(MONO).text_size(11).text_color(t.dim).child('No spaces'))
-    }
-    out.push(div().h(1).mx(2).my(4).bg(t.line2))
-    out.push(h_flex().id('sp-new').h(28).px(8).gap(10).items_center().rounded(5).cursor_pointer().text_color(t.fg2)
-      .hover((st) => st.bg(t.accent).text_color(t.accent_foreground))
-      .on_click(() => { this.close(); run('space.new') })
-      .child(icon('plus', 14)).child(div().text_size(12.5).child('New space')))
-    return out
   }
 
   render() {

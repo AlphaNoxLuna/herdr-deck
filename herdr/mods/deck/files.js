@@ -7,7 +7,7 @@ import { palette, MONO, icon, iconButton, mono, machineTag, load, save } from '.
 import { Preview } from './preview.js'
 import { insertIntoTerminal, here, pickedRoot, pickRoot } from './nav.js'
 import { parseStatusZ } from './lib/gitparse.js'
-import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural } from './lib/format.js'
+import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural, pathCrumbs, foldCrumbs } from './lib/format.js'
 
 const PER_FOLDER = 2000
 const LIST_SH = [
@@ -106,15 +106,6 @@ export class Files {
     pickRoot(this.space, null)
     this.sync(cx)
     cx.notify()
-  }
-
-  goHome(cx) {
-    if (!this.on) return this.goRoot(home(), cx)
-    const key = this.key
-    cx.spawn(async (cx) => {
-      const r = await exec('sh', ['-c', 'cd && pwd'], { on: this.on }).catch(() => null)
-      if (this.key === key && r?.code === 0) this.goRoot(r.stdout.trim(), cx)
-    })
   }
 
   submitPath(cx) {
@@ -360,15 +351,25 @@ export class Files {
   // ---- view
 
   toolbar(t, cx) {
-    const segs = (this.root ?? '').split('/').filter(Boolean)
-    const homeDir = this.on ? null : home()
+    const root = this.root ?? '/'
     const following = pickedRoot(this.space) === null
+    // The crumbs are mono: each character is 0.6em wide, so what fits is known before drawing.
+    const ch = 11.5 * 0.6
+    const fixed = 8 + (this.on ? [...this.on].length * 10.5 * 0.6 + 33 : 0)
+    const measure = (list) => list.reduce((w, c, i) => w + (i ? 2 : 0) + ([...(c?.text ?? '…')].length * ch + 6)
+      + (i && list[i - 1]?.path !== '/' ? ch + 2 : 0), fixed)
+    const { shown, hidden, tight } = foldCrumbs(pathCrumbs(root, this.on ? null : home()), this.crumbsW ?? Infinity, measure)
     const crumbs = this.editing
       ? div().flex_1().min_w(0).h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.accent).bg(t.panel2)
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
         .child(Input.new(this.pathInput).h_full().font_family(MONO).text_size(11.5).text_color(t.foreground))
       : h_flex().id('crumbs').flex_1().min_w(0).h(28).px(4).gap(2).items_center().rounded(6).overflow_hidden()
-        .font_family(MONO).text_size(11.5).text_color(t.muted).cursor_text().hover((s) => s.bg(t.panel2)).tooltip('Click to type a path')
+        .font_family(MONO).text_size(11.5).text_color(t.muted).cursor_text().hover((s) => s.bg(t.panel2))
+        .tooltip(`${this.on ? root : tildify(root, home())}\nClick to type a path`)
+        .on_size_change((size, cx) => {
+          const w = size.width / (settings().zoom ?? 1)
+          if (w !== this.crumbsW) { this.crumbsW = w; cx.notify() }
+        })
         .on_click((_e, cx) => {
           this.editing = true
           this.pathError = null
@@ -377,30 +378,29 @@ export class Files {
           cx.notify()
         })
         .when(Boolean(this.on), (el) => el.child(machineTag(t, this.on).mr(4)))
-        .child(this.crumb(t, '/', '/', segs.length === 0))
-        .children(segs.flatMap((s, i) => {
-          const p = '/' + segs.slice(0, i + 1).join('/')
-          return [...(i > 0 ? [div().text_color(t.dim).child('/')] : []), this.crumb(t, p, p === homeDir ? '~' : s, i === segs.length - 1)]
+        .children(shown.flatMap((c, i) => {
+          const last = i === shown.length - 1
+          const crumb = c
+            ? this.crumb(t, `crumb-${c.path}`, c.text, last, tight && last, (cx) => this.goRoot(c.path, cx))
+            : this.crumb(t, 'crumb-more', '…', false, false, () => this.openMenu(hidden.map((h) => ({ label: h.text, icon: 'folder', do: { shared: 'deck.files.cmd', value: { op: 'root', path: h.path } } }))))
+              .tooltip(hidden.map((h) => h.text).join('/'))
+          return [...(i && shown[i - 1]?.path !== '/' ? [div().flex_none().text_color(t.dim).child('/')] : []), crumb]
         }))
     return h_flex().h(40).flex_none().px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(iconButton(t, 'f-up', 'up', 'Parent folder', (_e, cx) => this.root && this.root !== '/' && this.goRoot(parentDir(this.root), cx)))
       .child(crumbs)
       .child(iconButton(t, 'f-follow', 'terminal', following ? 'Following the terminal’s folder' : 'Follow the terminal’s folder', (_e, cx) => this.follow(cx), { on: following }))
-      .child(iconButton(t, 'f-home', 'home', 'Home', (_e, cx) => this.goHome(cx)))
       .child(iconButton(t, 'f-hidden', this.showHidden ? 'eye' : 'eye-off', this.showHidden ? 'Hide dotfiles' : 'Show dotfiles',
         (_e, cx) => { this.showHidden = !this.showHidden; save('files.hidden', this.showHidden); cx.notify() }, { on: this.showHidden }))
-      .child(iconButton(t, 'f-collapse', 'collapse', 'Collapse all', (_e, cx) => {
-        for (const d of [...this.expanded]) if (d.startsWith(this.root + '/')) this.expanded.delete(d)
-        save('files.expanded', [...this.expanded])
-        cx.notify()
-      }))
       .child(iconButton(t, 'f-refresh', 'refresh', 'Refresh', (_e, cx) => this.refresh(cx)))
   }
 
-  crumb(t, path, text, last) {
-    return div().id(`crumb-${path}`).px(3).py(4).rounded(4).flex_none().cursor_pointer()
+  /** `shrink`: the current folder's name, truncating once nothing is left to fold. */
+  crumb(t, id, text, last, shrink, onPick) {
+    return div().id(id).px(3).py(4).rounded(4).cursor_pointer()
+      .when(shrink, (el) => el.min_w(0).truncate()).when(!shrink, (el) => el.flex_none())
       .text_color(last ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.goRoot(path, cx) })
+      .on_click((_e, cx) => { cx.stop_propagation(); onPick(cx) })
       .child(text)
   }
 

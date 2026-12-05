@@ -1,8 +1,8 @@
 // The panel's page tabs: 01 Files, 02 Git, 03 Agent.
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { agents, shared } from 'herdr'
-import { palette, MONO, iconButton } from './ui.js'
+import { agents, shared, window } from 'herdr'
+import { palette, MONO, iconButton, windowButtons } from './ui.js'
 import { PANELS, activePanel, showPanel, toggle } from './nav.js'
 
 export class PanelTabs {
@@ -23,5 +23,6 @@ export class PanelTabs {
         .when(on === p.id, (el) => el.child(div().absolute().bottom(0).left(0).right(0).h(2).bg(t.accent)))))
       .child(div().flex_1())
       .child(h_flex().pr(6).child(iconButton(t, 'rtabs-hide', 'panel-right', 'Hide panel', () => toggle('deck-right'), { on: true })))
+      .when(Boolean(window()?.buttons), (el) => el.child(windowButtons(t)))
   }
 }

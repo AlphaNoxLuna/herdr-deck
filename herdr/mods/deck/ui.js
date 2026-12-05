@@ -1,7 +1,7 @@
 // Shared look: Gridline's hairlines, mono labels and lime accent, drawn in the theme's colors.
 import { div, svg, image } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { theme, machines, checking } from 'herdr'
+import { theme, machines, checking, window, run } from 'herdr'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
@@ -122,6 +122,21 @@ export function machineTag(t, name, extra) {
     .child(div().size(6).rounded(2).bg(machineColor(name)))
     .child(label)
     .when(Boolean(extra), (el) => el.child(div().ml(2).text_color(t.dim).child(extra)))
+}
+
+/** Room to leave at the window's top left for macOS's window buttons (the layout's traffic_lights). */
+export function lightsRoom() {
+  const w = window()
+  return w?.platform === 'macos' && w.titlebar === 'none' && !w.fullscreen ? 78 : 0
+}
+
+/** Minimize, maximize and close for the window's top right, where the system draws none (Linux, Windows). */
+export function windowButtons(t) {
+  const w = window()
+  return h_flex().px(6).gap(2).flex_none().items_center()
+    .child(iconButton(t, 'win-min', 'min', 'Minimize', () => run('window.minimize')))
+    .child(iconButton(t, 'win-max', 'max', w?.maximized ? 'Restore' : 'Maximize', () => run('window.maximize')))
+    .child(iconButton(t, 'win-close', 'x', 'Close window', () => run('window.close')))
 }
 
 /** A thin meter: pct 0..100. */

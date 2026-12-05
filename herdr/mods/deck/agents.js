@@ -1,12 +1,14 @@
 // The agents column: every agent on every machine, grouped by status or machine, with its helpers.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
-import { spaces, machines, setAgentOrder, checking, window } from 'herdr'
+import { machines, setAgentOrder, checking, window } from 'herdr'
 import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, STATUS_LABEL, STATUS_ORDER, load, save } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
 import { pickAgent, selectedAgent } from './nav.js'
 import { ago, duration } from './lib/format.js'
 
+
+const FILTERS = ['all', 'blocked', 'working', 'idle']
 
 const clean = (s) => (s ?? '').replace(/^(?:\[ [!.] \] |[✋⏳✳✶✻✢·⠀-⣿]️?\s*)+/u, '').trim()
 
@@ -21,7 +23,9 @@ function titleOf(a) {
 
 export class Agents {
   constructor(cx) {
-    this.filter = load('agents.filter', 'all')
+    // A filter saved from a chip that's gone (Space) shows All.
+    const saved = load('agents.filter', 'all')
+    this.filter = FILTERS.includes(saved) ? saved : 'all'
     this.groupBy = load('agents.groupBy', 'status')
     this.folded = load('agents.folded', {})
     this.helpersOpen = {}
@@ -83,12 +87,11 @@ export class Agents {
     const t = palette()
     const now = Date.now()
     const all = agentList()
-    const active = spaces().find((s) => s.active)?.id
     const sel = selectedAgent()
     const top = all.filter((a) => !a.helper)
     const kids = new Map()
     for (const a of all) if (a.parent) kids.set(a.parent, [...(kids.get(a.parent) ?? []), a])
-    const visible = top.filter((a) => this.filter === 'all' ? true : this.filter === 'space' ? a.space === active : a.status === this.filter)
+    const visible = top.filter((a) => this.filter === 'all' || a.status === this.filter)
     const count = (s) => top.filter((a) => a.status === s).length
     const rank = (a) => STATUS_ORDER.indexOf(a.status)
     const hosts = [null, ...machines().map((m) => m.name).filter(Boolean)]
@@ -137,9 +140,6 @@ export class Agents {
       if (!g.list.length) body.push(div().pl(36).pr(14).pt(4).pb(8).font_family(MONO).text_size(12).text_color(t.dim).child('No agents here.'))
     }
     if (!checking()) setAgentOrder(order)
-    const filters = [
-      ['all', 'All'], ['space', 'Space'], ['blocked', STATUS_LABEL.blocked, count('blocked')], ['working', STATUS_LABEL.working, count('working')],
-    ]
     return v_flex().id('deck-agents').size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().h(40).flex_none().pl(14).pr(10).gap(8).items_center().border_b(1).border_color(t.border)
         .child(label(t, 'Agents', '02'))
@@ -147,7 +147,7 @@ export class Agents {
         .child(div().flex_1())
         .child(seg(t, 'group', [{ value: 'status', label: 'Status' }, { value: 'machine', label: 'Machine' }], this.groupBy, (v, cx) => this.setGroup(v, cx), { h: 22, size: 10 })))
       .child(h_flex().flex_none().flex_wrap().gap(4).px(10).py(8).border_b(1).border_color(t.border)
-        .children(filters.map(([v, text, n]) => chip(t, `filter-${v}`, text, this.filter === v, (_e, cx) => this.setFilter(v, cx), n))))
+        .children(FILTERS.map((v) => chip(t, `filter-${v}`, v === 'all' ? 'All' : STATUS_LABEL[v], this.filter === v, (_e, cx) => this.setFilter(v, cx), v === 'all' ? undefined : count(v)))))
       .child(v_flex().id('agents-scroll').flex_1().min_h(0).pt(6).pb(12).overflow_y_scrollbar()
         .children(body)
         .when(!visible.length, (el) => el.child(div().p(20).font_family(MONO).text_size(12).text_color(t.dim)
