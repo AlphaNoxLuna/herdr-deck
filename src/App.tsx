@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { StoreProvider, useStore, SPACES, type RightTab } from './store'
 import { ToastHost, usePersist, VResizer } from './components/ui'
-import { AgentsColumn } from './components/AgentsColumn'
+import { AgentsColumn, MachineTag } from './components/AgentsColumn'
+import { MACHINES } from './lib/mock'
 import { TerminalColumn } from './components/TerminalColumn'
 import { FilesTab } from './components/FilesTab'
 import { GitTab } from './components/GitTab'
@@ -68,6 +69,12 @@ function Shell() {
         <div className="navcell">
           <span className="n">LAYOUT</span>
           <span style={{ color: 'var(--fg)' }}>three-column</span>
+        </div>
+        <div className="navcell machines-nav">
+          <span className="n">MACHINES</span>
+          {MACHINES.map((m) => (
+            <MachineTag key={m.id} id={m.id} />
+          ))}
         </div>
         <div className="spacer" />
         <div className="navcell" style={{ gap: 10 }}>

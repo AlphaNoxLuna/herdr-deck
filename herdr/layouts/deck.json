@@ -1,0 +1,110 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Deck",
+  "preview": "layouts/deck.svg",
+  "theme": "deck",
+  "font": "JetBrains Mono",
+  "font_size": 13,
+  "ui_font": "Geist",
+  "titlebar": "none",
+  "traffic_lights": [14, 13],
+  "background": "canvas",
+  "terminal_padding": [8, 14],
+  "children": [
+    {
+      "id": "deck-bar",
+      "type": "block",
+      "size": { "px": 40 },
+      "window_drag": true,
+      "content": { "mod": "deck", "props": { "part": "bar" } }
+    },
+    {
+      "id": "deck-body",
+      "type": "row",
+      "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+      "children": [
+        {
+          "id": "deck-left",
+          "type": "column",
+          "size": { "px": 288 },
+          "min": 220,
+          "max": 440,
+          "background": "chrome",
+          "resizable": false,
+          "children": [
+            {
+              "id": "deck-lists",
+              "type": "column",
+              "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+              "children": [
+                { "id": "deck-spaces", "type": "block", "size": { "weight": 1 }, "min": 96, "content": { "mod": "deck", "props": { "part": "spaces" } } },
+                { "id": "deck-agents", "type": "block", "size": { "weight": 2 }, "min": 140, "content": { "mod": "deck", "props": { "part": "agents" } } }
+              ]
+            },
+            { "id": "deck-foot", "type": "block", "size": { "px": 40 }, "content": { "mod": "deck", "props": { "part": "foot" } } }
+          ]
+        },
+        {
+          "id": "deck-center",
+          "type": "column",
+          "resizable": false,
+          "children": [
+            {
+              "id": "deck-tabs",
+              "type": "block",
+              "size": { "px": 40 },
+              "window_drag": true,
+              "content": { "mod": "deck", "props": { "part": "tabs" } }
+            },
+            {
+              "id": "main",
+              "type": "block",
+              "background": "canvas",
+              "padding": 8,
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 8,
+                  "background": "background",
+                  "border": { "width": 1, "color": "border" },
+                  "focus": { "width": 1, "color": "#3a4a1c" },
+                  "corners": { "radii": [8, 8, 8, 8], "outside": "canvas" },
+                  "veil": 0.12,
+                  "lone": true,
+                  "header": { "content": { "mod": "deck", "props": { "part": "pane" } }, "height": 32 }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "deck-right",
+          "type": "column",
+          "size": { "px": 480 },
+          "min": 340,
+          "max": 1000,
+          "background": "chrome",
+          "children": [
+            {
+              "id": "deck-rtabs",
+              "type": "block",
+              "size": { "px": 40 },
+              "content": { "mod": "deck", "props": { "part": "rtabs" } }
+            },
+            {
+              "id": "deck-panel",
+              "type": "stack",
+              "active": "deck-files",
+              "children": [
+                { "id": "deck-files", "type": "block", "content": { "mod": "deck", "props": { "part": "files" } } },
+                { "id": "deck-git", "type": "block", "content": { "mod": "deck", "props": { "part": "git" } } },
+                { "id": "deck-agent", "type": "block", "content": { "mod": "deck", "props": { "part": "agent" } } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

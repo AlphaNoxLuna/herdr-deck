@@ -211,7 +211,6 @@ button.navcell:hover { color: var(--fg); background: var(--hover); }
 .helpers-toggle { grid-column: 3 / 5; font: 11px/1 var(--mono); color: var(--dim); text-align: left; padding-top: 2px; }
 .helpers-toggle:hover { color: var(--fg); }
 
-.usage-foot { border-top: 1px solid var(--line); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 9px; flex: none; }
 .meter { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
 .meter .name { font: 11px/1 var(--mono); color: var(--muted); }
 .meter .val { font: 500 11px/1 var(--mono); color: var(--fg-2); }
@@ -559,3 +558,30 @@ button.navcell:hover { color: var(--fg); background: var(--hover); }
 .chart .ax { fill: var(--dim); font: 10px var(--mono); }
 .tip { position: absolute; pointer-events: none; background: #15181c; border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 8px; font: 11px var(--mono); color: var(--fg); white-space: nowrap; transform: translate(-50%, -100%); margin-top: -8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- machines ---------- */
+.mtag { display: inline-flex; align-items: center; gap: 5px; height: 16px; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 4px; font: 500 10.5px/1 var(--mono); color: var(--fg-2); white-space: nowrap; flex: none; }
+.mtag i { width: 6px; height: 6px; border-radius: 2px; display: block; flex: none; }
+.mtag .dim { margin-left: 2px; }
+.mtag.off { opacity: 0.55; }
+.sect-head .seg button { height: 22px; padding: 0 7px; font-size: 10px; }
+.acct { display: grid; gap: 10px; }
+.acct + .acct { border-top: 1px solid var(--line); padding-top: 14px; }
+.acct.mine { position: relative; }
+.acct .who { font: 11px/1.2 var(--mono); color: var(--dim); }
+.mbar { grid-column: 1 / 3; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; display: flex; gap: 2px; }
+.mbar i { display: block; height: 100%; }
+.mbar i:first-child { border-radius: 3px 0 0 3px; }
+.mlegend { display: flex; gap: 12px; font: 10.5px/1 var(--mono); color: var(--muted); }
+.mlegend span { display: inline-flex; align-items: center; gap: 5px; }
+.mlegend i { width: 6px; height: 6px; border-radius: 2px; display: block; }
+.apigrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.apigrid > div { background: var(--panel-2); padding: 9px 10px; display: grid; gap: 5px; }
+.apigrid .v { font: 500 15px/1 var(--ui); color: var(--fg); }
+.apigrid .d { font: 10.5px/1 var(--mono); color: var(--dim); }
+.note { font: 11px/1.45 var(--mono); color: var(--dim); }
+.machines-nav { display: flex; align-items: center; gap: 6px; }
+.panehead { white-space: nowrap; }
+.panehead > * { flex: none; }
+.panehead > .trunc { flex: 0 1 auto; }
+.panehead > .grow { flex: 1 1 0; }

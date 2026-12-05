@@ -32,6 +32,10 @@ export type Agent = {
   id: string
   address: string
   program: ProgramId
+  /** Machine the terminal runs on ('local' = this computer). */
+  machine: string
+  /** Account the program is signed in with; limits belong to it, not to the machine. */
+  account: string
   model: string
   title: string
   space: string
@@ -54,12 +58,10 @@ export type Agent = {
   ask?: { tool: string; detail: string }
 }
 
-export type Space = { id: string; name: string; folder: string; color: string; branch: string }
+export type Space = { id: string; name: string; folder: string; color: string; branch: string; machine: string }
 
 export type Tab = { id: string; space: string; title: string; agent?: string; shell?: Line[] }
 
-export type Limit = { label: string; pct: number; resetsAt: number }
-export type ProviderLimits = { provider: string; program: ProgramId; plan: string; items: Limit[] }
 
 const now = Date.now()
 const MIN = 60_000
@@ -91,10 +93,11 @@ function ctx(parts: [number, number, number, number, number]): ContextPart[] {
 }
 
 export const SPACES: Space[] = [
-  { id: 'sp-api', name: 'api-gateway', folder: '~/Project/api-gateway', color: '#5ab0ff', branch: 'fix/token-expiry' },
-  { id: 'sp-herdr', name: 'herdr-layout', folder: '~/Project/AI/herdr-layout', color: '#c8f25a', branch: 'main' },
-  { id: 'sp-ds', name: 'design-system', folder: '~/Project/design-system', color: '#c792ea', branch: 'chore/tokens' },
-  { id: 'sp-infra', name: 'infra', folder: '~/Project/infra', color: '#f2a65a', branch: 'feat/staging-bucket' },
+  { id: 'sp-api', name: 'api-gateway', folder: '~/Project/api-gateway', color: '#5ab0ff', branch: 'fix/token-expiry', machine: 'local' },
+  { id: 'sp-herdr', name: 'herdr-layout', folder: '~/Project/AI/herdr-layout', color: '#c8f25a', branch: 'main', machine: 'local' },
+  { id: 'sp-ds', name: 'design-system', folder: '~/Project/design-system', color: '#c792ea', branch: 'chore/tokens', machine: 'local' },
+  { id: 'sp-infra', name: 'infra', folder: '~/Project/infra', color: '#f2a65a', branch: 'feat/staging-bucket', machine: 'local' },
+  { id: 'sp-ml', name: 'ml-pipeline', folder: '~/work/ml-pipeline', color: '#4fd1c5', branch: 'perf/feature-extract', machine: 'devbox' },
 ]
 
 export const AGENTS: Agent[] = [
@@ -102,6 +105,8 @@ export const AGENTS: Agent[] = [
     id: 'a1',
     address: 't12',
     program: 'claude',
+    machine: 'local',
+    account: 'claude-max',
     model: 'claude-opus-5-5',
     title: 'Fix token expiry check in auth middleware',
     space: 'sp-api',
@@ -152,6 +157,8 @@ export const AGENTS: Agent[] = [
     id: 'a2',
     address: 't14',
     program: 'codex',
+    machine: 'local',
+    account: 'codex-pro',
     model: 'gpt-5.5-codex',
     title: 'Cursor pagination for /orders',
     space: 'sp-api',
@@ -198,6 +205,8 @@ export const AGENTS: Agent[] = [
     address: 't15',
     parent: 'a2',
     program: 'codex',
+    machine: 'local',
+    account: 'codex-pro',
     model: 'gpt-5.5-codex-mini',
     title: 'Explore: orders query plans',
     space: 'sp-api',
@@ -227,6 +236,8 @@ export const AGENTS: Agent[] = [
     address: 't16',
     parent: 'a2',
     program: 'codex',
+    machine: 'local',
+    account: 'codex-pro',
     model: 'gpt-5.5-codex-mini',
     title: 'Run the orders test suite',
     space: 'sp-api',
@@ -254,6 +265,8 @@ export const AGENTS: Agent[] = [
     id: 'a3',
     address: 't8',
     program: 'claude',
+    machine: 'local',
+    account: 'claude-max',
     model: 'claude-opus-5-5',
     title: 'Three-column Herdr layout prototype',
     space: 'sp-herdr',
@@ -305,6 +318,8 @@ export const AGENTS: Agent[] = [
     address: 't9',
     parent: 'a3',
     program: 'claude',
+    machine: 'local',
+    account: 'claude-max',
     model: 'claude-haiku-5-5',
     title: 'Research: gallery mod patterns',
     space: 'sp-herdr',
@@ -331,6 +346,8 @@ export const AGENTS: Agent[] = [
     id: 'a4',
     address: 't21',
     program: 'claude',
+    machine: 'local',
+    account: 'claude-max',
     model: 'claude-sonnet-5-5',
     title: 'Migrate Button to the new color tokens',
     space: 'sp-ds',
@@ -374,6 +391,8 @@ export const AGENTS: Agent[] = [
     id: 'a5',
     address: 't23',
     program: 'pi',
+    machine: 'local',
+    account: 'claude-max',
     model: 'pi-agent',
     title: 'Draft release notes for v2.4',
     space: 'sp-ds',
@@ -400,6 +419,8 @@ export const AGENTS: Agent[] = [
     id: 'a6',
     address: 't30',
     program: 'gemini',
+    machine: 'local',
+    account: 'gemini',
     model: 'gemini-3-pro',
     title: 'Terraform: staging assets bucket',
     space: 'sp-infra',
@@ -421,6 +442,88 @@ export const AGENTS: Agent[] = [
     timeline: [{ prompt: 'Add a private staging bucket with lifecycle rules', start: now - 5.5 * HOUR, dur: 26 * MIN, state: 'ok' }],
     files: [{ path: 'modules/storage/main.tf', op: 'E' }],
     transcript: [{ k: 'tool', t: 'shell', arg: 'terraform plan -out=staging.plan' }, { k: 'ok', t: 'Plan: 3 to add, 0 to change, 0 to destroy.' }, { k: 'blank' }],
+  },
+  {
+    id: 'a7',
+    address: 'devbox/t3',
+    program: 'claude',
+    machine: 'devbox',
+    account: 'claude-max',
+    model: 'claude-opus-5-5',
+    title: 'Speed up the feature extraction job',
+    space: 'sp-ml',
+    branch: 'perf/feature-extract',
+    folder: '~/work/ml-pipeline',
+    status: 'working',
+    since: now - 6 * MIN,
+    startedAt: now - 48 * MIN,
+    contextWindow: 200_000,
+    context: ctx([3_100, 11_800, 2_200, 1_700, 84_300]),
+    tokens: { input: 52_900, output: 14_100, cacheRead: 1_910_000, cacheWrite: 120_000 },
+    cost: 4.71,
+    turns: 8,
+    tools: [
+      { name: 'Bash', count: 29 },
+      { name: 'Read', count: 24 },
+      { name: 'Edit', count: 11 },
+    ],
+    activity: series(41, 36, 2600, 1500, true),
+    timeline: [
+      { prompt: 'Profile extract_features.py on the 10k sample', start: now - 48 * MIN, dur: 19 * MIN, state: 'ok' },
+      { prompt: 'Vectorize the rolling windows, keep outputs identical', start: now - 6 * MIN, dur: 6 * MIN, state: 'running' },
+    ],
+    files: [
+      { path: 'pipeline/extract_features.py', op: 'E' },
+      { path: 'tests/test_features.py', op: 'E' },
+      { path: 'profile.out', op: 'R' },
+    ],
+    transcript: [
+      { k: 'user', t: 'Vectorize the rolling windows, keep outputs identical' },
+      { k: 'blank' },
+      { k: 'tool', t: 'Bash', arg: 'python -m pytest tests/test_features.py -q' },
+      { k: 'ok', t: '18 passed in 41.2s' },
+      { k: 'tool', t: 'Update', arg: 'pipeline/extract_features.py' },
+      { k: 'del', t: '  88 -   for i in range(len(df)): out[i] = df.price[i-w:i].mean()' },
+      { k: 'add', t: '  88 +   out = df.price.rolling(w, min_periods=1).mean().to_numpy()' },
+      { k: 'blank' },
+    ],
+  },
+  {
+    id: 'a8',
+    address: 'devbox/t5',
+    program: 'codex',
+    machine: 'devbox',
+    account: 'codex-api',
+    model: 'gpt-5.5-codex',
+    title: 'Add retries to the S3 uploader',
+    space: 'sp-ml',
+    branch: 'fix/s3-retries',
+    folder: '~/work/ml-pipeline',
+    status: 'done',
+    since: now - 14 * MIN,
+    startedAt: now - 37 * MIN,
+    contextWindow: 272_000,
+    context: ctx([2_800, 9_200, 0, 600, 38_900]),
+    tokens: { input: 41_300, output: 9_700, cacheRead: 210_000, cacheWrite: 0 },
+    cost: 0.86,
+    turns: 3,
+    tools: [
+      { name: 'shell', count: 14 },
+      { name: 'apply_patch', count: 4 },
+    ],
+    activity: series(43, 36, 900, 800, false),
+    timeline: [{ prompt: 'Retry S3 uploads with backoff, max 5 tries', start: now - 37 * MIN, dur: 23 * MIN, state: 'ok' }],
+    files: [
+      { path: 'pipeline/upload.py', op: 'E' },
+      { path: 'tests/test_upload.py', op: 'W' },
+    ],
+    transcript: [
+      { k: 'tool', t: 'shell', arg: 'pytest tests/test_upload.py -q' },
+      { k: 'ok', t: '7 passed in 2.10s' },
+      { k: 'blank' },
+      { k: 'text', t: 'Uploads now retry with exponential backoff (0.5s base, 5 tries) and log each retry.' },
+      { k: 'blank' },
+    ],
   },
 ]
 
@@ -445,27 +548,106 @@ export const TABS: Tab[] = [
   { id: 'tb5', space: 'sp-ds', title: 'button tokens', agent: 'a4' },
   { id: 'tb6', space: 'sp-ds', title: 'release notes', agent: 'a5' },
   { id: 'tb7', space: 'sp-infra', title: 'staging bucket', agent: 'a6' },
+  { id: 'tb8', space: 'sp-ml', title: 'feature extract', agent: 'a7' },
+  { id: 'tb9', space: 'sp-ml', title: 's3 retries', agent: 'a8' },
+  {
+    id: 'tb10',
+    space: 'sp-ml',
+    title: 'gpu',
+    shell: [
+      { k: 'shell', t: 'nvidia-smi --query-gpu=name,utilization.gpu,memory.used --format=csv', cwd: '~/work/ml-pipeline' },
+      { k: 'out', t: 'name, utilization.gpu [%], memory.used [MiB]' },
+      { k: 'out', t: 'NVIDIA RTX 6000 Ada, 87 %, 31244 MiB' },
+      { k: 'blank' },
+    ],
+  },
 ]
 
-export const LIMITS: ProviderLimits[] = [
+export type Machine = { id: string; name: string; host: string | null; os: string; online: boolean; latency?: number; color: string }
+
+// Machine colors: categorical slots 1–2, validated as an adjacent pair on the dark surface.
+export const MACHINES: Machine[] = [
+  { id: 'local', name: 'This Mac', host: null, os: 'macOS 27', online: true, color: '#338ced' },
+  { id: 'devbox', name: 'devbox', host: 'dev@devbox.lan', os: 'Ubuntu 24.04', online: true, latency: 38, color: '#e76624' },
+]
+
+export type Window = { label: string; pct: number; resetsAt: number; byMachine: Record<string, number> }
+
+export type Account =
+  | {
+      id: string
+      kind: 'subscription'
+      provider: string
+      program: ProgramId
+      plan: string
+      /** What identifies the login, so the same account on two machines is counted once. */
+      identity: string
+      windows: Window[]
+    }
+  | {
+      id: string
+      kind: 'api'
+      provider: string
+      program: ProgramId
+      plan: string
+      identity: string
+      spendToday: number
+      spendMonth: number
+      budgetMonth: number | null
+      tokensToday: number
+      /** Remaining share of the per-minute token limit, from the last response's rate-limit headers. */
+      tpmLeft: number
+      byMachine: Record<string, number>
+    }
+
+export const ACCOUNTS: Account[] = [
   {
+    id: 'claude-max',
+    kind: 'subscription',
     provider: 'Claude',
     program: 'claude',
     plan: 'Max 20x',
-    items: [
-      { label: '5h session', pct: 62, resetsAt: now + 72 * MIN },
-      { label: 'Weekly · all models', pct: 38, resetsAt: now + 3.4 * 24 * HOUR },
-      { label: 'Weekly · Opus', pct: 81, resetsAt: now + 3.4 * 24 * HOUR },
+    identity: 'Claude account ··4f2c',
+    windows: [
+      { label: '5h session', pct: 62, resetsAt: now + 72 * MIN, byMachine: { local: 47, devbox: 15 } },
+      { label: 'Weekly · all models', pct: 38, resetsAt: now + 3.4 * 24 * HOUR, byMachine: { local: 29, devbox: 9 } },
+      { label: 'Weekly · Opus', pct: 81, resetsAt: now + 3.4 * 24 * HOUR, byMachine: { local: 64, devbox: 17 } },
     ],
   },
   {
+    id: 'codex-pro',
+    kind: 'subscription',
     provider: 'Codex',
     program: 'codex',
-    plan: 'Pro',
-    items: [
-      { label: '5h session', pct: 21, resetsAt: now + 3.1 * HOUR },
-      { label: 'Weekly', pct: 44, resetsAt: now + 5.2 * 24 * HOUR },
+    plan: 'ChatGPT Pro',
+    identity: 'ChatGPT login',
+    windows: [
+      { label: '5h session', pct: 21, resetsAt: now + 3.1 * HOUR, byMachine: { local: 21 } },
+      { label: 'Weekly', pct: 44, resetsAt: now + 5.2 * 24 * HOUR, byMachine: { local: 44 } },
     ],
+  },
+  {
+    id: 'codex-api',
+    kind: 'api',
+    provider: 'Codex',
+    program: 'codex',
+    plan: 'API key',
+    identity: 'sk-…9f3a',
+    spendToday: 3.42,
+    spendMonth: 61.8,
+    budgetMonth: 200,
+    tokensToday: 1_240_000,
+    tpmLeft: 0.92,
+    byMachine: { devbox: 3.42 },
+  },
+  {
+    id: 'gemini',
+    kind: 'subscription',
+    provider: 'Gemini',
+    program: 'gemini',
+    plan: 'Google login',
+    identity: 'Google account',
+    windows: [{ label: 'Daily requests', pct: 12, resetsAt: now + 9 * HOUR, byMachine: { local: 12 } }],
   },
 ]
 

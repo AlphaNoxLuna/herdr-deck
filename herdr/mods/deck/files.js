@@ -1,0 +1,495 @@
+// The Files page: a lazy tree of the focused terminal's folder (or one picked), git marks,
+// a filter, keyboard moves, a context menu for paths, and a preview below.
+import { div } from 'gpui-kit'
+import { h_flex, v_flex, InputState, Input, ScrollHandle } from 'gpui-base'
+import { focused, exec, watchFolder, home, shared, openOverlay, run, settings, window, checking } from 'herdr'
+import { palette, MONO, icon, iconButton, mono, machineTag, load, save } from './ui.js'
+import { Preview } from './preview.js'
+import { insertIntoTerminal, here, pickedRoot, pickRoot } from './nav.js'
+import { parseStatusZ } from './lib/gitparse.js'
+import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural } from './lib/format.js'
+
+const PER_FOLDER = 2000
+const LIST_SH = [
+  'n=0',
+  'for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do',
+  '  [ -e "$p" ] || [ -L "$p" ] || continue',
+  '  name=${p##*/}',
+  '  [ "$name" = .git ] && continue',
+  '  if [ -L "$p" ]; then if [ -d "$p" ]; then k=D; else k=F; fi',
+  '  elif [ -d "$p" ]; then k=d; else k=f; fi',
+  "  printf '%s\\0%s\\0' \"$k\" \"$name\"",
+  `  n=$((n+1)); [ "$n" -ge ${PER_FOLDER} ] && break`,
+  'done',
+  'test -d "$1"',
+].join('\n')
+
+async function list(dir, on) {
+  const r = await exec('sh', ['-c', LIST_SH, 'deck', dir], { on })
+  if (r.code !== 0) throw new Error(r.stderr.trim() || 'Cannot list this folder')
+  const f = r.stdout.split('\0')
+  const out = []
+  for (let i = 0; i + 1 < f.length; i += 2) {
+    const k = f[i]
+    const name = f[i + 1]
+    out.push({ name, path: joinPath(dir, name), dir: k === 'd' || k === 'D', link: k === 'D' || k === 'F', hidden: name.startsWith('.') })
+  }
+  return out.sort((a, b) => Number(b.dir) - Number(a.dir) || natural(a.name, b.name))
+}
+
+export class Files {
+  constructor(cx) {
+    this.dirs = new Map()
+    this.expanded = new Set(load('files.expanded', []))
+    this.showHidden = load('files.hidden', false)
+    this.previewH = load('files.previewH', 360)
+    this.sel = null
+    this.filter = ''
+    this.marks = { files: new Map(), dirs: new Set() }
+    this.git = null
+    this.preview = new Preview()
+    this.maxed = false
+    this.scroll = ScrollHandle.new()
+    this.keys = cx.focus_handle()
+    this.filterInput = InputState.new({ placeholder: 'Filter loaded files…' })
+    this.filterInput.on('change', (_e, cx) => { this.filter = this.filterInput.value(); cx.notify() })
+    this.pathInput = InputState.new({ placeholder: 'A folder, ~ for home' })
+    this.pathInput.on('submit', (_e, cx) => this.submitPath(cx))
+    this.pathInput.on('blur', (_e, cx) => { this.editing = false; cx.notify() })
+    this.cmdAt = shared('deck.files.cmd')?.at ?? 0
+    this.requestAt = shared('deck.files.request')?.at ?? 0
+    if (checking()) return
+    cx.timer.every(10_000, (cx) => {
+      // Another machine can't be watched: look again while shown.
+      if (this.on && window()?.visible !== false) this.refresh(cx)
+    })
+  }
+
+  close() {
+    this.watch?.cancel()
+    this.preview.close()
+    this.filterInput.release?.()
+    this.pathInput.release?.()
+  }
+
+  // ---- where
+
+  sync(cx) {
+    const h = here()
+    const root = pickedRoot(h.space) ?? h.cwd
+    const key = JSON.stringify([h.on, root])
+    if (key === this.key) return
+    this.key = key
+    this.root = root
+    this.on = h.on
+    this.space = h.space
+    this.dirs = new Map()
+    this.sel = null
+    this.git = null
+    this.marks = { files: new Map(), dirs: new Set() }
+    if (!root) return
+    this.load(root, cx)
+    for (const d of this.expanded) if (d.startsWith(root + '/')) this.load(d, cx)
+    this.loadGit(cx)
+    this.startWatch(cx)
+  }
+
+  goRoot(path, cx) {
+    pickRoot(this.space, path)
+    this.filter = ''
+    this.filterInput.set_value('')
+    this.sync(cx)
+    cx.notify()
+  }
+
+  follow(cx) {
+    pickRoot(this.space, null)
+    this.sync(cx)
+    cx.notify()
+  }
+
+  goHome(cx) {
+    if (!this.on) return this.goRoot(home(), cx)
+    const key = this.key
+    cx.spawn(async (cx) => {
+      const r = await exec('sh', ['-c', 'cd && pwd'], { on: this.on }).catch(() => null)
+      if (this.key === key && r?.code === 0) this.goRoot(r.stdout.trim(), cx)
+    })
+  }
+
+  submitPath(cx) {
+    const raw = this.pathInput.value().trim()
+    const p = (raw.replace(/^~(?=\/|$)/, this.on ? '~' : home()).replace(/\/+$/, '') || '/')
+    const key = this.key
+    cx.spawn(async (cx) => {
+      const r = await exec('sh', ['-c', 'cd "$1" 2>/dev/null && pwd', 'deck', p.startsWith('~') ? p.replace(/^~/, '$HOME') : p], { on: this.on }).catch(() => null)
+      if (this.key !== key) return
+      if (r?.code === 0 && r.stdout.trim()) {
+        this.editing = false
+        this.goRoot(r.stdout.trim(), cx)
+      } else {
+        this.pathError = `Can't open ${p}`
+        cx.notify()
+      }
+    })
+  }
+
+  startWatch(cx) {
+    this.watch?.cancel()
+    this.watch = null
+    if (this.on || !this.root) return
+    const key = this.key
+    cx.spawn(async (cx) => {
+      try {
+        while (this.key === key) {
+          const w = (this.watch = watchFolder(this.root))
+          const changed = await w
+          if (this.key !== key || !changed.length) continue
+          await cx.sleep(300)
+          this.refresh(cx)
+        }
+      } catch {
+        // Too many folders watched: the timer still refreshes remote ones; local ones on demand.
+      }
+    })
+  }
+
+  // ---- data
+
+  load(dir, cx, force = false) {
+    if (!force && this.dirs.has(dir) && this.dirs.get(dir) !== 'error') return
+    if (!this.dirs.has(dir)) this.dirs.set(dir, 'loading')
+    const key = this.key
+    cx.spawn(async (cx) => {
+      try {
+        const entries = await list(dir, this.on)
+        if (this.key === key) this.dirs.set(dir, entries)
+      } catch (e) {
+        if (this.key === key) this.dirs.set(dir, { error: String(e?.message ?? e) })
+      }
+      cx.notify()
+    })
+  }
+
+  loadGit(cx) {
+    const key = this.key
+    const root = this.root
+    cx.spawn(async (cx) => {
+      const top = await exec('git', ['rev-parse', '--show-toplevel'], { cwd: root, on: this.on }).catch(() => null)
+      if (this.key !== key) return
+      if (top?.code !== 0) {
+        this.git = { repo: false }
+        this.marks = { files: new Map(), dirs: new Set() }
+        return cx.notify()
+      }
+      const repo = top.stdout.trim()
+      const [st, br] = await Promise.all([
+        exec('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repo, on: this.on }),
+        exec('git', ['branch', '--show-current'], { cwd: repo, on: this.on }),
+      ]).catch(() => [null, null])
+      if (this.key !== key) return
+      const files = new Map()
+      const dirs = new Set()
+      for (const f of st?.code === 0 ? parseStatusZ(st.stdout).slice(0, 10_000) : []) {
+        const abs = joinPath(repo, f.path)
+        files.set(abs, f.x === '?' ? 'U' : f.y !== ' ' ? f.y : f.x)
+        for (let d = parentDir(abs); d.length > repo.length; d = parentDir(d)) dirs.add(d)
+      }
+      this.git = { repo: true, root: repo, branch: br?.stdout.trim() || 'HEAD' }
+      this.marks = { files, dirs }
+      cx.notify()
+    })
+  }
+
+  refresh(cx) {
+    if (!this.root) return
+    this.load(this.root, cx, true)
+    for (const d of this.expanded) if (d.startsWith(this.root + '/') && this.dirs.has(d)) this.load(d, cx, true)
+    this.loadGit(cx)
+  }
+
+  toggle(path, cx, want) {
+    const open = this.expanded.has(path)
+    if ((want ?? !open) === open) return
+    if (open) for (const d of [...this.expanded]) { if (d === path || d.startsWith(path + '/')) this.expanded.delete(d) }
+    else {
+      this.expanded.add(path)
+      this.load(path, cx)
+    }
+    save('files.expanded', [...this.expanded].slice(-300))
+    cx.notify()
+  }
+
+  openFile(path, cx) {
+    this.sel = path
+    this.preview.open(cx, path, this.on)
+  }
+
+  /** A path asked for elsewhere (Git, Agent): show its folder and open it. */
+  reveal(path, on, cx) {
+    if ((on ?? null) !== (this.on ?? null)) return this.say(`${basename(path)} is on ${on ?? 'this computer'}; Files shows ${this.on ?? 'this computer'}`, cx)
+    if (!this.root || !path.startsWith(this.root + '/')) this.goRoot(parentDir(path), cx)
+    for (let d = parentDir(path); d.length > this.root.length; d = parentDir(d)) {
+      this.expanded.add(d)
+      this.load(d, cx)
+    }
+    this.openFile(path, cx)
+  }
+
+  rows() {
+    const q = this.filter.trim().toLowerCase()
+    const walk = (dir, depth) => {
+      const st = this.dirs.get(dir)
+      if (!Array.isArray(st)) return []
+      const out = []
+      for (const e of st) {
+        if (!this.showHidden && e.hidden) continue
+        const open = this.expanded.has(e.path)
+        const kids = e.dir && (open || q) ? walk(e.path, depth + 1) : []
+        if (q && !e.name.toLowerCase().includes(q) && !kids.length) continue
+        out.push({ e, depth, open: open || Boolean(q && kids.length) })
+        if (e.dir && (open || (q && kids.length))) out.push(...kids)
+      }
+      return out
+    }
+    return this.root ? walk(this.root, 0) : []
+  }
+
+  // ---- actions
+
+  copy(text, cx) {
+    cx.write_to_clipboard(text)
+    this.say(`Copied ${text}`, cx)
+  }
+
+  say(text, cx) {
+    this.toast = text
+    this.toastAt = Date.now()
+    cx.timer.after(2100, (cx) => cx.notify())
+    cx.notify()
+  }
+
+  menu(e) {
+    const rel = relative(this.root, e.path)
+    const local = !this.on
+    const items = [
+      { header: e.dir ? `${e.name}/` : e.name },
+      e.dir
+        ? { label: this.expanded.has(e.path) ? 'Collapse' : 'Expand', icon: 'folder-open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'toggle', path: e.path } } }
+        : { label: 'Open preview', icon: 'open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'open', path: e.path } } },
+      ...(e.dir ? [{ label: 'Open as root', icon: 'folder', do: { shared: 'deck.files.cmd', value: { op: 'root', path: e.path } } }] : []),
+      { sep: true },
+      { label: 'Copy path', icon: 'copy', shortcut: '⌘C', do: { copy: e.path } },
+      { label: 'Copy relative path', icon: 'copy', shortcut: '⌥⌘C', do: { copy: rel } },
+      { label: 'Copy name', icon: 'copy', do: { copy: e.name } },
+      { label: 'Copy as @mention', icon: 'at', do: { copy: `@${rel}` } },
+      { sep: true },
+      { label: 'Insert path into terminal', icon: 'terminal', shortcut: '⌘⏎', do: { insert: rel } },
+      ...(e.dir ? [{ label: 'Open terminal here', icon: 'terminal', do: { run: 'tab.new', args: { folder: e.path } } }] : []),
+      ...(local ? [{ label: 'Reveal in Finder', icon: 'reveal', do: { reveal: e.path } }] : []),
+      ...(local && !e.dir ? [{ label: 'Open with default app', icon: 'open', do: { open: e.path } }] : []),
+    ]
+    this.openMenu(items)
+  }
+
+  rootMenu() {
+    const local = !this.on
+    this.openMenu([
+      { header: `${basename(this.root)}/` },
+      { label: 'Copy folder path', icon: 'copy', do: { copy: this.root } },
+      { label: 'Insert path into terminal', icon: 'terminal', do: { insert: this.root } },
+      { label: 'Open terminal here', icon: 'terminal', do: { run: 'tab.new', args: { folder: this.root } } },
+      ...(local ? [{ label: 'Reveal in Finder', icon: 'reveal', do: { reveal: this.root } }] : []),
+      { label: 'Refresh', icon: 'refresh', do: { shared: 'deck.files.cmd', value: { op: 'refresh' } } },
+    ])
+  }
+
+  openMenu(items) {
+    const h = items.reduce((n, i) => n + (i.sep ? 9 : i.header ? 24 : 28), 12)
+    openOverlay({ mod: 'deck', kind: 'popup', width: 250, height: h, props: { menu: 'items', items } })
+  }
+
+  handleShared(cx) {
+    const cmd = shared('deck.files.cmd')
+    if (cmd?.at > this.cmdAt) {
+      this.cmdAt = cmd.at
+      if (cmd.op === 'open') this.openFile(cmd.path, cx)
+      else if (cmd.op === 'toggle') this.toggle(cmd.path, cx)
+      else if (cmd.op === 'root') this.goRoot(cmd.path, cx)
+      else if (cmd.op === 'refresh') this.refresh(cx)
+    }
+    const req = shared('deck.files.request')
+    if (req?.at > this.requestAt) {
+      this.requestAt = req.at
+      this.reveal(req.path, req.on, cx)
+    }
+  }
+
+  onKey(e, rows, cx) {
+    const i = rows.findIndex((r) => r.e.path === this.sel)
+    const cur = rows[i]
+    const mod = e.modifiers.platform || e.modifiers.control
+    const move = (n) => {
+      const r = rows[n]
+      if (!r) return
+      this.sel = r.e.path
+      if (!r.e.dir && this.preview.path) this.preview.open(cx, r.e.path, this.on)
+      this.scroll.scroll_to_item(n)
+    }
+    if (e.key === 'down') move(i < 0 ? 0 : Math.min(rows.length - 1, i + 1))
+    else if (e.key === 'up') move(Math.max(0, i - 1))
+    else if (!cur) return
+    else if (e.key === 'right' && cur.e.dir) {
+      if (!this.expanded.has(cur.e.path)) this.toggle(cur.e.path, cx, true)
+      else if (rows[i + 1]?.depth > cur.depth) move(i + 1)
+    } else if (e.key === 'left') {
+      if (cur.e.dir && this.expanded.has(cur.e.path)) this.toggle(cur.e.path, cx, false)
+      else {
+        const up = rows.findIndex((r) => r.e.path === parentDir(cur.e.path))
+        if (up >= 0) move(up)
+      }
+    } else if (e.key === 'enter' && mod) insertIntoTerminal(cx, relative(this.root, cur.e.path))
+    else if (e.key === 'enter') cur.e.dir ? this.toggle(cur.e.path, cx) : this.openFile(cur.e.path, cx)
+    else if (e.key === 'c' && mod) this.copy(e.modifiers.alt ? relative(this.root, cur.e.path) : cur.e.path, cx)
+    else if (e.key === 'escape' && this.preview.path) this.preview.close()
+    else return
+    cx.stop_propagation()
+    cx.notify()
+  }
+
+  // ---- view
+
+  toolbar(t, cx) {
+    const segs = (this.root ?? '').split('/').filter(Boolean)
+    const homeDir = this.on ? null : home()
+    const following = pickedRoot(this.space) === null
+    const crumbs = this.editing
+      ? div().flex_1().min_w(0).h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.accent).bg(t.panel2)
+        .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+        .child(Input.new(this.pathInput).h_full().font_family(MONO).text_size(11.5).text_color(t.foreground))
+      : h_flex().id('crumbs').flex_1().min_w(0).h(28).px(4).gap(2).items_center().rounded(6).overflow_hidden()
+        .font_family(MONO).text_size(11.5).text_color(t.muted).cursor_text().hover((s) => s.bg(t.panel2)).tooltip('Click to type a path')
+        .on_click((_e, cx) => {
+          this.editing = true
+          this.pathError = null
+          this.pathInput.set_value(this.on ? this.root ?? '' : tildify(this.root ?? '', home()))
+          this.pathInput.focus()
+          cx.notify()
+        })
+        .when(Boolean(this.on), (el) => el.child(machineTag(t, this.on).mr(4)))
+        .child(this.crumb(t, '/', '/', segs.length === 0))
+        .children(segs.flatMap((s, i) => {
+          const p = '/' + segs.slice(0, i + 1).join('/')
+          return [...(i > 0 ? [div().text_color(t.dim).child('/')] : []), this.crumb(t, p, p === homeDir ? '~' : s, i === segs.length - 1)]
+        }))
+    return h_flex().h(40).flex_none().px(8).gap(4).items_center().border_b(1).border_color(t.border)
+      .child(iconButton(t, 'f-up', 'up', 'Parent folder', (_e, cx) => this.root && this.root !== '/' && this.goRoot(parentDir(this.root), cx)))
+      .child(crumbs)
+      .child(iconButton(t, 'f-follow', 'terminal', following ? 'Following the terminal’s folder' : 'Follow the terminal’s folder', (_e, cx) => this.follow(cx), { on: following }))
+      .child(iconButton(t, 'f-home', 'home', 'Home', (_e, cx) => this.goHome(cx)))
+      .child(iconButton(t, 'f-hidden', this.showHidden ? 'eye' : 'eye-off', this.showHidden ? 'Hide dotfiles' : 'Show dotfiles',
+        (_e, cx) => { this.showHidden = !this.showHidden; save('files.hidden', this.showHidden); cx.notify() }, { on: this.showHidden }))
+      .child(iconButton(t, 'f-collapse', 'collapse', 'Collapse all', (_e, cx) => {
+        for (const d of [...this.expanded]) if (d.startsWith(this.root + '/')) this.expanded.delete(d)
+        save('files.expanded', [...this.expanded])
+        cx.notify()
+      }))
+      .child(iconButton(t, 'f-refresh', 'refresh', 'Refresh', (_e, cx) => this.refresh(cx)))
+  }
+
+  crumb(t, path, text, last) {
+    return div().id(`crumb-${path}`).px(3).py(4).rounded(4).flex_none().cursor_pointer()
+      .text_color(last ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.goRoot(path, cx) })
+      .child(text)
+  }
+
+  row(t, { e, depth, open }, cx) {
+    const mark = this.marks.files.get(e.path)
+    const badge = fileBadge(e.name)
+    const markColor = mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : mark === 'R' ? t.done : t.muted
+    const st = e.dir ? this.dirs.get(e.path) : null
+    const sel = this.sel === e.path
+    return h_flex().id(`f-${e.path}`).h(24).flex_none().pl(8 + depth * 14).pr(10).gap(6).items_center()
+      .bg(sel ? t.selected : '#00000000').hover((s) => s.bg(sel ? t.selected : t.hover))
+      .when(sel && this.keys.is_focused(), (el) => el.border_l(2).border_color(t.accent))
+      .on_click((ev, cx) => {
+        this.keys.focus()
+        this.sel = e.path
+        if (e.dir && ev.click_count === 2) this.goRoot(e.path, cx)
+        else if (e.dir) this.toggle(e.path, cx)
+        else this.openFile(e.path, cx)
+        cx.notify()
+      })
+      .on_mouse_down('right', (_ev, cx) => { cx.stop_propagation(); this.sel = e.path; this.menu(e); cx.notify() })
+      .child(e.dir ? icon(open ? 'chevron-down' : 'chevron', 12).text_color(t.dim) : div().w(12).flex_none())
+      .child(e.dir
+        ? icon(open ? 'folder-open' : 'folder', 14).text_color(t.muted)
+        : div().w(18).flex_none().font_family(MONO).text_size(8.5).font_bold().text_center().text_color(badge.color).child(badge.label))
+      .child(div().min_w(0).truncate().text_size(12.5)
+        .text_color(mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : e.hidden ? t.dim : t.fg2)
+        .when(mark === 'D', (el) => el.line_through())
+        .child(e.name))
+      .when(e.link, (el) => el.child(mono(t, '↪', 10)))
+      .when(st === 'loading', (el) => el.child(mono(t, '…', 11)))
+      .child(div().flex_1())
+      .when(Boolean(mark), (el) => el.child(div().font_family(MONO).text_size(10.5).font_semibold().text_color(markColor).child(mark)))
+      .when(!mark && e.dir && this.marks.dirs.has(e.path), (el) => el.child(div().size(6).rounded_full().bg(t.warn).opacity(0.8)))
+  }
+
+  render(cx) {
+    this.sync(cx)
+    this.handleShared(cx)
+    const t = palette()
+    const rows = this.rows()
+    const rootSt = this.root ? this.dirs.get(this.root) : null
+    const showTree = !(this.maxed && this.preview.path)
+    const zoom = settings().zoom ?? 1
+    const toastOn = this.toast && Date.now() - this.toastAt < 2000
+    const tree = v_flex().id('f-tree').flex_1().min_h(0).pt(2).pb(10).overflow_y_scrollbar().track_scroll(this.scroll)
+      .track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, rows, cx))
+      .on_mouse_down('right', (_e, cx) => this.root && this.rootMenu())
+      .children(rows.map((r) => this.row(t, r, cx)))
+      .when(!this.root, (el) => el.child(div().p(20).child(mono(t, 'No folder: focus a terminal.', 12))))
+      .when(rootSt === 'loading', (el) => el.child(div().p(20).child(mono(t, 'Loading…', 12))))
+      .when(Boolean(rootSt?.error), (el) => el.child(div().p(20).child(mono(t, rootSt.error, 12, t.del))))
+      .when(Array.isArray(rootSt) && !rows.length, (el) => el.child(div().p(20).child(mono(t, this.filter ? 'No loaded file matches.' : 'Empty folder.', 12))))
+    return v_flex().id('deck-files').size_full().min_h(0).bg(t.chrome).text_color(t.foreground).relative()
+      .on_size_change((size, cx) => { this.height = size.height / zoom; cx.notify() })
+      .on_window_mouse_move((e, cx) => {
+        if (!this.drag) return
+        if (e.pressed_button !== 'left') { this.drag = null; return }
+        const max = Math.max(140, (this.height ?? 800) - 180)
+        this.previewH = Math.max(140, Math.min(max, this.drag.h - (e.position.y - this.drag.y) / zoom))
+        cx.notify()
+      })
+      .on_window_mouse_up('left', () => { if (this.drag) { this.drag = null; save('files.previewH', this.previewH) } })
+      .child(this.toolbar(t, cx))
+      .when(Boolean(this.pathError) && this.editing, (el) => el.child(div().px(12).py(4).child(mono(t, this.pathError, 11, t.del))))
+      .when(showTree, (el) => el
+        .child(h_flex().h(28).flex_none().mx(8).my(6).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
+          .child(icon('search', 13).text_color(t.dim))
+          .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+            .child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground)))
+          .when(Boolean(this.filter), (el) => el.child(iconButton(t, 'f-clear', 'x', 'Clear', (_e, cx) => { this.filter = ''; this.filterInput.set_value(''); cx.notify() }, { size: 18, glyph: 11 })))
+          .when(Boolean(this.git?.repo), (el) => el.child(h_flex().id('f-branch').h(20).px(7).gap(5).flex_none().items_center().rounded(6).border_1().border_color(t.line2).bg(t.raised)
+            .font_family(MONO).text_size(11).text_color(t.fg2).tooltip(this.git.root)
+            .child(icon('branch', 11).text_color(t.accent)).child(div().max_w(120).truncate().child(this.git.branch)))))
+        .child(tree))
+      .when(Boolean(this.preview.path), (el) => el
+        .when(!this.maxed, (el) => el.child(div().id('f-split').h(5).flex_none().cursor_row_resize().border_t(1).border_color(t.border)
+          .hover((s) => s.border_color(t.accent))
+          .on_mouse_down('left', (e, cx) => { cx.stop_propagation(); this.drag = { y: e.position.y, h: this.previewH } })))
+        .child(div().when(this.maxed, (el) => el.flex_1()).when(!this.maxed, (el) => el.h(this.previewH)).flex_none().min_h(0)
+          .child(this.preview.render(cx, {
+            root: this.root,
+            maximized: this.maxed,
+            onMax: (cx) => { this.maxed = !this.maxed; cx.notify() },
+            onClose: (cx) => { this.preview.close(); this.maxed = false; cx.notify() },
+            onOpen: (p, cx) => this.reveal(p, this.on, cx),
+            onCopy: (p, cx) => this.copy(p, cx),
+          }))))
+      .when(Boolean(toastOn), (el) => el.child(div().absolute().bottom(14).left(0).right(0).flex().justify_center()
+        .child(div().max_w(360).truncate().px(12).py(8).rounded(8).bg(t.foreground).text_color(t.canvas).font_family(MONO).text_size(12).child(this.toast))))
+  }
+}

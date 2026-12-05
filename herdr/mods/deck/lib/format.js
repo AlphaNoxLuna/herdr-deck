@@ -1,0 +1,107 @@
+// Pure helpers: no Herdr or GPUI imports, so tests run them under Node.
+
+export const basename = (p) => String(p ?? '').replace(/\/+$/, '').split('/').pop() || '/'
+export const parentDir = (p) => {
+  const s = String(p).replace(/\/+$/, '')
+  const i = s.lastIndexOf('/')
+  return i <= 0 ? '/' : s.slice(0, i)
+}
+export const joinPath = (root, rel) => (rel ? `${root.replace(/\/+$/, '')}/${rel}` : root)
+export const relative = (root, p) => (p === root ? '.' : p.startsWith(root.replace(/\/+$/, '') + '/') ? p.slice(root.replace(/\/+$/, '').length + 1) : p)
+export const tildify = (p, home) => (home && p && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p ?? '')
+export const extname = (p) => {
+  const b = basename(p)
+  const i = b.lastIndexOf('.')
+  return i > 0 ? b.slice(i + 1).toLowerCase() : ''
+}
+
+/** The machine part of a terminal address ("company/t8"), null for this computer. */
+export const machineOf = (address) => (address && address.includes('/') ? address.split('/')[0] : null)
+
+export function ago(t, now = Date.now()) {
+  const s = Math.max(0, Math.round((now - t) / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.round(m / 60)
+  if (h < 48) return `${h}h`
+  const d = Math.round(h / 24)
+  if (d < 60) return `${d}d`
+  const mo = Math.round(d / 30)
+  return mo < 24 ? `${mo}mo` : `${Math.round(d / 365)}y`
+}
+
+export function duration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  if (h >= 48) return `${Math.floor(h / 24)}d ${h % 24}h`
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`
+  if (m) return `${m}m ${String(sec).padStart(2, '0')}s`
+  return `${sec}s`
+}
+
+export const kfmt = (n) =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : String(Math.round(n))
+
+export function bytes(n) {
+  if (n < 1024) return `${n} B`
+  const u = ['KB', 'MB', 'GB']
+  let v = n / 1024
+  let i = 0
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${u[i]}`
+}
+
+export function fileKind(p) {
+  const e = extname(p)
+  if (['md', 'markdown', 'mdx'].includes(e)) return 'markdown'
+  if (['html', 'htm'].includes(e)) return 'html'
+  if (e === 'svg') return 'svg'
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico'].includes(e)) return 'image'
+  if (['pdf', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'zip', 'gz', 'tar', 'woff', 'woff2', 'ttf', 'otf'].includes(e)) return 'binary'
+  return 'text'
+}
+
+// Editor languages, as the shipped Files panel maps them.
+const LANG = { ts: 'js', tsx: 'js', mts: 'js', cts: 'js', jsx: 'js', mjs: 'js', cjs: 'js', toml: 'yaml', jsonc: 'json', svelte: 'html', vue: 'html', htm: 'html', yml: 'yaml', sh: 'bash', zsh: 'bash', py: 'python', rs: 'rust', md: 'markdown', mdx: 'markdown' }
+export const langOf = (p) => {
+  const e = extname(p) || 'txt'
+  return LANG[e] ?? e
+}
+
+/** A two-letter tag and color standing in for a file icon. */
+export function fileBadge(name) {
+  const e = extname(name)
+  const map = {
+    ts: ['TS', '#5ab0ff'], tsx: ['TX', '#5ab0ff'], js: ['JS', '#e9d35b'], jsx: ['JX', '#e9d35b'], mjs: ['JS', '#e9d35b'], cjs: ['JS', '#e9d35b'],
+    json: ['{}', '#e9a35b'], md: ['MD', '#c8f25a'], mdx: ['MD', '#c8f25a'], html: ['<>', '#f2845a'], css: ['#', '#c792ea'], scss: ['#', '#c792ea'],
+    py: ['PY', '#5ab0ff'], go: ['GO', '#4fd1c5'], rs: ['RS', '#f2a65a'], sh: ['$', '#8fd16a'], zsh: ['$', '#8fd16a'],
+    yml: ['YM', '#ff7b72'], yaml: ['YM', '#ff7b72'], toml: ['TM', '#8d939c'], lock: ['LK', '#5c626b'],
+    png: ['IM', '#c792ea'], jpg: ['IM', '#c792ea'], jpeg: ['IM', '#c792ea'], gif: ['IM', '#c792ea'], svg: ['SV', '#f2a65a'], webp: ['IM', '#c792ea'],
+    pdf: ['PD', '#ff7b72'], txt: ['TX', '#8d939c'], swift: ['SW', '#f2845a'], java: ['JV', '#f2845a'], rb: ['RB', '#ff7b72'], kt: ['KT', '#c792ea'],
+  }
+  const hit = map[e]
+  return hit ? { label: hit[0], color: hit[1] } : { label: e ? e.slice(0, 2).toUpperCase() : '··', color: '#5c626b' }
+}
+
+/** Sort order people expect for file names: case-insensitive, digit runs by value. */
+export function natural(a, b) {
+  const xa = a.toLowerCase().match(/\d+|\D+/g) ?? []
+  const ya = b.toLowerCase().match(/\d+|\D+/g) ?? []
+  for (let i = 0; i < Math.min(xa.length, ya.length); i++) {
+    const p = xa[i]
+    const q = ya[i]
+    if (p === q) continue
+    if (/^\d/.test(p) && /^\d/.test(q) && Number(p) !== Number(q)) return Number(p) - Number(q)
+    return p < q ? -1 : 1
+  }
+  return xa.length - ya.length || (a < b ? -1 : a > b ? 1 : 0)
+}
+
+/** 1234567 → "1,234,567" (no Intl in Herdr's runtime). */
+export const num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')

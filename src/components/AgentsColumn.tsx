@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useStore, SPACES } from '../store'
-import { LIMITS, PROGRAMS, STATUS_LABEL, STATUS_ORDER, type Agent, type Status } from '../lib/mock'
+import { MACHINES, PROGRAMS, STATUS_LABEL, STATUS_ORDER, type Agent, type Status } from '../lib/mock'
 import { ago, cls, duration } from '../lib/util'
 import { usePersist, useNow } from './ui'
 import { IChevronDown } from './icons'
 
 type Filter = 'all' | 'space' | Status
+type GroupBy = 'status' | 'machine'
 
 export function ProgramTile({ id, size = 18 }: { id: keyof typeof PROGRAMS; size?: number }) {
   const p = PROGRAMS[id]
@@ -16,9 +17,22 @@ export function ProgramTile({ id, size = 18 }: { id: keyof typeof PROGRAMS; size
   )
 }
 
+/** Machine identity: a colored square plus its name. */
+export function MachineTag({ id, host }: { id: string; host?: boolean }) {
+  const m = MACHINES.find((x) => x.id === id)
+  if (!m) return null
+  return (
+    <span className={cls('mtag', !m.online && 'off')} title={`${m.name}${m.host ? ` · ${m.host}` : ''} · ${m.os}${m.online ? '' : ' · offline'}`}>
+      <i style={{ background: m.color }} />
+      {m.name}
+      {host && m.host && <span className="dim">{m.host}</span>}
+    </span>
+  )
+}
+
 export const ctxUsed = (a: Agent) => a.context.reduce((s, p) => s + p.tokens, 0)
 
-function AgentRow({ a, helper, now, children }: { a: Agent; helper?: boolean; now: number; children?: React.ReactNode }) {
+function AgentRow({ a, helper, now, showMachine, children }: { a: Agent; helper?: boolean; now: number; showMachine: boolean; children?: React.ReactNode }) {
   const { agent, selectAgent } = useStore()
   const used = ctxUsed(a)
   const pct = Math.min(100, (used / a.contextWindow) * 100)
@@ -31,9 +45,8 @@ function AgentRow({ a, helper, now, children }: { a: Agent; helper?: boolean; no
         <span className="title trunc">{a.title}</span>
         <span className="time">{a.status === 'working' ? duration(now - a.since) : ago(a.since, now)}</span>
         <span className="meta">
-          <span className="trunc grow">
-            {helper ? a.address : `${space?.name ?? ''} · ${a.branch}`}
-          </span>
+          {showMachine && !helper && a.machine !== 'local' && <MachineTag id={a.machine} />}
+          <span className="trunc grow">{helper ? a.address : `${space?.name ?? ''} · ${a.branch}`}</span>
           <span className={cls('ctxbar', pct > 75 && 'hi')} title={`context ${Math.round(pct)}%`}>
             <i style={{ width: `${pct}%` }} />
           </span>
@@ -53,7 +66,8 @@ export function AgentsColumn() {
   const { agents, activeSpace } = useStore()
   const now = useNow(1000)
   const [filter, setFilter] = usePersist<Filter>('agentFilter', 'all')
-  const [folded, setFolded] = usePersist<Record<string, boolean>>('folded', { idle: false })
+  const [groupBy, setGroupBy] = usePersist<GroupBy>('groupBy', 'status')
+  const [folded, setFolded] = usePersist<Record<string, boolean>>('folded', {})
   const [helpersOpen, setHelpersOpen] = useState<Record<string, boolean>>({})
 
   const top = agents.filter((a) => !a.parent)
@@ -63,6 +77,32 @@ export function AgentsColumn() {
     [top, filter, activeSpace],
   )
   const count = (s: Status) => top.filter((a) => a.status === s).length
+  const rank = (a: Agent) => STATUS_ORDER.indexOf(a.status)
+
+  const groups =
+    groupBy === 'status'
+      ? STATUS_ORDER.map((s) => ({ key: s, list: visible.filter((a) => a.status === s), head: <StatusHead s={s} /> }))
+      : MACHINES.map((m) => ({
+          key: 'm:' + m.id,
+          list: visible.filter((a) => a.machine === m.id).sort((x, y) => rank(x) - rank(y)),
+          head: <MachineHead id={m.id} />,
+        }))
+
+  const renderAgent = (a: Agent) => {
+    const hs = helpersOf(a.id)
+    const open = helpersOpen[a.id] ?? true
+    const needs = hs.some((h) => h.status === 'blocked')
+    return (
+      <AgentRow key={a.id} a={a} now={now} showMachine={groupBy === 'status'}>
+        {hs.length > 0 && (open || needs) && hs.map((h) => <AgentRow key={h.id} a={h} helper now={now} showMachine={false} />)}
+        {hs.length > 0 && (
+          <button className="helpers-toggle" style={{ marginLeft: 49, display: 'block' }} onClick={() => setHelpersOpen({ ...helpersOpen, [a.id]: !open })}>
+            {open ? '− hide' : '+ show'} {hs.length} helper{hs.length > 1 ? 's' : ''}
+          </button>
+        )}
+      </AgentRow>
+    )
+  }
 
   return (
     <div className="pane-col" style={{ width: '100%' }}>
@@ -72,72 +112,63 @@ export function AgentsColumn() {
         </span>
         <span className="label dim">{top.length}</span>
         <span className="grow" />
-        {count('blocked') > 0 && <span className="pill blocked">{count('blocked')} need you</span>}
+        <div className="seg" title="Group agents by">
+          <button className={cls(groupBy === 'status' && 'on')} onClick={() => setGroupBy('status')}>
+            Status
+          </button>
+          <button className={cls(groupBy === 'machine' && 'on')} onClick={() => setGroupBy('machine')}>
+            Machine
+          </button>
+        </div>
       </div>
       <div className="filters">
         {(['all', 'space', 'blocked', 'working'] as Filter[]).map((f) => (
           <button key={f} className={cls('chip', filter === f && 'on')} onClick={() => setFilter(f)}>
-            {f === 'all' ? 'All' : f === 'space' ? 'This space' : STATUS_LABEL[f as Status]}
+            {f === 'all' ? 'All' : f === 'space' ? 'Space' : STATUS_LABEL[f as Status]}
             {f !== 'all' && f !== 'space' && <span className="c">{count(f as Status)}</span>}
           </button>
         ))}
       </div>
       <div className="agents-scroll">
-        {STATUS_ORDER.map((s) => {
-          const list = visible.filter((a) => a.status === s)
-          if (!list.length) return null
-          const isFolded = folded[s]
+        {groups.map((g) => {
+          if (!g.list.length && groupBy === 'status') return null
+          const isFolded = folded[g.key]
           return (
-            <section key={s}>
-              <button className={cls('group-head', isFolded && 'folded')} onClick={() => setFolded({ ...folded, [s]: !isFolded })}>
+            <section key={g.key}>
+              <button className={cls('group-head', isFolded && 'folded')} onClick={() => setFolded({ ...folded, [g.key]: !isFolded })}>
                 <IChevronDown className="chev" />
-                <span className={cls('dot', s)} style={{ width: 6, height: 6 }} />
-                <span className="label">{STATUS_LABEL[s]}</span>
-                <span className="count">{list.length}</span>
+                {g.head}
+                <span className="count">{g.list.length}</span>
               </button>
-              {!isFolded &&
-                list.map((a) => {
-                  const hs = helpersOf(a.id)
-                  const open = helpersOpen[a.id] ?? true
-                  const needs = hs.some((h) => h.status === 'blocked')
-                  return (
-                    <AgentRow key={a.id} a={a} now={now}>
-                      {hs.length > 0 && (open || needs) && hs.map((h) => <AgentRow key={h.id} a={h} helper now={now} />)}
-                      {hs.length > 0 && (
-                        <button className="helpers-toggle" style={{ marginLeft: 49 }} onClick={() => setHelpersOpen({ ...helpersOpen, [a.id]: !open })}>
-                          {open ? '− hide' : '+ show'} {hs.length} helper{hs.length > 1 ? 's' : ''}
-                        </button>
-                      )}
-                    </AgentRow>
-                  )
-                })}
+              {!isFolded && g.list.map(renderAgent)}
+              {!isFolded && !g.list.length && <div className="tree-empty" style={{ padding: '4px 14px 8px 36px' }}>No agents here.</div>}
             </section>
           )
         })}
         {!visible.length && <div className="tree-empty">No agents match this filter.</div>}
       </div>
-      <UsageFoot now={now} />
     </div>
   )
 }
 
-function UsageFoot({ now }: { now: number }) {
-  const { setRightTab } = useStore()
-  const rows = LIMITS.flatMap((p) => p.items.slice(0, 2).map((it) => ({ ...it, provider: p.provider })))
+function StatusHead({ s }: { s: Status }) {
   return (
-    <div className="usage-foot" onClick={() => setRightTab('agent')} style={{ cursor: 'pointer' }} title="Open the Agent tab">
-      {rows.map((r) => (
-        <div className="meter" key={r.provider + r.label}>
-          <span className="name">
-            {r.provider} · {r.label}
-          </span>
-          <span className="val">{r.pct}%</span>
-          <span className={cls('bar', r.pct >= 90 ? 'hot' : r.pct >= 70 && 'warn')}>
-            <i style={{ width: `${r.pct}%` }} />
-          </span>
-          {r.label.startsWith('5h') && <span className="sub">resets in {duration(r.resetsAt - now)}</span>}
-        </div>
-      ))}
-    </div>
+    <>
+      <span className={cls('dot', s)} style={{ width: 6, height: 6 }} />
+      <span className="label">{STATUS_LABEL[s]}</span>
+    </>
+  )
+}
+
+function MachineHead({ id }: { id: string }) {
+  const m = MACHINES.find((x) => x.id === id)!
+  return (
+    <>
+      <i style={{ width: 8, height: 8, borderRadius: 2, background: m.color, display: 'block', flex: 'none' }} />
+      <span className="label" style={{ color: 'var(--fg-2)' }}>{m.name}</span>
+      <span className="mono dim trunc" style={{ fontSize: 10.5 }}>
+        {m.host ? `ssh · ${m.latency}ms` : 'local'}
+      </span>
+    </>
   )
 }

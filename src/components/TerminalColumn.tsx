@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, SPACES, TABS } from '../store'
-import { PROGRAMS, STATUS_LABEL, type Line } from '../lib/mock'
+import { MACHINES, PROGRAMS, STATUS_LABEL, type Line } from '../lib/mock'
 import { cls, duration, kfmt } from '../lib/util'
 import { useNow } from './ui'
 import { IBranch, IMax, IPlus, ISplit, IX } from './icons'
-import { ctxUsed, ProgramTile } from './AgentsColumn'
+import { ctxUsed, MachineTag, ProgramTile } from './AgentsColumn'
 
 const SPIN = ['✻', '✶', '✳', '✢', '·', '✢', '✳', '✶']
 const VERBS = ['Thinking', 'Reticulating', 'Weaving', 'Composing', 'Pondering']
@@ -39,7 +39,7 @@ export function TerminalColumn() {
   const scroller = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [focused, setFocused] = useState(false)
-  const [spaceMenu, setSpaceMenu] = useState(false)
+  const [spaceMenu, setSpaceMenu] = useState<{ x: number; y: number } | false>(false)
   const [local, setLocal] = useState<Record<string, Line[]>>({})
 
   const space = SPACES.find((s) => s.id === activeSpace) ?? SPACES[0]
@@ -81,15 +81,24 @@ export function TerminalColumn() {
     <div className="pane-col center-col">
       <div className="tabstrip">
         <div style={{ position: 'relative', display: 'flex' }}>
-          <button className="space-switch" onClick={() => setSpaceMenu((v) => !v)} title="Switch space">
+          <button className="space-switch" onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setSpaceMenu((v) => (v ? false : { x: r.left + 6, y: r.bottom + 2 }))
+            }} title="Switch space">
             <span className="space-mark" style={{ background: space.color }}>{space.name[0].toUpperCase()}</span>
             {space.name}
+            {space.machine !== 'local' && <MachineTag id={space.machine} />}
             <span className="dim">▾</span>
           </button>
           {spaceMenu && (
-            <div className="ctxmenu" style={{ position: 'absolute', top: 38, left: 6 }} onMouseLeave={() => setSpaceMenu(false)}>
-              <div className="hd">Spaces</div>
-              {SPACES.map((s) => {
+            <div className="ctxmenu" style={{ left: spaceMenu.x, top: spaceMenu.y, minWidth: 280 }} onMouseLeave={() => setSpaceMenu(false)}>
+              {MACHINES.map((m) => [
+                <div key={m.id} className="hd row" style={{ gap: 6 }}>
+                  <i style={{ width: 6, height: 6, borderRadius: 2, background: m.color, display: 'block' }} />
+                  {m.name}
+                  <span style={{ marginLeft: 'auto', textTransform: 'none', letterSpacing: 0 }}>{m.host ? `${m.host} · ${m.latency}ms` : 'local'}</span>
+                </div>,
+                ...SPACES.filter((s) => s.machine === m.id).map((s) => {
                 const st = agents.filter((a) => a.space === s.id && !a.parent)
                 const worst = (['blocked', 'working', 'done', 'idle'] as const).find((x) => st.some((a) => a.status === x))
                 return (
@@ -106,7 +115,8 @@ export function TerminalColumn() {
                     {worst && <span className={cls('dot', worst)} style={{ marginLeft: 'auto' }} />}
                   </button>
                 )
-              })}
+              }),
+              ])}
             </div>
           )}
         </div>
@@ -131,6 +141,7 @@ export function TerminalColumn() {
       <div className={cls('paneframe', focused && 'focus')}>
         <div className="panehead">
           {shown ? <ProgramTile id={shown.program} size={16} /> : <ProgramTile id="shell" size={16} />}
+          {space.machine !== 'local' && <MachineTag id={space.machine} />}
           <span className="trunc">{peek ? `peek · ${peek.address} · helper of ${agents.find((a) => a.id === peek.parent)?.address}` : space.folder}</span>
           <span className="row" style={{ gap: 5 }}>
             <IBranch width={12} height={12} style={{ color: 'var(--accent)' }} />
@@ -159,7 +170,8 @@ export function TerminalColumn() {
         <div className="term" ref={scroller} onClick={() => input.current?.focus()}>
           {shown && (
             <div className="ln dim" style={{ marginBottom: 6 }}>
-              {PROGRAMS[shown.program].name} · {shown.model} · {shown.address} · {shown.folder}
+              {PROGRAMS[shown.program].name} · {shown.model} · {shown.address} · {shown.machine === 'local' ? '' : `${MACHINES.find((m) => m.id === shown.machine)?.host}:`}
+              {shown.folder}
             </div>
           )}
           {lines.map((l, i) => (
