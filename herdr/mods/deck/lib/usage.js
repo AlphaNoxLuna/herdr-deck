@@ -285,6 +285,3 @@ export function parseHeartbeat(text) {
     windows,
   }
 }
-
-/** ~/.claude/projects/<this> holds a working directory's transcripts. */
-export const claudeProjectDir = (cwd) => String(cwd).replace(/[^A-Za-z0-9]/g, '-')

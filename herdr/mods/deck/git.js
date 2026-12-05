@@ -2,8 +2,9 @@
 // (staged, unstaged, untracked) with their diffs; history as a lane graph with commit details.
 import { div, uniform_list, PathBuilder } from 'gpui-kit'
 import { h_flex, v_flex, InputState, Input, Scrollbar } from 'gpui-base'
-import { spaces, panes, focused, exec, readTextFile, watchFolder, openOverlay, setShared, shared, settings, home, window as win, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, label, mono, emptyBox, machineTag } from './ui.js'
+import { focused, exec, readTextFile, watchFolder, openOverlay, setShared, shared, settings, home, window as win, checking } from 'herdr'
+import { palette, MONO, icon, iconButton, label, mono, emptyBox, machineTag, load, save } from './ui.js'
+import { here, pickedRoot } from './nav.js'
 import { diffRows, diffView } from './diffview.js'
 import { parseDiff } from './lib/diff.js'
 import { LOG_FORMAT, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs } from './lib/gitparse.js'
@@ -17,17 +18,6 @@ const X0 = 10
 const LOG_LIMIT = 500
 const READ = ['--no-optional-locks', '-c', 'core.quotepath=false']
 
-function here() {
-  const space = spaces().find((s) => s.active)
-  const f = focused()
-  const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null
-  return { on: space?.machine ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null }
-}
-
-function load(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback } catch { return fallback }
-}
-const save = (key, v) => { if (!checking()) localStorage.setItem(key, JSON.stringify(v)) }
 
 // ---- graph cell
 
@@ -119,12 +109,14 @@ export class Git {
   }
 
   sync(cx) {
+    // The folder open in Files, else the focused terminal's.
     const h = here()
-    const key = JSON.stringify([h.on, h.cwd])
+    const cwd = pickedRoot(h.space) ?? h.cwd
+    const key = JSON.stringify([h.on, cwd])
     if (key === this.key) return
     this.key = key
     this.on = h.on
-    this.cwd = h.cwd
+    this.cwd = cwd
     this.info = null
     this.commits = []
     this.sel = null
@@ -132,6 +124,9 @@ export class Git {
     this.detail = null
     this.rows = []
     this.error = null
+    this.watch?.cancel()
+    this.watch = null
+    this.watchKey = null
     this.reload(cx)
   }
 
@@ -140,9 +135,10 @@ export class Git {
   }
 
   reload(cx) {
-    if (!this.cwd || this.loading) return
+    // One load per folder at a time; a load for a folder left behind doesn't hold up the new one.
+    if (!this.cwd || this.loading === this.key) return
     const key = this.key
-    this.loading = true
+    this.loading = key
     cx.spawn(async (cx) => {
       try {
         // Rejects when the machine can't be reached: that is not "no repository" (see catch).
@@ -183,29 +179,32 @@ export class Git {
       } catch (e) {
         if (this.key === key) this.error = String(e?.message ?? e)
       } finally {
-        if (this.key === key) this.loading = false
+        if (this.loading === key) this.loading = null
         cx.notify()
       }
     })
   }
 
   startWatch(cx, root) {
-    if (this.on || this.watchRoot === root) return
-    this.watch?.cancel()
-    this.watchRoot = root
     const key = this.key
+    if (this.on || (this.watchKey === key && this.watchRoot === root)) return
+    this.watch?.cancel()
+    this.watchKey = key
+    this.watchRoot = root
     cx.spawn(async (cx) => {
+      const mine = () => this.watchKey === key && this.watchRoot === root
       try {
-        while (this.key === key && this.watchRoot === root) {
+        while (mine()) {
           const w = (this.watch = watchFolder(root))
           const paths = await w
-          if (!paths.length || this.key !== key) continue
+          if (!paths.length || !mine()) continue
           await cx.sleep(800)
           this.reload(cx)
         }
       } catch {
-        this.watch = null
+        // Cancelled or unwatchable: the 10 s refresh takes over.
       }
+      if (mine()) this.watch = null
     })
   }
 
@@ -291,7 +290,7 @@ export class Git {
     const abs = joinPath(this.info.root, path)
     const items = [
       { header: basename(path) },
-      { label: 'Open in Files', icon: 'open', do: { shared: 'deck.files.request', value: { path: abs, on: this.on } } },
+      { label: 'Open in Files', icon: 'open', do: { file: abs, on: this.on } },
       { sep: true },
       { label: 'Copy path', icon: 'copy', do: { copy: abs } },
       { label: 'Copy relative path', icon: 'copy', do: { copy: path } },

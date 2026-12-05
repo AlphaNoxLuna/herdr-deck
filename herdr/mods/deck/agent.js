@@ -102,7 +102,7 @@ export class Agent {
     const pct = ctx.used / ctx.window
     const base = Math.min(ctx.base, ctx.used)
     const parts = [
-      { key: 'base', label: 'System, tools & memory', tokens: base, color: SEG.base, tip: 'the first request of the session' },
+      { key: 'base', label: 'System, tools & memory', tokens: base, color: SEG.base, tip: 'the smallest request of the session: what every request carries' },
       { key: 'conversation', label: 'Conversation', tokens: Math.max(0, ctx.used - base), color: SEG.conversation, tip: 'everything since' },
     ].filter((p) => p.tokens > 0)
     const left = Math.max(0, ctx.window * AUTO_COMPACT - ctx.used)
@@ -130,7 +130,7 @@ export class Agent {
         .children(parts.map((p) => legend(div().size(8).rounded(2).bg(p.color), p.label, p.tokens, p.tokens / ctx.window, this.hover === p.key)))
         .child(legend(div().size(8).rounded(2).bg(t.line2), 'Free space', free, free / ctx.window, false)))
       .child(div().mt(12).child(mono(t, left > 0 ? `≈${kfmt(left)} tokens until auto-compact` : 'Past the auto-compact threshold', 11)))
-      .child(div().mt(6).child(note(t, 'The split is estimated from the session log: its first request against everything since.'))))
+      .child(div().mt(6).child(note(t, 'The split is estimated from the session log: its smallest request against everything since.'))))
   }
 
   chart(t, data, now) {
@@ -242,15 +242,18 @@ export class Agent {
 
   windowMeter(t, acc, w, now) {
     const parts = acc.split.filter((p) => p.share > 0)
+    // Past its reset the reported use is gone; the next report gives the new figure.
+    const reset = w.resetsAt > 0 && w.resetsAt <= now
+    const pct = reset ? 0 : w.pct
     return v_flex().gap(4)
       .child(h_flex().font_family(MONO).text_size(11)
         .child(div().flex_1().text_color(t.muted).child(w.label))
-        .child(div().text_color(t.fg2).font_medium().child(`${w.pct}%`))
-        .child(div().ml(4).text_color(t.dim).child(w.resetsAt > now ? `· resets ${duration(w.resetsAt - now)}` : '')))
+        .child(div().text_color(t.fg2).font_medium().child(`${pct}%`))
+        .child(div().ml(4).text_color(t.dim).child(reset ? '· reset, updates on the next request' : w.resetsAt > now ? `· resets ${duration(w.resetsAt - now)}` : '')))
       .child(h_flex().id(`mbar-${acc.id}-${w.label}`).h(6).gap(2).rounded(3).bg(t.line2).overflow_hidden()
-        .tooltip(parts.map((p) => `${p.machine ?? 'local'} ≈${Math.round(p.share * w.pct)}%`).join(' · ') + ' (split estimated from session logs)')
-        .children(parts.map((p) => div().h_full().w(`${p.share * w.pct}%`).bg(acc.machines.length > 1 ? machineColor(p.machine) : w.pct >= 90 ? t.blocked : w.pct >= 80 ? t.warn : t.accent))))
-      .when(w.pct >= 80, (el) => el.child(mono(t, '▲ near the limit', 10.5, t.warn)))
+        .tooltip(parts.map((p) => `${p.machine ?? 'local'} ≈${Math.round(p.share * pct)}%`).join(' · ') + ' (split estimated from session logs)')
+        .children(parts.map((p) => div().h_full().w(`${p.share * pct}%`).bg(acc.machines.length > 1 ? machineColor(p.machine) : pct >= 90 ? t.blocked : pct >= 80 ? t.warn : t.accent))))
+      .when(pct >= 80, (el) => el.child(mono(t, '▲ near the limit', 10.5, t.warn)))
   }
 
   accountBlock(t, acc, mine, now) {

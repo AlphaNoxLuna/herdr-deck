@@ -3,7 +3,7 @@ import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { props, closeOverlay, run, exec, setShared, spaces, machines, notify } from 'herdr'
 import { palette, MONO, icon, dot, machineColor } from './ui.js'
-import { insertIntoTerminal } from './nav.js'
+import { insertIntoTerminal, requestFile } from './nav.js'
 import { spaceMark } from './tabs.js'
 
 /**
@@ -12,6 +12,7 @@ import { spaceMark } from './tabs.js'
  *   { insert: text }                   at the focused terminal's prompt
  *   { run: name, args }                an app command
  *   { shared: key, value }             hand-off to another part (value gets `at`)
+ *   { file: path, on }                 show a file in the Files page
  *   { reveal: path, on }               Finder / the file manager (this machine only)
  *   { open: path }                     the system's default app (this machine only)
  */
@@ -22,6 +23,7 @@ async function perform(action, cx) {
   } else if ('insert' in action) insertIntoTerminal(cx, action.insert)
   else if ('run' in action) run(action.run, action.args ?? {})
   else if ('shared' in action) setShared(action.shared, { ...action.value, at: Date.now() })
+  else if ('file' in action) requestFile(action.file, action.on)
   else if ('reveal' in action) await exec('open', ['-R', action.reveal]).catch(() => exec('xdg-open', [action.reveal.replace(/\/[^/]*$/, '') || '/']))
   else if ('open' in action) await exec('open', [action.open]).catch(() => exec('xdg-open', [action.open]))
 }
@@ -39,8 +41,14 @@ export class Menu {
   }
 
   pick(item, cx) {
-    this.close()
-    if (item.do) cx.spawn(async (cx) => { await perform(item.do, cx) })
+    // The action first: closing the popup cancels its unfinished tasks after 250 ms.
+    cx.spawn(async (cx) => {
+      try {
+        if (item.do) await perform(item.do, cx)
+      } finally {
+        this.close()
+      }
+    })
   }
 
   items(t) {

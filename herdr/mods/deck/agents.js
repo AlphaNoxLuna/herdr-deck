@@ -2,20 +2,11 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, machines, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, STATUS_LABEL, STATUS_ORDER } from './ui.js'
+import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, STATUS_LABEL, STATUS_ORDER, load, save } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
 import { pickAgent, selectedAgent } from './nav.js'
 import { ago, duration } from './lib/format.js'
 
-function load(key, fallback) {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) ?? 'null')
-    return v ?? fallback
-  } catch {
-    return fallback
-  }
-}
-const save = (key, value) => { if (!checking()) localStorage.setItem(key, JSON.stringify(value)) }
 
 const clean = (s) => (s ?? '').replace(/^(?:\[ [!.] \] |[✋⏳✳✶✻✢·⠀-⣿]️?\s*)+/u, '').trim()
 

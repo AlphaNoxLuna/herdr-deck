@@ -1,5 +1,5 @@
 // Moving between the deck's parts: layout nodes, the panel's pages, and hand-offs between parts.
-import { layout, run, setShared, shared, focused, panes, agents } from 'herdr'
+import { layout, run, setShared, shared, focused, panes, agents, spaces } from 'herdr'
 
 export const PANELS = [
   { id: 'files', node: 'deck-files', label: 'Files' },
@@ -39,19 +39,42 @@ export function showPanel(id) {
 
 export const toggle = (id) => run('layout.toggle', { id })
 
-/** The agent the Agent page shows: the one picked in the list, else the focused pane's. */
+/**
+ * The agent the Agent page shows: the focused pane's, so it follows tabs and panes. A pick in the
+ * list wins only for an agent without a pane of its own (a helper, shown by peeking).
+ */
 export function selectedAgent() {
   const list = agents()
-  const picked = shared('deck.agent')
-  if (picked && list.some((a) => a.address === picked)) return picked
   const f = focused()
-  return list.find((a) => a.focused || (f?.pane && a.pane === f.pane))?.address ?? list[0]?.address ?? null
+  const onFocus = list.find((a) => a.focused || (f?.pane && a.pane === f.pane))
+  const picked = list.find((a) => a.address === shared('deck.agent'))
+  if (picked && (!picked.pane || !onFocus)) return picked.address
+  return onFocus?.address ?? picked?.address ?? list[0]?.address ?? null
 }
 
 export function pickAgent(a) {
   setShared('deck.agent', a.address)
   if (a.pane) run('pane.focus', { pane: a.pane })
   else run('terminal.peek', { terminal: a.address })
+}
+
+/** Where the focused terminal is: its space, machine and folder. */
+export function here() {
+  const space = spaces().find((s) => s.active)
+  const f = focused()
+  const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null
+  return { space: space?.id ?? null, on: space?.machine ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null }
+}
+
+/** The folder picked in Files for a space (Git follows it too), or null: the terminal's folder. */
+export const pickedRoot = (space) => (space && shared('deck.files.roots')?.[space]) || null
+
+export function pickRoot(space, path) {
+  if (!space) return
+  const roots = { ...(shared('deck.files.roots') ?? {}) }
+  if (path) roots[space] = path
+  else delete roots[space]
+  setShared('deck.files.roots', roots)
 }
 
 /** Ask the Files page to show a file (absolute, on that machine). */

@@ -1,7 +1,7 @@
 // A pane's header: program, machine, folder, branch, the agent's context and status, pane controls.
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { panes, props, run, home } from 'herdr'
+import { panes, props, run, home, window } from 'herdr'
 import { palette, MONO, icon, iconButton, tile, machineTag, pill, STATUS_LABEL } from './ui.js'
 import { agentList, contextOf, rev } from './data.js'
 import { kfmt, machineOf, tildify, duration, num } from './lib/format.js'
@@ -12,6 +12,7 @@ export class PaneHead {
     this.seen = rev()
     // The agents column gathers usage; follow it without asking again.
     cx.timer.every(3000, (cx) => {
+      if (window()?.visible === false) return
       if (rev() !== this.seen) { this.seen = rev(); cx.notify() }
     })
   }

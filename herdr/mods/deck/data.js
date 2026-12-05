@@ -6,21 +6,25 @@ import { CLAUDE_AWK, CODEX_AWK, parseClaudeSummary, parseCodexSummary, codexWind
 import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
 import { machineOf } from './lib/format.js'
 
-// Kept on globalThis: it outlives a reload of this module, so each field is filled in on its own.
-const store = (globalThis[Symbol.for('herdr.deck.data')] ??= {})
-store.usage ??= new Map() // address → { kind, at, cfg, size, file, name, fresh, summary, error, inflight }
-store.machines ??= new Map() // machine key → { at, accounts, error, inflight }
-store.procs ??= new Map() // address → { kind, at, pid, cwd }: the program in the terminal, from hc
-store.rev ??= 0
+// Kept on globalThis so it outlives a reload of this module, and set up on first use rather than
+// at the top level: a broken save runs its top-level code but keeps the old build (AGENTS.md).
+function store() {
+  const s = (globalThis[Symbol.for('herdr.deck.data')] ??= {})
+  s.usage ??= new Map() // address → { kind, at, cfg, size, file, name, fresh, summary, error, inflight }
+  s.machines ??= new Map() // machine key → { at, accounts, error, inflight }
+  s.procs ??= new Map() // address → { kind, at, pid, cwd }: the program in the terminal, from hc
+  s.rev ??= 0
+  return s
+}
 
 const JOB_TIMEOUT = 45_000
-export const rev = () => store.rev
-const bump = () => store.rev++
+export const rev = () => store().rev
+const bump = () => store().rev++
 const key = (machine) => machine ?? ''
 
 /** claude | codex | null, from the agent's report or its program. */
 export function kindOf(a) {
-  const app = a?.app ?? a?.report?.app ?? a?.status?.app
+  const app = a?.app
   const k = a?.program?.key
   if (app === 'claude-code' || k === 'claude') return 'claude'
   if (app === 'codex' || k === 'codex') return 'codex'
@@ -66,12 +70,12 @@ export function agentList() {
 
 /** The agent's usage entry, if it was read for the kind of agent running now: a terminal can switch agents. */
 function entryOf(a) {
-  const e = store.usage.get(a.address)
+  const e = store().usage.get(a.address)
   return e && e.kind === a.kind ? e : null
 }
 export const usageOf = (a) => entryOf(a)?.summary ?? null
 export const usageEntry = (a) => entryOf(a)
-export const machineInfo = (machine) => store.machines.get(key(machine)) ?? null
+export const machineInfo = (machine) => store().machines.get(key(machine)) ?? null
 
 /** The Claude login an agent runs under: its config folder's account and heartbeat. */
 export function claudeLogin(a) {
@@ -119,7 +123,7 @@ export function pump(cx, focus) {
   }
   const hosts = new Set(list.map((a) => key(a.machine)))
   for (const h of hosts) {
-    const entry = store.machines.get(h)
+    const entry = store().machines.get(h)
     if (!due(entry, 60_000, now)) continue
     const age = entry ? now - entry.at - 60_000 : Infinity
     if (!best || age > best.age) best = { age, job: () => loadMachine(cx, h || null) }
@@ -130,7 +134,7 @@ export function pump(cx, focus) {
 function loadUsage(cx, a) {
   const prev = entryOf(a) ?? undefined
   const entry = { ...prev, kind: a.kind, inflight: Date.now() }
-  store.usage.set(a.address, entry)
+  store().usage.set(a.address, entry)
   const awk = a.kind === 'claude' ? CLAUDE_AWK : CODEX_AWK
   cx.spawn(async (cx) => {
     try {
@@ -144,9 +148,9 @@ function loadUsage(cx, a) {
       else if (out.same && prev?.file === out.file) next.summary = prev.summary
       else next.summary = a.kind === 'claude' ? parseClaudeSummary(out.body) : parseCodexSummary(out.body)
       if (out.same && prev?.file !== out.file) next.size = 0 // a different file of the same size: read it next time
-      store.usage.set(a.address, next)
+      store().usage.set(a.address, next)
     } catch (e) {
-      store.usage.set(a.address, { ...prev, kind: a.kind, at: Date.now(), inflight: 0, error: String(e) })
+      store().usage.set(a.address, { ...prev, kind: a.kind, at: Date.now(), inflight: 0, error: String(e) })
     }
     bump()
     cx.notify()
@@ -155,13 +159,13 @@ function loadUsage(cx, a) {
 
 /** The terminal's foreground program (pid, folder): what `hc get` reports, kept a few minutes. */
 async function program(a) {
-  const known = store.procs.get(a.address)
+  const known = store().procs.get(a.address)
   if (known && known.kind === a.kind && Date.now() - known.at < 300_000) return known
   try {
     const r = await hc(['get', a.address, '--json'])
     const fg = JSON.parse(r.stdout).foreground ?? null
     const next = { kind: a.kind, at: Date.now(), pid: fg?.pid ?? null, cwd: fg?.cwd ?? null }
-    store.procs.set(a.address, next)
+    store().procs.set(a.address, next)
     return next
   } catch {
     return null
@@ -170,17 +174,17 @@ async function program(a) {
 
 function loadMachine(cx, machine) {
   const h = key(machine)
-  const prev = store.machines.get(h)
-  store.machines.set(h, { ...prev, inflight: Date.now() })
+  const prev = store().machines.get(h)
+  store().machines.set(h, { ...prev, inflight: Date.now() })
   // Every Claude config folder in use there (CLAUDE_CONFIG_DIR), and the default one.
   const cfgs = new Set([''])
   for (const a of agentList()) if (a.kind === 'claude' && key(a.machine) === h && entryOf(a)?.cfg) cfgs.add(entryOf(a).cfg)
   cx.spawn(async (cx) => {
     try {
       const r = await exec('sh', ['-c', ACCOUNT_SH, 'deck', ...cfgs], { on: machine, timeout: 20_000 })
-      store.machines.set(h, { at: Date.now(), inflight: 0, accounts: parseAccountOutput(r.stdout), error: null })
+      store().machines.set(h, { at: Date.now(), inflight: 0, accounts: parseAccountOutput(r.stdout), error: null })
     } catch (e) {
-      store.machines.set(h, { ...prev, at: Date.now(), inflight: 0, error: String(e) })
+      store().machines.set(h, { ...prev, at: Date.now(), inflight: 0, error: String(e) })
     }
     bump()
     cx.notify()
@@ -214,9 +218,15 @@ export function accounts() {
       }
     } else {
       const x = info?.codex
-      const api = !x || x.authMode === 'apikey' || x.authMode === 'api_key'
-      id = api ? `codex:key@${key(a.machine)}` : `codex:${x.accountId ?? `@${key(a.machine)}`}`
-      acc = { id, program: a.program, provider: 'OpenAI', product: 'Codex', kind: api ? 'api' : 'subscription', plan: api ? 'API key' : 'ChatGPT', identity: api ? (a.machine ?? 'this computer') : null }
+      // No auth.json once the machine is read: a key from the environment.
+      const api = Boolean(info) && (!x || x.authMode === 'apikey' || x.authMode === 'api_key')
+      id = !info ? `codex:?@${key(a.machine)}` : api ? `codex:key@${key(a.machine)}` : `codex:${x.accountId ?? `@${key(a.machine)}`}`
+      acc = {
+        id, program: a.program, provider: 'OpenAI', product: 'Codex',
+        kind: !info ? 'unknown' : api ? 'api' : 'subscription',
+        plan: !info ? null : api ? 'API key' : 'ChatGPT',
+        identity: api ? (a.machine ?? 'this computer') : null,
+      }
     }
     if (!byId.has(id)) byId.set(id, { ...acc, agents: [], machines: [], windows: [], windowsAt: 0 })
     const entry = byId.get(id)

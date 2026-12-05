@@ -2,10 +2,10 @@
 // a filter, keyboard moves, a context menu for paths, and a preview below.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from 'gpui-base'
-import { spaces, panes, focused, exec, watchFolder, home, shared, openOverlay, run, settings, window, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, mono, machineTag } from './ui.js'
+import { focused, exec, watchFolder, home, shared, openOverlay, run, settings, window, checking } from 'herdr'
+import { palette, MONO, icon, iconButton, mono, machineTag, load, save } from './ui.js'
 import { Preview } from './preview.js'
-import { insertIntoTerminal } from './nav.js'
+import { insertIntoTerminal, here, pickedRoot, pickRoot } from './nav.js'
 import { parseStatusZ } from './lib/gitparse.js'
 import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural } from './lib/format.js'
 
@@ -37,26 +37,12 @@ async function list(dir, on) {
   return out.sort((a, b) => Number(b.dir) - Number(a.dir) || natural(a.name, b.name))
 }
 
-/** Where the focused terminal is: its folder and machine. */
-function here() {
-  const space = spaces().find((s) => s.active)
-  const f = focused()
-  const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null
-  return { space: space?.id ?? null, on: space?.machine ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null }
-}
-
-function load(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback } catch { return fallback }
-}
-const save = (key, v) => { if (!checking()) localStorage.setItem(key, JSON.stringify(v)) }
-
 export class Files {
   constructor(cx) {
     this.dirs = new Map()
     this.expanded = new Set(load('files.expanded', []))
     this.showHidden = load('files.hidden', false)
     this.previewH = load('files.previewH', 360)
-    this.picked = {} // space → a root the person chose; else the terminal's folder
     this.sel = null
     this.filter = ''
     this.marks = { files: new Map(), dirs: new Set() }
@@ -90,7 +76,7 @@ export class Files {
 
   sync(cx) {
     const h = here()
-    const root = this.picked[h.space] ?? h.cwd
+    const root = pickedRoot(h.space) ?? h.cwd
     const key = JSON.stringify([h.on, root])
     if (key === this.key) return
     this.key = key
@@ -109,7 +95,7 @@ export class Files {
   }
 
   goRoot(path, cx) {
-    this.picked[this.space] = path
+    pickRoot(this.space, path)
     this.filter = ''
     this.filterInput.set_value('')
     this.sync(cx)
@@ -117,7 +103,7 @@ export class Files {
   }
 
   follow(cx) {
-    delete this.picked[this.space]
+    pickRoot(this.space, null)
     this.sync(cx)
     cx.notify()
   }
@@ -241,7 +227,7 @@ export class Files {
 
   /** A path asked for elsewhere (Git, Agent): show its folder and open it. */
   reveal(path, on, cx) {
-    if ((on ?? null) !== (this.on ?? null)) return
+    if ((on ?? null) !== (this.on ?? null)) return this.say(`${basename(path)} is on ${on ?? 'this computer'}; Files shows ${this.on ?? 'this computer'}`, cx)
     if (!this.root || !path.startsWith(this.root + '/')) this.goRoot(parentDir(path), cx)
     for (let d = parentDir(path); d.length > this.root.length; d = parentDir(d)) {
       this.expanded.add(d)
@@ -273,7 +259,11 @@ export class Files {
 
   copy(text, cx) {
     cx.write_to_clipboard(text)
-    this.toast = `Copied ${text}`
+    this.say(`Copied ${text}`, cx)
+  }
+
+  say(text, cx) {
+    this.toast = text
     this.toastAt = Date.now()
     cx.timer.after(2100, (cx) => cx.notify())
     cx.notify()
@@ -335,7 +325,7 @@ export class Files {
     }
   }
 
-  key(e, rows, cx) {
+  onKey(e, rows, cx) {
     const i = rows.findIndex((r) => r.e.path === this.sel)
     const cur = rows[i]
     const mod = e.modifiers.platform || e.modifiers.control
@@ -372,7 +362,7 @@ export class Files {
   toolbar(t, cx) {
     const segs = (this.root ?? '').split('/').filter(Boolean)
     const homeDir = this.on ? null : home()
-    const following = this.picked[this.space] === undefined
+    const following = pickedRoot(this.space) === null
     const crumbs = this.editing
       ? div().flex_1().min_w(0).h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.accent).bg(t.panel2)
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
@@ -457,7 +447,7 @@ export class Files {
     const zoom = settings().zoom ?? 1
     const toastOn = this.toast && Date.now() - this.toastAt < 2000
     const tree = v_flex().id('f-tree').flex_1().min_h(0).pt(2).pb(10).overflow_y_scrollbar().track_scroll(this.scroll)
-      .track_focus(this.keys).on_key_down((e, cx) => this.key(e, rows, cx))
+      .track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, rows, cx))
       .on_mouse_down('right', (_e, cx) => this.root && this.rootMenu())
       .children(rows.map((r) => this.row(t, r, cx)))
       .when(!this.root, (el) => el.child(div().p(20).child(mono(t, 'No folder: focus a terminal.', 12))))
@@ -496,7 +486,7 @@ export class Files {
             maximized: this.maxed,
             onMax: (cx) => { this.maxed = !this.maxed; cx.notify() },
             onClose: (cx) => { this.preview.close(); this.maxed = false; cx.notify() },
-            onOpen: (p) => this.reveal(p, this.on, cx),
+            onOpen: (p, cx) => this.reveal(p, this.on, cx),
             onCopy: (p, cx) => this.copy(p, cx),
           }))))
       .when(Boolean(toastOn), (el) => el.child(div().absolute().bottom(14).left(0).right(0).flex().justify_center()

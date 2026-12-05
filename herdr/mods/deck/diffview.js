@@ -44,14 +44,14 @@ function row(t, r, wrap) {
   if (r.k === 'file') return base(h_flex().px(12).gap(10).items_center().bg(t.panel2).text_color(t.foreground))
     .child(div().flex_1().min_w(0).truncate().child(r.text))
     .child(div().text_color(t.add).child(`+${r.add}`)).child(div().text_color(t.del).child(`−${r.del}`))
-  if (r.k === 'hunk') return base(div().px(12).flex().items_center().bg('#5ab0ff12').text_color('#7fb8ff').truncate()).child(r.text)
+  if (r.k === 'hunk') return base(div().px(12).flex().items_center().bg(t.done + '12').text_color(t.ansi12).truncate()).child(r.text)
   if (r.k === 'note') return base(div().px(12).flex().items_center().text_color(t.muted).truncate()).child(r.text)
   if (r.k === 'line') {
     const l = r.l
     const color = l.t === 'add' ? t.add : l.t === 'del' ? t.del : t.fg2
     return base(h_flex().items_start()).bg(l.t === 'add' ? t.add + '1a' : l.t === 'del' ? t.del + '1a' : '#00000000')
-      .child(cell(t, l.o, 44, l.t === 'del' ? '#a05650' : t.dim))
-      .child(cell(t, l.n, 44, l.t === 'add' ? '#5f8a47' : t.dim))
+      .child(cell(t, l.o, 44, l.t === 'del' ? t.del + '99' : t.dim))
+      .child(cell(t, l.n, 44, l.t === 'add' ? t.add + '99' : t.dim))
       .child(div().w(16).flex_none().text_center().text_color(l.t === 'ctx' ? t.dim : color).child(l.t === 'add' ? '+' : l.t === 'del' ? '−' : ''))
       .child(div().flex_1().pr(20).text_color(color).when(wrap, (el) => el.min_w(0).whitespace_normal()).when(!wrap, (el) => el.whitespace_nowrap())
         .child(show(l.s) || ' '))

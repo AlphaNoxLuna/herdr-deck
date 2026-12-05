@@ -1,7 +1,7 @@
 // Shared look: Gridline's hairlines, mono labels and lime accent, drawn in the theme's colors.
 import { div, svg, image } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { theme, machines } from 'herdr'
+import { theme, machines, checking } from 'herdr'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
@@ -143,3 +143,13 @@ export function emptyBox(t, big, sub) {
 }
 
 export const note = (t, text) => div().font_family(MONO).text_size(11).line_height('16px').text_color(t.dim).child(text)
+
+/** A part's remembered choice (localStorage, shared by every copy of the mod). */
+export function load(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback
+  } catch {
+    return fallback
+  }
+}
+export const save = (key, value) => { if (!checking()) localStorage.setItem(key, JSON.stringify(value)) }

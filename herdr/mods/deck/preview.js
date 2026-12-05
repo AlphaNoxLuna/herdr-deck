@@ -12,9 +12,9 @@ const MAX_REMOTE_IMAGE = 384 * 1024
 
 function syntax(t) {
   return {
-    keyword: '#c792ea', string: '#b5e07a', comment: t.dim, function: '#5ab0ff', type: '#e9d35b', number: '#f2a65a',
-    constant: '#f2a65a', boolean: '#f2a65a', variable: t.foreground, operator: t.muted, punctuation: t.muted, 'string.escape': '#7fd6e8',
-    heading: t.foreground, strong: t.foreground, emphasis: t.fg2, code: '#b5e07a', quote: t.muted, list: t.accent, link: t.accent,
+    keyword: t.ansi5, string: t.ansi10, comment: t.dim, function: t.ansi4, type: t.ansi11, number: t.ansi3,
+    constant: t.ansi3, boolean: t.ansi3, variable: t.foreground, operator: t.muted, punctuation: t.muted, 'string.escape': t.ansi14,
+    heading: t.foreground, strong: t.foreground, emphasis: t.fg2, code: t.ansi10, quote: t.muted, list: t.accent, link: t.accent,
   }
 }
 
@@ -130,7 +130,7 @@ export class Preview {
         .child(TextView.markdown(`md-${this.path}`, this.text ?? '').selectable(true)
           .on_link_click((url, cx) => {
             if (/^[a-z][a-z0-9+.-]*:/i.test(url)) cx.open_url(url)
-            else if (!url.startsWith('#')) onOpen(resolveFrom(this.path, url.split('#')[0]))
+            else if (!url.startsWith('#')) onOpen(resolveFrom(this.path, url.split('#')[0]), cx)
           }))
     }
     if (this.kind === 'html' && rendered) {

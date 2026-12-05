@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  CLAUDE_AWK, CODEX_AWK, parseClaudeSummary, parseCodexSummary, parseHeartbeat, codexWindows, claudeProjectDir, bucketize,
+  CLAUDE_AWK, CODEX_AWK, parseClaudeSummary, parseCodexSummary, parseHeartbeat, codexWindows, bucketize,
 } from '../mods/deck/lib/usage.js'
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
@@ -126,11 +126,6 @@ test('heartbeat gives claude limits and the reporting session', () => {
     { label: 'Weekly', pct: 21, resetsAt: 1796702400_000 },
   ])
   assert.equal(parseHeartbeat('not json'), null)
-})
-
-test('claude project folders encode the working directory', () => {
-  assert.equal(claudeProjectDir('/Users/me/Project/AI/herdr-layout'), '-Users-me-Project-AI-herdr-layout')
-  assert.equal(claudeProjectDir('/Users/me/a_b.c'), '-Users-me-a-b-c')
 })
 
 test('bucketize sums values into ten-minute buckets ending now', () => {
