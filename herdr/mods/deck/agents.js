@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { machines, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, STATUS_LABEL, STATUS_ORDER, load, save } from './ui.js'
+import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
 import { pickAgent, selectedAgent } from './nav.js'
 import { ago, duration } from './lib/format.js'
@@ -69,10 +69,10 @@ export class Agents {
           .when(showMachine && Boolean(a.machine), (el) => el.child(machineTag(t, a.machine)))
           .child(div().flex_1().min_w(0).truncate().child(where))
           .when(pct !== null, (el) => el.child(div().id(`ctx-${a.address}`).w(38).h(3).flex_none().rounded(2).bg(t.line2).overflow_hidden()
-            .tooltip(`context ${Math.round(pct)}%`)
+            .tooltip(tr('context {pct}%', { pct: Math.round(pct) }))
             .child(div().h_full().w(`${pct}%`).bg(pct > 75 ? t.warn : t.muted)))))
         .when(a.status === 'blocked', (el) => el.child(div().mt(3).px(6).py(4).rounded(5).border_1().border_color(t.blocked + '40').bg(t.blocked + '14')
-          .font_family(MONO).text_size(11).text_color(t.blocked).truncate().child(a.helper ? 'A helper needs you' : 'Waiting for your answer'))))
+          .font_family(MONO).text_size(11).text_color(t.blocked).truncate().child(a.helper ? tr('A helper needs you') : tr('Waiting for your answer')))))
   }
 
   groupHead(t, k, head, count, folded, cx) {
@@ -96,7 +96,7 @@ export class Agents {
     const rank = (a) => STATUS_ORDER.indexOf(a.status)
     const hosts = [null, ...machines().map((m) => m.name).filter(Boolean)]
     const groups = this.groupBy === 'status'
-      ? STATUS_ORDER.map((s) => ({ k: s, list: visible.filter((a) => a.status === s), head: h_flex().gap(8).items_center().child(dot(t, s, 6)).child(label(t, STATUS_LABEL[s])) }))
+      ? STATUS_ORDER.map((s) => ({ k: s, list: visible.filter((a) => a.status === s), head: h_flex().gap(8).items_center().child(dot(t, s, 6)).child(label(t, statusLabel(s))) }))
       : hosts.map((m) => {
         const info = machines().find((x) => x.name === m)
         return {
@@ -104,9 +104,9 @@ export class Agents {
           list: visible.filter((a) => a.machine === m).sort((x, y) => rank(x) - rank(y)),
           head: h_flex().gap(8).items_center().min_w(0)
             .child(div().size(8).rounded(2).flex_none().bg(machineColor(m)))
-            .child(div().text_size(12).font_medium().text_color(t.fg2).child(m ?? 'This computer'))
+            .child(div().text_size(12).font_medium().text_color(t.fg2).child(m ?? tr('This computer')))
             .child(div().font_family(MONO).text_size(10.5).text_color(info?.layout === 'unavailable' ? t.blocked : t.dim)
-              .child(m ? (info?.layout === 'unavailable' ? 'offline' : info?.layout === 'loading' ? 'connecting…' : 'ssh') : 'local')),
+              .child(m ? (info?.layout === 'unavailable' ? tr('offline') : info?.layout === 'loading' ? tr('connecting…') : 'ssh') : tr('local'))),
         }
       })
     const order = []
@@ -123,7 +123,9 @@ export class Agents {
       if (hs.length && depth === 0) out.push(div().id(`helpers-${a.address}`).ml(49).mb(2).font_family(MONO).text_size(11).text_color(t.dim)
         .cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { this.helpersOpen = { ...this.helpersOpen, [a.address]: !open }; cx.notify() })
-        .child(`${open ? '− hide' : '+ show'} ${hs.length} helper${hs.length > 1 ? 's' : ''}`))
+        .child(open
+          ? (hs.length > 1 ? tr('− hide {n} helpers', { n: hs.length }) : tr('− hide {n} helper', { n: hs.length }))
+          : (hs.length > 1 ? tr('+ show {n} helpers', { n: hs.length }) : tr('+ show {n} helper', { n: hs.length }))))
       return out
     }
     const body = []
@@ -137,20 +139,20 @@ export class Agents {
         body.push(this.row(t, a, { showMachine: this.groupBy === 'status', selected: a.address === sel, now }))
         body.push(...tree(a, [], 0))
       }
-      if (!g.list.length) body.push(div().pl(36).pr(14).pt(4).pb(8).font_family(MONO).text_size(12).text_color(t.dim).child('No agents here.'))
+      if (!g.list.length) body.push(div().pl(36).pr(14).pt(4).pb(8).font_family(MONO).text_size(12).text_color(t.dim).child(tr('No agents here.')))
     }
     if (!checking()) setAgentOrder(order)
     return v_flex().id('deck-agents').size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().h(40).flex_none().pl(14).pr(10).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(label(t, 'Agents', '02'))
+        .child(label(t, tr('Agents'), '02'))
         .child(label(t, String(top.length), undefined, t.dim))
         .child(div().flex_1())
-        .child(seg(t, 'group', [{ value: 'status', label: 'Status' }, { value: 'machine', label: 'Machine' }], this.groupBy, (v, cx) => this.setGroup(v, cx), { h: 22, size: 10 })))
+        .child(seg(t, 'group', [{ value: 'status', label: tr('Status') }, { value: 'machine', label: tr('Machine') }], this.groupBy, (v, cx) => this.setGroup(v, cx), { h: 22, size: 10 })))
       .child(h_flex().flex_none().flex_wrap().gap(4).px(10).py(8).border_b(1).border_color(t.border)
-        .children(FILTERS.map((v) => chip(t, `filter-${v}`, v === 'all' ? 'All' : STATUS_LABEL[v], this.filter === v, (_e, cx) => this.setFilter(v, cx), v === 'all' ? undefined : count(v)))))
+        .children(FILTERS.map((v) => chip(t, `filter-${v}`, v === 'all' ? tr('All') : statusLabel(v), this.filter === v, (_e, cx) => this.setFilter(v, cx), v === 'all' ? undefined : count(v)))))
       .child(v_flex().id('agents-scroll').flex_1().min_h(0).pt(6).pb(12).overflow_y_scrollbar()
         .children(body)
         .when(!visible.length, (el) => el.child(div().p(20).font_family(MONO).text_size(12).text_color(t.dim)
-          .child(top.length ? 'No agents match this filter.' : 'Agents show up here once they report their status.'))))
+          .child(top.length ? tr('No agents match this filter.') : tr('Agents show up here once they report their status.')))))
   }
 }

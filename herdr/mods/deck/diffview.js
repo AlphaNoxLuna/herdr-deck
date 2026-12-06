@@ -1,7 +1,7 @@
 // Draws a parsed diff: unified or side by side, wrapped or scrolling sideways, virtualized when it can be.
 import { div, uniform_list } from 'gpui-kit'
 import { h_flex, v_flex, Scrollbar } from 'gpui-base'
-import { MONO } from './ui.js'
+import { MONO, tr } from './ui.js'
 import { pairRows } from './lib/diff.js'
 
 const SIZE = 12
@@ -16,7 +16,7 @@ export function diffRows(files, split) {
   for (const f of files) {
     if (files.length > 1) rows.push({ k: 'file', text: f.to === f.from ? f.to : `${f.from} → ${f.to}`, add: f.add, del: f.del })
     for (const n of f.note) rows.push({ k: 'note', text: n })
-    if (f.binary) rows.push({ k: 'note', text: 'Binary file changed' })
+    if (f.binary) rows.push({ k: 'note', text: tr('Binary file changed') })
     for (const h of f.hunks) {
       rows.push({ k: 'hunk', text: h.header })
       if (split) for (const [l, r] of pairRows(h)) rows.push({ k: 'pair', l, r })
@@ -76,7 +76,7 @@ export function diffView(t, id, rows, { split, wrap }) {
   if (wrap || rows.length <= 60) {
     return text(v_flex().id(`${id}-plain`).size_full().overflow_y_scrollbar().pb(20))
       .children(rows.slice(0, WRAP_ROWS).map((r) => row(t, r, wrap)))
-      .when(rows.length > WRAP_ROWS, (el) => el.child(div().p(12).text_color(t.dim).child(`… ${rows.length - WRAP_ROWS} more lines`)))
+      .when(rows.length > WRAP_ROWS, (el) => el.child(div().p(12).text_color(t.dim).child(tr('… {n} more lines', { n: rows.length - WRAP_ROWS }))))
   }
   const width = split ? null : Math.max(300, longest(rows) * CHAR + 140)
   const list = uniform_list(`${id}-rows`, rows.length, (i) => String(i), (range) => rows.slice(range.start, range.end).map((r) => row(t, r, false))).size_full()

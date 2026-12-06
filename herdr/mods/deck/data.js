@@ -5,6 +5,7 @@ import { exec, hc, agents, terminals, panes, window } from 'herdr'
 import { CLAUDE_AWK, CODEX_AWK, parseClaudeSummary, parseCodexSummary, codexWindows } from './lib/usage.js'
 import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
 import { machineOf } from './lib/format.js'
+import { tr } from './ui.js'
 
 // Kept on globalThis so it outlives a reload of this module, and set up on first use rather than
 // at the top level: a broken save runs its top-level code but keeps the old build (AGENTS.md).
@@ -213,8 +214,8 @@ export function accounts() {
       acc = {
         id, program: a.program, provider: 'Anthropic', product: 'Claude Code',
         kind: c?.accountUuid ? 'subscription' : login?.apiKey ? 'api' : 'unknown',
-        plan: c?.planDisplayName ?? (login?.apiKey ? 'API key' : null),
-        identity: c?.emailAddress ?? c?.organizationName ?? (login?.apiKey ? `${a.machine ?? 'this computer'} · ${cfg.replace(/^.*\//, '') || '.claude'}` : null),
+        plan: c?.planDisplayName ?? (login?.apiKey ? tr('API key') : null),
+        identity: c?.emailAddress ?? c?.organizationName ?? (login?.apiKey ? `${a.machine ?? tr('this computer')} · ${cfg.replace(/^.*\//, '') || '.claude'}` : null),
       }
     } else {
       const x = info?.codex
@@ -224,8 +225,8 @@ export function accounts() {
       acc = {
         id, program: a.program, provider: 'OpenAI', product: 'Codex',
         kind: !info ? 'unknown' : api ? 'api' : 'subscription',
-        plan: !info ? null : api ? 'API key' : 'ChatGPT',
-        identity: api ? (a.machine ?? 'this computer') : null,
+        plan: !info ? null : api ? tr('API key') : 'ChatGPT',
+        identity: api ? (a.machine ?? tr('this computer')) : null,
       }
     }
     if (!byId.has(id)) byId.set(id, { ...acc, agents: [], machines: [], windows: [], windowsAt: 0 })

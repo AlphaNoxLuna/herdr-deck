@@ -1,11 +1,13 @@
 // The Files page: a lazy tree of the focused terminal's folder (or one picked), git marks,
-// a filter, keyboard moves, a context menu for paths, and a preview below.
+// a filter, keyboard moves, a context menu for paths, and a preview below (or in a tab of its own).
+// Another machine's files and folders download to this computer.
 import { div } from 'gpui-kit'
-import { h_flex, v_flex, InputState, Input, ScrollHandle } from 'gpui-base'
-import { focused, exec, watchFolder, home, shared, openOverlay, run, settings, window, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, mono, machineTag, load, save } from './ui.js'
+import { h_flex, v_flex, Input, ScrollHandle } from 'gpui-base'
+import { exec, watchFolder, home, shared, openOverlay, run, settings, window, checking, notify } from 'herdr'
+import { palette, MONO, icon, iconButton, mono, machineTag, load, save, tr, Field } from './ui.js'
 import { Preview } from './preview.js'
-import { insertIntoTerminal, here, pickedRoot, pickRoot } from './nav.js'
+import { here, pickedRoot, pickRoot } from './nav.js'
+import { DOWNLOAD_SH } from './lib/download.js'
 import { parseStatusZ } from './lib/gitparse.js'
 import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural, pathCrumbs, foldCrumbs } from './lib/format.js'
 
@@ -26,7 +28,7 @@ const LIST_SH = [
 
 async function list(dir, on) {
   const r = await exec('sh', ['-c', LIST_SH, 'deck', dir], { on })
-  if (r.code !== 0) throw new Error(r.stderr.trim() || 'Cannot list this folder')
+  if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Cannot list this folder'))
   const f = r.stdout.split('\0')
   const out = []
   for (let i = 0; i + 1 < f.length; i += 2) {
@@ -48,15 +50,13 @@ export class Files {
     this.marks = { files: new Map(), dirs: new Set() }
     this.git = null
     this.preview = new Preview()
-    this.maxed = false
     this.homes = {}
     this.scroll = ScrollHandle.new()
     this.keys = cx.focus_handle()
-    this.filterInput = InputState.new({ placeholder: 'Filter loaded files…' })
-    this.filterInput.on('change', (_e, cx) => { this.filter = this.filterInput.value(); cx.notify() })
-    this.pathInput = InputState.new({ placeholder: 'A folder, ~ for home' })
-    this.pathInput.on('submit', (_e, cx) => this.submitPath(cx))
-    this.pathInput.on('blur', (_e, cx) => { this.editing = false; cx.notify() })
+    this.filterInput = new Field('Filter loaded files…').on('change', (_e, cx) => { this.filter = this.filterInput.value(); cx.notify() })
+    this.pathInput = new Field('A folder, ~ for home')
+      .on('submit', (_e, cx) => this.submitPath(cx))
+      .on('blur', (_e, cx) => { this.editing = false; cx.notify() })
     this.cmdAt = shared('deck.files.cmd')?.at ?? 0
     this.requestAt = shared('deck.files.request')?.at ?? 0
     if (checking()) return
@@ -69,8 +69,8 @@ export class Files {
   close() {
     this.watch?.cancel()
     this.preview.close()
-    this.filterInput.release?.()
-    this.pathInput.release?.()
+    this.filterInput.release()
+    this.pathInput.release()
   }
 
   // ---- where
@@ -128,7 +128,7 @@ export class Files {
         this.editing = false
         this.goRoot(r.stdout.trim(), cx)
       } else {
-        this.pathError = `Can't open ${p}`
+        this.pathError = tr("Can't open {path}", { path: p })
         cx.notify()
       }
     })
@@ -227,7 +227,9 @@ export class Files {
 
   /** A path asked for elsewhere (Git, Agent): show its folder and open it. */
   reveal(path, on, cx) {
-    if ((on ?? null) !== (this.on ?? null)) return this.say(`${basename(path)} is on ${on ?? 'this computer'}; Files shows ${this.on ?? 'this computer'}`, cx)
+    if ((on ?? null) !== (this.on ?? null)) {
+      return this.say(tr('{name} is on {there}; Files shows {here}', { name: basename(path), there: on ?? tr('this computer'), here: this.on ?? tr('this computer') }), cx)
+    }
     if (!this.root || !path.startsWith(this.root + '/')) this.goRoot(parentDir(path), cx)
     for (let d = parentDir(path); d.length > this.root.length; d = parentDir(d)) {
       this.expanded.add(d)
@@ -259,7 +261,7 @@ export class Files {
 
   copy(text, cx) {
     cx.write_to_clipboard(text)
-    this.say(`Copied ${text}`, cx)
+    this.say(tr('Copied {text}', { text }), cx)
   }
 
   say(text, cx) {
@@ -269,44 +271,64 @@ export class Files {
     cx.notify()
   }
 
+  /** Finder for this machine's paths; another machine's download to this computer instead. */
+  machineItems(path, dir) {
+    return this.on
+      ? [{ label: tr('Download'), icon: 'download', do: { shared: 'deck.files.cmd', value: { op: 'download', path, dir, on: this.on } } }]
+      : [{ label: tr('Reveal in Finder'), icon: 'reveal', do: { reveal: path } }]
+  }
+
   menu(e) {
     const rel = relative(this.root, e.path)
-    const local = !this.on
     const items = [
       { header: e.dir ? `${e.name}/` : e.name },
-      e.dir
-        ? { label: this.expanded.has(e.path) ? 'Collapse' : 'Expand', icon: 'folder-open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'toggle', path: e.path } } }
-        : { label: 'Open preview', icon: 'open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'open', path: e.path } } },
-      ...(e.dir ? [{ label: 'Open as root', icon: 'folder', do: { shared: 'deck.files.cmd', value: { op: 'root', path: e.path } } }] : []),
+      ...(e.dir ? [] : [{ label: tr('Open preview'), icon: 'open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'open', path: e.path } } }, { sep: true }]),
+      { label: tr('Copy path'), icon: 'copy', shortcut: '⌘C', do: { copy: e.path } },
+      { label: tr('Copy relative path'), icon: 'copy', shortcut: '⌥⌘C', do: { copy: rel } },
+      { label: tr('Copy name'), icon: 'copy', do: { copy: e.name } },
       { sep: true },
-      { label: 'Copy path', icon: 'copy', shortcut: '⌘C', do: { copy: e.path } },
-      { label: 'Copy relative path', icon: 'copy', shortcut: '⌥⌘C', do: { copy: rel } },
-      { label: 'Copy name', icon: 'copy', do: { copy: e.name } },
-      { label: 'Copy as @mention', icon: 'at', do: { copy: `@${rel}` } },
-      { sep: true },
-      { label: 'Insert path into terminal', icon: 'terminal', shortcut: '⌘⏎', do: { insert: rel } },
-      ...(e.dir ? [{ label: 'Open terminal here', icon: 'terminal', do: { run: 'tab.new', args: { folder: e.path } } }] : []),
-      ...(local ? [{ label: 'Reveal in Finder', icon: 'reveal', do: { reveal: e.path } }] : []),
-      ...(local && !e.dir ? [{ label: 'Open with default app', icon: 'open', do: { open: e.path } }] : []),
+      ...(e.dir ? [{ label: tr('Open terminal here'), icon: 'terminal', do: { run: 'tab.new', args: { folder: e.path } } }] : []),
+      ...this.machineItems(e.path, e.dir),
     ]
     this.openMenu(items)
   }
 
   rootMenu() {
-    const local = !this.on
     this.openMenu([
       { header: `${basename(this.root)}/` },
-      { label: 'Copy folder path', icon: 'copy', do: { copy: this.root } },
-      { label: 'Insert path into terminal', icon: 'terminal', do: { insert: this.root } },
-      { label: 'Open terminal here', icon: 'terminal', do: { run: 'tab.new', args: { folder: this.root } } },
-      ...(local ? [{ label: 'Reveal in Finder', icon: 'reveal', do: { reveal: this.root } }] : []),
-      { label: 'Refresh', icon: 'refresh', do: { shared: 'deck.files.cmd', value: { op: 'refresh' } } },
+      { label: tr('Copy folder path'), icon: 'copy', do: { copy: this.root } },
+      { label: tr('Open terminal here'), icon: 'terminal', do: { run: 'tab.new', args: { folder: this.root } } },
+      ...this.machineItems(this.root, true),
+      { label: tr('Refresh'), icon: 'refresh', do: { shared: 'deck.files.cmd', value: { op: 'refresh' } } },
     ])
   }
 
   openMenu(items) {
     const h = items.reduce((n, i) => n + (i.sep ? 9 : i.header ? 24 : 28), 12)
     openOverlay({ mod: 'deck', kind: 'popup', width: 250, height: h, props: { menu: 'items', items } })
+  }
+
+  /** Copies `path` from machine `on` to this computer's Downloads. The menu hands it here: its popup closes first. */
+  download(path, dir, on, cx) {
+    const name = `${basename(path)}${dir ? '/' : ''}`
+    this.say(tr('Downloading {name}…', { name }), cx)
+    cx.spawn(async () => {
+      const r = await exec('sh', ['-c', DOWNLOAD_SH, 'deck', on, path, dir ? '1' : '0', `${home()}/Downloads`], { timeout: 620_000 })
+        .catch((e) => ({ code: 1, stdout: '', stderr: String(e?.message ?? e) }))
+      if (r.code === 0) {
+        notify({ title: tr('Downloaded {name}', { name }), body: tildify(r.stdout.trim(), home()), level: 'success', timeout: 4000 })
+      } else {
+        const why = r.stderr.trim().split('\n').pop() || tr('Copying from {machine} failed.', { machine: on })
+        notify({ title: tr("Couldn't download {name}", { name }), body: why, level: 'error' })
+      }
+    })
+  }
+
+  /** Moves the preview to a tab of its own in the work area. */
+  openInTab(path, cx) {
+    run('tab.new', { name: basename(path), mod: 'deck', props: { part: 'file', path, on: this.on ?? null, root: this.root } })
+    this.preview.close()
+    cx.notify()
   }
 
   handleShared(cx) {
@@ -317,6 +339,7 @@ export class Files {
       else if (cmd.op === 'toggle') this.toggle(cmd.path, cx)
       else if (cmd.op === 'root') this.goRoot(cmd.path, cx)
       else if (cmd.op === 'refresh') this.refresh(cx)
+      else if (cmd.op === 'download') this.download(cmd.path, cmd.dir, cmd.on, cx)
     }
     const req = shared('deck.files.request')
     if (req?.at > this.requestAt) {
@@ -348,8 +371,7 @@ export class Files {
         const up = rows.findIndex((r) => r.e.path === parentDir(cur.e.path))
         if (up >= 0) move(up)
       }
-    } else if (e.key === 'enter' && mod) insertIntoTerminal(cx, relative(this.root, cur.e.path))
-    else if (e.key === 'enter') cur.e.dir ? this.toggle(cur.e.path, cx) : this.openFile(cur.e.path, cx)
+    } else if (e.key === 'enter') cur.e.dir ? this.toggle(cur.e.path, cx) : this.openFile(cur.e.path, cx)
     else if (e.key === 'c' && mod) this.copy(e.modifiers.alt ? relative(this.root, cur.e.path) : cur.e.path, cx)
     else if (e.key === 'escape' && this.preview.path) this.preview.close()
     else return
@@ -374,10 +396,10 @@ export class Files {
     const crumbs = this.editing
       ? div().flex_1().min_w(0).h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.accent).bg(t.panel2)
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-        .child(Input.new(this.pathInput).h_full().font_family(MONO).text_size(11.5).text_color(t.foreground))
+        .child(Input.new(this.pathInput.state()).h_full().font_family(MONO).text_size(11.5).text_color(t.foreground))
       : h_flex().id('crumbs').flex_1().min_w(0).h(28).px(4).gap(2).items_center().rounded(6).overflow_hidden()
         .font_family(MONO).text_size(11.5).text_color(t.muted).cursor_text().hover((s) => s.bg(t.panel2))
-        .tooltip(`${tildify(root, homeDir)}\nClick to type a path`)
+        .tooltip(`${tildify(root, homeDir)}\n${tr('Click to type a path')}`)
         .on_size_change((size, cx) => {
           const w = size.width / (settings().zoom ?? 1)
           if (w !== this.crumbsW) { this.crumbsW = w; cx.notify() }
@@ -399,12 +421,12 @@ export class Files {
           return [...(sepBefore(shown, i) ? [div().flex_none().text_color(t.dim).child('/')] : []), crumb]
         }))
     return h_flex().h(40).flex_none().px(8).gap(4).items_center().border_b(1).border_color(t.border)
-      .child(iconButton(t, 'f-up', 'up', 'Parent folder', (_e, cx) => this.root && this.root !== '/' && this.goRoot(parentDir(this.root), cx)))
+      .child(iconButton(t, 'f-up', 'up', tr('Parent folder'), (_e, cx) => this.root && this.root !== '/' && this.goRoot(parentDir(this.root), cx)))
       .child(crumbs)
-      .child(iconButton(t, 'f-follow', 'terminal', following ? 'Following the terminal’s folder' : 'Follow the terminal’s folder', (_e, cx) => this.follow(cx), { on: following }))
-      .child(iconButton(t, 'f-hidden', this.showHidden ? 'eye' : 'eye-off', this.showHidden ? 'Hide dotfiles' : 'Show dotfiles',
+      .child(iconButton(t, 'f-follow', 'terminal', following ? tr('Following the terminal’s folder') : tr('Follow the terminal’s folder'), (_e, cx) => this.follow(cx), { on: following }))
+      .child(iconButton(t, 'f-hidden', this.showHidden ? 'eye' : 'eye-off', this.showHidden ? tr('Hide dotfiles') : tr('Show dotfiles'),
         (_e, cx) => { this.showHidden = !this.showHidden; save('files.hidden', this.showHidden); cx.notify() }, { on: this.showHidden }))
-      .child(iconButton(t, 'f-refresh', 'refresh', 'Refresh', (_e, cx) => this.refresh(cx)))
+      .child(iconButton(t, 'f-refresh', 'refresh', tr('Refresh'), (_e, cx) => this.refresh(cx)))
   }
 
   /** `shrink`: the current folder's name, truncating once nothing is left to fold. */
@@ -452,20 +474,21 @@ export class Files {
   render(cx) {
     this.sync(cx)
     this.handleShared(cx)
+    this.filterInput.sync(cx)
+    this.pathInput.sync(cx)
     const t = palette()
     const rows = this.rows()
     const rootSt = this.root ? this.dirs.get(this.root) : null
-    const showTree = !(this.maxed && this.preview.path)
     const zoom = settings().zoom ?? 1
     const toastOn = this.toast && Date.now() - this.toastAt < 2000
     const tree = v_flex().id('f-tree').flex_1().min_h(0).pt(2).pb(10).overflow_y_scrollbar().track_scroll(this.scroll)
       .track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, rows, cx))
       .on_mouse_down('right', (_e, cx) => this.root && this.rootMenu())
       .children(rows.map((r) => this.row(t, r, cx)))
-      .when(!this.root, (el) => el.child(div().p(20).child(mono(t, 'No folder: focus a terminal.', 12))))
-      .when(rootSt === 'loading', (el) => el.child(div().p(20).child(mono(t, 'Loading…', 12))))
+      .when(!this.root, (el) => el.child(div().p(20).child(mono(t, tr('No folder: focus a terminal.'), 12))))
+      .when(rootSt === 'loading', (el) => el.child(div().p(20).child(mono(t, tr('Loading…'), 12))))
       .when(Boolean(rootSt?.error), (el) => el.child(div().p(20).child(mono(t, rootSt.error, 12, t.del))))
-      .when(Array.isArray(rootSt) && !rows.length, (el) => el.child(div().p(20).child(mono(t, this.filter ? 'No loaded file matches.' : 'Empty folder.', 12))))
+      .when(Array.isArray(rootSt) && !rows.length, (el) => el.child(div().p(20).child(mono(t, this.filter ? tr('No loaded file matches.') : tr('Empty folder.'), 12))))
     return v_flex().id('deck-files').size_full().min_h(0).bg(t.chrome).text_color(t.foreground).relative()
       .on_size_change((size, cx) => { this.height = size.height / zoom; cx.notify() })
       .on_window_mouse_move((e, cx) => {
@@ -478,26 +501,24 @@ export class Files {
       .on_window_mouse_up('left', () => { if (this.drag) { this.drag = null; save('files.previewH', this.previewH) } })
       .child(this.toolbar(t, cx))
       .when(Boolean(this.pathError) && this.editing, (el) => el.child(div().px(12).py(4).child(mono(t, this.pathError, 11, t.del))))
-      .when(showTree, (el) => el
-        .child(h_flex().h(28).flex_none().mx(8).my(6).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
-          .child(icon('search', 13).text_color(t.dim))
-          .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-            .child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground)))
-          .when(Boolean(this.filter), (el) => el.child(iconButton(t, 'f-clear', 'x', 'Clear', (_e, cx) => { this.filter = ''; this.filterInput.set_value(''); cx.notify() }, { size: 18, glyph: 11 })))
-          .when(Boolean(this.git?.repo), (el) => el.child(h_flex().id('f-branch').h(20).px(7).gap(5).flex_none().items_center().rounded(6).border_1().border_color(t.line2).bg(t.raised)
-            .font_family(MONO).text_size(11).text_color(t.fg2).tooltip(this.git.root)
-            .child(icon('branch', 11).text_color(t.accent)).child(div().max_w(120).truncate().child(this.git.branch)))))
-        .child(tree))
+      .child(h_flex().h(28).flex_none().mx(8).my(6).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
+        .child(icon('search', 13).text_color(t.dim))
+        .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+          .child(Input.new(this.filterInput.state()).h_full().text_size(12).text_color(t.foreground)))
+        .when(Boolean(this.filter), (el) => el.child(iconButton(t, 'f-clear', 'x', tr('Clear'), (_e, cx) => { this.filter = ''; this.filterInput.set_value(''); cx.notify() }, { size: 18, glyph: 11 })))
+        .when(Boolean(this.git?.repo), (el) => el.child(h_flex().id('f-branch').h(20).px(7).gap(5).flex_none().items_center().rounded(6).border_1().border_color(t.line2).bg(t.raised)
+          .font_family(MONO).text_size(11).text_color(t.fg2).tooltip(this.git.root)
+          .child(icon('branch', 11).text_color(t.accent)).child(div().max_w(120).truncate().child(this.git.branch)))))
+      .child(tree)
       .when(Boolean(this.preview.path), (el) => el
-        .when(!this.maxed, (el) => el.child(div().id('f-split').h(5).flex_none().cursor_row_resize().border_t(1).border_color(t.border)
+        .child(div().id('f-split').h(5).flex_none().cursor_row_resize().border_t(1).border_color(t.border)
           .hover((s) => s.border_color(t.accent))
-          .on_mouse_down('left', (e, cx) => { cx.stop_propagation(); this.drag = { y: e.position.y, h: this.previewH } })))
-        .child(div().when(this.maxed, (el) => el.flex_1()).when(!this.maxed, (el) => el.h(this.previewH)).flex_none().min_h(0)
+          .on_mouse_down('left', (e, cx) => { cx.stop_propagation(); this.drag = { y: e.position.y, h: this.previewH } }))
+        .child(div().h(this.previewH).flex_none().min_h(0)
           .child(this.preview.render(cx, {
             root: this.root,
-            maximized: this.maxed,
-            onMax: (cx) => { this.maxed = !this.maxed; cx.notify() },
-            onClose: (cx) => { this.preview.close(); this.maxed = false; cx.notify() },
+            onExpand: (cx) => this.openInTab(this.preview.path, cx),
+            onClose: (cx) => { this.preview.close(); cx.notify() },
             onOpen: (p, cx) => this.reveal(p, this.on, cx),
             onCopy: (p, cx) => this.copy(p, cx),
           }))))

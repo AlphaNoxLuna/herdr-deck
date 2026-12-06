@@ -1,9 +1,10 @@
 // A file's preview: code with line numbers, Markdown rendered or raw, HTML rendered (no CSS) or
 // raw, images and SVG drawn, binaries described. Files on another machine are read there.
+// FileTab shows one in a tab of the work area (Files' "Open in a tab").
 import { div, image } from 'gpui-kit'
 import { h_flex, v_flex, Editor, EditorState, TextView } from 'gpui-base'
-import { readTextFile, exec, appHome, settings } from 'herdr'
-import { palette, MONO, iconButton, seg, mono, emptyBox } from './ui.js'
+import { readTextFile, exec, appHome, settings, run, notify } from 'herdr'
+import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
 import { basename, parentDir, relative, fileKind, langOf, bytes, extname } from './lib/format.js'
 
 const MAX_TEXT = 400_000
@@ -65,13 +66,13 @@ export class Preview {
         const r = await exec('wc', ['-c', path], { on })
         if (this.path !== path) return
         this.size = Number(r.stdout.trim().split(/\s+/)[0]) || 0
-        if (r.code !== 0) throw new Error(r.stderr.trim() || 'Cannot read this file')
+        if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Cannot read this file'))
         if (this.kind === 'image' || this.kind === 'svg') await this.loadPicture(path, on)
         if (this.kind !== 'image' && this.kind !== 'binary') {
-          if (this.size > 1024 * 1024) throw new Error(`Too large to preview (${bytes(this.size)})`)
+          if (this.size > 1024 * 1024) throw new Error(tr('Too large to preview ({size})', { size: bytes(this.size) }))
           const text = await readTextFile(path, { on })
           if (this.path !== path) return
-          if (text === null) throw new Error('This file is no longer there')
+          if (text === null) throw new Error(tr('This file is no longer there'))
           if (text.includes('\0')) this.kind = 'binary'
           else this.setText(text)
         }
@@ -86,7 +87,7 @@ export class Preview {
   }
 
   setText(text) {
-    this.text = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + '\n… (truncated)' : text
+    this.text = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + `\n${tr('… (truncated)')}` : text
     const lang = this.kind === 'markdown' ? 'markdown' : this.kind === 'svg' ? 'xml' : langOf(this.path)
     this.code = EditorState.new({ language: lang, readonly: true, value: this.text, soft_wrap: this.wrap, font_family: settings().font_family, syntax: syntax(palette()) })
   }
@@ -98,14 +99,14 @@ export class Preview {
     const dest = `${dir}/${name}`
     if (!on) {
       const r = await exec('sh', ['-c', 'mkdir -p "$1" && cp "$2" "$3"', 'deck', dir, path, dest])
-      if (r.code !== 0) throw new Error(r.stderr.trim() || 'Cannot copy the picture')
+      if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Cannot copy the picture'))
     } else {
-      if (this.size > MAX_REMOTE_IMAGE) throw new Error(`Pictures on ${on} preview up to ${bytes(MAX_REMOTE_IMAGE)} (this one is ${bytes(this.size)})`)
+      if (this.size > MAX_REMOTE_IMAGE) throw new Error(tr('Pictures on {machine} preview up to {max} (this one is {size})', { machine: on, max: bytes(MAX_REMOTE_IMAGE), size: bytes(this.size) }))
       // From stdin: macOS base64 takes no file argument (it wants -i), GNU's takes no -i.
       const b = await exec('sh', ['-c', 'base64 < "$1"', 'deck', path], { on })
-      if (b.code !== 0) throw new Error(b.stderr.trim() || 'Cannot read the picture')
+      if (b.code !== 0) throw new Error(b.stderr.trim() || tr('Cannot read the picture'))
       const r = await exec('sh', ['-c', 'mkdir -p "$1" && printf %s "$2" | base64 -d > "$3"', 'deck', dir, b.stdout.replace(/\s+/g, ''), dest])
-      if (r.code !== 0) throw new Error(r.stderr.trim() || 'Cannot keep the picture')
+      if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Cannot keep the picture'))
     }
     if (this.path === path) this.picture = `data/deck/preview/${name}`
   }
@@ -117,14 +118,17 @@ export class Preview {
   }
 
   body(t, onOpen) {
-    if (this.error) return emptyBox(t, "Can't open this file", this.error)
-    if (this.loading) return div().p(24).child(mono(t, 'Loading…', 12))
+    if (this.error) return emptyBox(t, tr("Can't open this file"), this.error)
+    if (this.loading) return div().p(24).child(mono(t, tr('Loading…'), 12))
     const rendered = this.mode === 'rendered'
     if (this.kind === 'image' || (this.kind === 'svg' && rendered)) {
       return div().size_full().flex().items_center().justify_center().p(16).bg(t.canvas)
-        .child(this.picture ? image(this.picture).max_w('100%').max_h('100%') : mono(t, 'No picture', 12))
+        .child(this.picture ? image(this.picture).max_w('100%').max_h('100%') : mono(t, tr('No picture'), 12))
     }
-    if (this.kind === 'binary') return emptyBox(t, 'Binary file', `${bytes(this.size ?? 0)} · no text preview${this.on ? '' : ' · open it with its app'}`)
+    if (this.kind === 'binary') {
+      const size = bytes(this.size ?? 0)
+      return emptyBox(t, tr('Binary file'), this.on ? tr('{size} · no text preview', { size }) : tr('{size} · no text preview · open it with its app', { size }))
+    }
     if (this.kind === 'markdown' && rendered) {
       return v_flex().id('pv-md').size_full().overflow_y_scrollbar().px(22).pt(18).pb(40)
         .child(TextView.markdown(`md-${this.path}`, this.text ?? '').selectable(true)
@@ -136,12 +140,12 @@ export class Preview {
     if (this.kind === 'html' && rendered) {
       return v_flex().size_full()
         .child(h_flex().px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.panel2)
-          .child(mono(t, 'Rendered without CSS or scripts', 11))
+          .child(mono(t, tr('Rendered without CSS or scripts'), 11))
           .child(div().flex_1())
           .when(!this.on, (el) => el.child(div().id('pv-browser').px(8).py(3).rounded(5).border_1().border_color(t.line2)
             .font_family(MONO).text_size(11).text_color(t.fg2).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => cx.open_url(`file://${encodeURI(this.path)}`))
-            .child('Open in browser'))))
+            .child(tr('Open in browser')))))
         .child(v_flex().id('pv-html').flex_1().min_h(0).overflow_y_scrollbar().px(22).py(16).bg(t.surface)
           .child(TextView.html(`html-${this.path}`, this.text ?? '').selectable(true).on_link_click((url, cx) => cx.open_url(url))))
     }
@@ -150,23 +154,55 @@ export class Preview {
     return Editor.new(this.code).font_family(s.font_family).text_size(Math.max(11, (s.font_size ?? 13) - 1)).size_full()
   }
 
-  render(cx, { root, maximized, onMax, onClose, onOpen, onCopy }) {
+  /** `onExpand`: in the side panel, moves the file to a tab; without it (in a tab) the close button closes the tab. */
+  render(cx, { root, onExpand, onClose, onOpen, onCopy }) {
     if (!this.path) return div()
     const t = palette()
     const renderable = this.kind === 'markdown' || this.kind === 'html' || this.kind === 'svg'
     const dir = relative(root ?? '', parentDir(this.path))
-    const meta = [dir === '.' ? null : dir, this.size !== null ? bytes(this.size) : null, this.kind === 'text' ? langOf(this.path) : this.kind].filter(Boolean).join(' · ')
+    const kind = this.kind === 'text' ? langOf(this.path) : { markdown: tr('Markdown'), html: 'HTML', svg: 'SVG', image: tr('image'), binary: tr('binary') }[this.kind] ?? this.kind
+    const meta = [dir === '.' ? null : dir, this.size !== null ? bytes(this.size) : null, kind].filter(Boolean).join(' · ')
     const wrapOn = !renderable || this.mode === 'raw'
     return v_flex().id('preview').size_full().min_h(0).bg(t.surface)
       .child(h_flex().h(36).flex_none().pl(12).pr(6).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().max_w(220).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(basename(this.path)))
         .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim).child(meta))
-        .when(renderable, (el) => el.child(seg(t, 'pv-mode', [{ value: 'rendered', label: 'Rendered' }, { value: 'raw', label: 'Raw' }], this.mode,
+        .when(renderable, (el) => el.child(seg(t, 'pv-mode', [{ value: 'rendered', label: tr('Rendered') }, { value: 'raw', label: tr('Raw') }], this.mode,
           (v, cx) => { this.mode = v; cx.notify() })))
-        .when(wrapOn && Boolean(this.code), (el) => el.child(iconButton(t, 'pv-wrap', 'wrap', 'Wrap lines', (_e, cx) => this.toggleWrap(cx), { on: this.wrap })))
-        .child(iconButton(t, 'pv-copy', 'copy', 'Copy path', (_e, cx) => onCopy(this.path, cx)))
-        .child(iconButton(t, 'pv-max', maximized ? 'min' : 'max', maximized ? 'Restore' : 'Maximize preview', (_e, cx) => onMax(cx), { on: maximized }))
-        .child(iconButton(t, 'pv-close', 'x', 'Close preview (Esc)', (_e, cx) => onClose(cx))))
+        .when(wrapOn && Boolean(this.code), (el) => el.child(iconButton(t, 'pv-wrap', 'wrap', tr('Wrap lines'), (_e, cx) => this.toggleWrap(cx), { on: this.wrap })))
+        .child(iconButton(t, 'pv-copy', 'copy', tr('Copy path'), (_e, cx) => onCopy(this.path, cx)))
+        .when(Boolean(onExpand), (el) => el.child(iconButton(t, 'pv-tab', 'max', tr('Open in a tab'), (_e, cx) => onExpand(cx))))
+        .child(iconButton(t, 'pv-close', 'x', onExpand ? tr('Close preview (Esc)') : tr('Close tab'), (_e, cx) => onClose(cx))))
       .child(div().flex_1().min_h(0).relative().child(this.body(t, onOpen)))
+  }
+}
+
+/** A tab whose only pane shows one file: props { path, on, root }. A linked file opens in a tab of its own. */
+export class FileTab {
+  constructor(cx, p) {
+    this.p = p
+    this.preview = new Preview()
+    if (p.path) this.preview.open(cx, p.path, p.on ?? null)
+  }
+
+  close() {
+    this.preview.close()
+  }
+
+  render(cx) {
+    const t = palette()
+    const on = this.p.on ?? null
+    if (!this.p.path) return v_flex().size_full().bg(t.surface).child(emptyBox(t, tr('No file')))
+    return v_flex().id('deck-file-tab').size_full().min_h(0).bg(t.surface)
+      .child(this.preview.render(cx, {
+        root: this.p.root,
+        // The button is in this tab's pane, so this tab is the one on show.
+        onClose: () => run('tab.close'),
+        onOpen: (path) => run('tab.new', { name: basename(path), mod: 'deck', props: { part: 'file', path, on, root: this.p.root } }),
+        onCopy: (path, cx) => {
+          cx.write_to_clipboard(path)
+          notify({ title: tr('Copied'), body: path, level: 'success', timeout: 1800 })
+        },
+      }))
   }
 }

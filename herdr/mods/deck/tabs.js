@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { spaces, panes, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
-import { palette, MONO, icon, dot, lightsRoom, windowButtons } from './ui.js'
+import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
 import { shown, showPanel, toggle } from './nav.js'
 
 // Strong colors per sheet-side swatch, readable under a white letter.
@@ -86,20 +86,20 @@ export class Tabs {
         .when(tab.zoomed, (el) => el.child(div().text_color(t.accent).child('◱')))
         .when(tab.panes > 1, (el) => el.child(div().text_color(t.dim).text_size(10.5).child(`${tab.panes}`)))
         .child(div().id(`tab-x-${tab.id}`).text_color(t.dim).opacity(on ? 1 : 0.6).hover((s) => s.text_color(t.foreground))
-          .tooltip('Close tab').on_mouse_down('left', stop)
+          .tooltip(tr('Close tab')).on_mouse_down('left', stop)
           .on_click((_e, cx) => { cx.stop_propagation(); run('tab.close', { id: tab.id }) })
           .child(icon('x', 11)))
     }
     return h_flex().id('deck-tabs').size_full().items_center().bg(t.chrome).border_b(1).border_color(t.border).overflow_hidden()
-      .when(showLeft, (el) => el.pl(lightsRoom()).child(sideButton('tabs-show-left', 'panel-left', 'Show sidebar', () => toggle('deck-left')).border_r(1)))
+      .when(showLeft, (el) => el.pl(lightsRoom()).child(sideButton('tabs-show-left', 'panel-left', tr('Show sidebar'), () => toggle('deck-left')).border_r(1)))
       .child(h_flex().id('deck-tab-scroll').h_full().min_w(0).overflow_x_scroll().children(tabs.map(item)))
       .child(h_flex().id('tab-new').h_full().px(12).flex_none().items_center().border_r(1).border_color(t.border)
-        .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip('New tab')
+        .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tr('New tab'))
         .on_mouse_down('left', stop)
         .on_click(() => openOverlay({ mod: 'new-menu', kind: 'popup', width: 250, height: 512 }))
         .child(icon('plus', 13)))
       .child(div().flex_1().h_full())
-      .when(showRight, (el) => el.child(sideButton('tabs-show-right', 'panel-right', 'Show panel', () => toggle('deck-right')).border_l(1))
+      .when(showRight, (el) => el.child(sideButton('tabs-show-right', 'panel-right', tr('Show panel'), () => toggle('deck-right')).border_l(1))
         .when(Boolean(window()?.buttons), (el) => el.child(windowButtons(t))))
   }
 }

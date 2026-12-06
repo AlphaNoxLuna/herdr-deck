@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { props, closeOverlay, run, exec, setShared, notify } from 'herdr'
-import { palette, MONO, icon } from './ui.js'
+import { palette, MONO, icon, tr } from './ui.js'
 import { insertIntoTerminal, requestFile } from './nav.js'
 
 /**
@@ -13,19 +13,17 @@ import { insertIntoTerminal, requestFile } from './nav.js'
  *   { shared: key, value }             hand-off to another part (value gets `at`)
  *   { file: path, on }                 show a file in the Files page
  *   { reveal: path, on }               Finder / the file manager (this machine only)
- *   { open: path }                     the system's default app (this machine only)
  * An item with `check` (true or false) is a toggle: a check mark shows when it's on.
  */
 async function perform(action, cx) {
   if ('copy' in action) {
     cx.write_to_clipboard(action.copy)
-    notify({ title: 'Copied', body: action.copy, level: 'success', timeout: 1800 })
+    notify({ title: tr('Copied'), body: action.copy, level: 'success', timeout: 1800 })
   } else if ('insert' in action) insertIntoTerminal(cx, action.insert)
   else if ('run' in action) run(action.run, action.args ?? {})
   else if ('shared' in action) setShared(action.shared, { ...action.value, at: Date.now() })
   else if ('file' in action) requestFile(action.file, action.on)
   else if ('reveal' in action) await exec('open', ['-R', action.reveal]).catch(() => exec('xdg-open', [action.reveal.replace(/\/[^/]*$/, '') || '/']))
-  else if ('open' in action) await exec('open', [action.open]).catch(() => exec('xdg-open', [action.open]))
 }
 
 export class Menu {

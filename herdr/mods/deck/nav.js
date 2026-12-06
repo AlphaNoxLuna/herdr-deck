@@ -2,9 +2,9 @@
 import { layout, run, setShared, shared, focused, panes, agents, spaces } from 'herdr'
 
 export const PANELS = [
-  { id: 'files', node: 'deck-files', label: 'Files' },
-  { id: 'git', node: 'deck-git', label: 'Git' },
-  { id: 'agent', node: 'deck-agent', label: 'Agent' },
+  { id: 'files', node: 'deck-files' },
+  { id: 'git', node: 'deck-git' },
+  { id: 'agent', node: 'deck-agent' },
 ]
 
 export function findNode(node, id) {

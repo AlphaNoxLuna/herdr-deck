@@ -1,10 +1,11 @@
-// The left column's head, spaces and footer: the herdr mark and search, every space by machine
-// (folded and ordered as dragged), and the app's settings.
+// The left column's head, spaces and footer: Herdr's icon and search, every space by machine
+// (folded and ordered as dragged), the app's settings and the deck's own.
 // A space's menu (rename, worktrees, color, close) and the machines menu are Herdr's own popups.
-import { div } from 'gpui-kit'
+import { div, image } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, machines, run, exec, openOverlay, updates, keys, window, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, label, dot, machineColor, machineOnline, lightsRoom, load, save } from './ui.js'
+import { palette, MONO, icon, iconButton, label, dot, machineColor, machineOnline, lightsRoom, load, save, tr } from './ui.js'
+import { deckSettingsSpec } from './settings.js'
 import { spaceMark } from './tabs.js'
 import { toggle } from './nav.js'
 import { osKind } from './lib/format.js'
@@ -24,23 +25,21 @@ function shortcut(binding, mac) {
   return parts.map((m) => mods[m.toLowerCase()] ?? m).join('') + key.toUpperCase()
 }
 
-/** Top of the left column: the herdr mark and the search box (the command palette). */
+/** Top of the left column: Herdr's icon and the search box (the command palette). */
 export class Head {
   render() {
     const t = palette()
     const hint = shortcut(keys().find((k) => k.action === 'app.palette')?.keys, window()?.platform === 'macos')
-    const cell = (i) => div().size(5).rounded(1).bg(i === 3 ? t.accent : t.canvas)
     return h_flex().id('deck-head').size_full().pl(lightsRoom() || 14).pr(8).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(div().id('head-mark').size(18).flex_none().p(3).rounded(4).bg(t.foreground).flex().flex_col().gap(2).tooltip('herdr')
-        .child(h_flex().gap(2).child(cell(0)).child(cell(1)))
-        .child(h_flex().gap(2).child(cell(2)).child(cell(3))))
+      // Herdr's app icon (Herdr.app's Herdr.icns at 64 px).
+      .child(div().id('head-mark').size(20).flex_none().tooltip('Herdr').child(image('mods/deck/herdr.png').size(20)))
       .child(h_flex().id('head-search').flex_1().min_w(0).h(28).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
         .text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .tooltip('Command palette')
+        .tooltip(tr('Command palette'))
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
         .on_click(() => run('app.palette'))
         .child(icon('search', 13))
-        .child(div().flex_1().min_w(0).truncate().child('Search'))
+        .child(div().flex_1().min_w(0).truncate().child(tr('Search')))
         .when(Boolean(hint), (el) => el.child(div().px(5).py(3).flex_none().rounded(4).border_1().border_color(t.line2).bg(t.panel2)
           .font_family(MONO).text_size(10.5).font_medium().text_color(t.muted).child(hint))))
   }
@@ -145,18 +144,18 @@ export class Spaces {
         .when(grouped && !folded && !list.length, (el) => el.child(h_flex().id(`sp-empty-${k || 'local'}`).h(26).pl(36).pr(12).items_center()
           .font_family(MONO).text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click(() => run('space.new', { machine: k }))
-          .child('+ New space here')))
+          .child(tr('+ New space here'))))
     })
     return v_flex().id('deck-spaces').size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .on_window_mouse_move((e, cx) => this.moved(e, cx))
       .on_window_mouse_up('left', (_e, cx) => this.drop(cx))
       .child(h_flex().h(40).flex_none().pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(label(t, 'Spaces', '01'))
+        .child(label(t, tr('Spaces'), '01'))
         .child(label(t, String(all.length), undefined, t.dim))
         .child(div().flex_1())
         // Without machine heads, this computer's New space sits here.
-        .when(!grouped, (el) => el.child(iconButton(t, 'sp-new', 'plus', 'New space', () => run('space.new'), { size: 24, glyph: 14 })))
-        .child(iconButton(t, 'sp-hide', 'panel-left', 'Hide sidebar', () => toggle('deck-left'), { on: true })))
+        .when(!grouped, (el) => el.child(iconButton(t, 'sp-new', 'plus', tr('New space'), () => run('space.new'), { size: 24, glyph: 14 })))
+        .child(iconButton(t, 'sp-hide', 'panel-left', tr('Hide sidebar'), () => toggle('deck-left'), { on: true })))
       .child(v_flex().id('spaces-scroll').flex_1().min_h(0).py(6).overflow_y_scrollbar().children(sections))
   }
 
@@ -174,13 +173,13 @@ export class Spaces {
       })
       .on_mouse_down('right', () => machineMenu())
       .child(icon(osKind(this.osOf(m, cx)), 12).text_color(machineColor(m)))
-      .child(div().min_w(0).truncate().child((m ?? 'This computer').toUpperCase()))
+      .child(div().min_w(0).truncate().child((m ?? tr('This computer')).toUpperCase()))
       .child(icon(folded ? 'chevron' : 'chevron-down', 10).text_color(t.dim))
       .child(div().flex_1())
-      .child(div().text_color(online ? t.dim : t.warn).child(m ? (online ? 'ssh' : 'offline') : 'local'))
+      .child(div().text_color(online ? t.dim : t.warn).child(m ? (online ? 'ssh' : tr('offline')) : tr('local')))
       .child(online
-        ? iconButton(t, `sp-new-${k || 'local'}`, 'plus', `New space on ${m ?? 'this computer'}`, () => run('space.new', { machine: k }), { size: 22, glyph: 12 })
-        : iconButton(t, `sp-fix-${m}`, 'settings', `Reconnect ${m}`, () => run('app.settings', { section: 'machines' }), { size: 22, glyph: 12 }))
+        ? iconButton(t, `sp-new-${k || 'local'}`, 'plus', tr('New space on {machine}', { machine: m ?? tr('this computer') }), () => run('space.new', { machine: k }), { size: 22, glyph: 12 })
+        : iconButton(t, `sp-fix-${m}`, 'settings', tr('Reconnect {machine}', { machine: m }), () => run('app.settings', { section: 'machines' }), { size: 22, glyph: 12 }))
   }
 
   row(t, s, ids) {
@@ -202,14 +201,15 @@ export class Spaces {
   }
 }
 
-/** Bottom of the left column: Settings. */
+/** Bottom of the left column: Herdr's Settings, and the deck's own. */
 export class Foot {
   render() {
     const t = palette()
     const ready = Boolean(updates().app.ready)
     return h_flex().id('deck-foot').size_full().pl(8).pr(8).gap(6).items_center().bg(t.chrome).border_t(1).border_color(t.border)
       .child(div().relative()
-        .child(iconButton(t, 'foot-settings', 'settings', ready ? 'Settings · an update is ready' : 'Settings', () => run('app.settings'), { size: 28, glyph: 15 }))
+        .child(iconButton(t, 'foot-settings', 'settings', ready ? tr('Settings · an update is ready') : tr('Settings'), () => run('app.settings'), { size: 28, glyph: 15 }))
         .when(ready, (el) => el.child(div().absolute().top(4).right(4).size(5).rounded_full().bg(t.accent))))
+      .child(iconButton(t, 'foot-deck', 'sliders', tr('Deck settings'), () => openOverlay(deckSettingsSpec()), { size: 28, glyph: 15 }))
   }
 }

@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { agents, exec, watchFolder, window, checking } from 'herdr'
-import { palette, MONO, iconButton, windowButtons } from './ui.js'
+import { palette, MONO, iconButton, windowButtons, tr } from './ui.js'
 import { PANELS, activePanel, showPanel, toggle, here } from './nav.js'
 import { parseStatusZ } from './lib/gitparse.js'
 
@@ -94,12 +94,12 @@ export class PanelTabs {
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
         .on_click(() => showPanel(p.id))
         .child(div().text_color(t.dim).child(String(i + 1).padStart(2, '0')))
-        .child(p.label.toUpperCase())
+        .child({ files: tr('Files'), git: tr('Git'), agent: tr('Agent') }[p.id].toUpperCase())
         .when(p.id === 'git' && changes > 0, (el) => el.child(div().px(4).py(2).rounded(4).bg(t.accent).text_color(t.accent_foreground).text_size(10).child(String(changes))))
         .when(p.id === 'agent' && blocked > 0, (el) => el.child(div().size(6).rounded_full().bg(t.blocked)))
         .when(on === p.id, (el) => el.child(div().absolute().bottom(0).left(0).right(0).h(2).bg(t.accent)))))
       .child(div().flex_1())
-      .child(h_flex().pr(6).child(iconButton(t, 'rtabs-hide', 'panel-right', 'Hide panel', () => toggle('deck-right'), { on: true })))
+      .child(h_flex().pr(6).child(iconButton(t, 'rtabs-hide', 'panel-right', tr('Hide panel'), () => toggle('deck-right'), { on: true })))
       .when(Boolean(window()?.buttons), (el) => el.child(windowButtons(t)))
   }
 }
