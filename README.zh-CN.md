@@ -4,9 +4,11 @@
 
 Deck 是 [Herdr](https://herdr.dev) 的一套三栏布局，为同时运行多个编程智能体而设计。左栏是空间和智能体，中间是当前标签页的终端，右栏是 文件 / Git / 智能体 面板。
 
-[![Deck](docs/media/deck.png)](docs/media/demo.mp4)
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Deck 功能演示：按状态分组的智能体、智能体看板、智能体 / 文件 / Git 面板、新建菜单与主题色" width="100%">
+</p>
 
-▶ [观看 90 秒演示视频](docs/media/demo.mp4)。演示录自 Deck 的交互式设计原型，使用示例数据。
+演示录自 Deck 的交互式设计原型，使用示例数据。另有[高清 MP4](docs/media/demo.mp4)（21 MB）。
 
 ## 核心特色
 
@@ -100,3 +102,11 @@ herdr-app check ~/.config/herdr-app/mods/deck   # 加载并渲染已安装的 mo
 ```
 
 界面上显示的文字都要经过 `tr('English text')`，并且每条都要在 `herdr/mods/deck/lib/zh.js` 里有对应译文，缺了测试会失败。架构说明和编写 mod 要遵守的规则见 [CLAUDE.md](CLAUDE.md)。
+
+## 安全
+
+发现安全问题，请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

@@ -4,9 +4,11 @@
 
 A three-column layout for the [Herdr](https://herdr.dev) app, built for running many coding agents at once. Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right.
 
-[![Deck](docs/media/deck.png)](docs/media/demo.mp4)
+<p align="center">
+  <img src="docs/media/demo.gif" alt="A tour of Deck: agents grouped by status, the agent board, the Agent, Files and Git panels, the New menu and accent colors" width="100%">
+</p>
 
-▶ [Watch the 90-second demo](docs/media/demo.mp4). The demo is recorded from Deck's interactive design prototype with sample data.
+The demo is recorded from Deck's interactive design prototype with sample data. A [full-resolution MP4](docs/media/demo.mp4) (21 MB) is also available.
 
 ## Features
 
@@ -100,3 +102,11 @@ herdr-app check ~/.config/herdr-app/mods/deck   # load and render the installed 
 ```
 
 Text shown in the UI goes through `tr('English text')`, and every string needs an entry in `herdr/mods/deck/lib/zh.js`. A test fails if one is missing. See [CLAUDE.md](CLAUDE.md) for the architecture and the rules mods must follow.
+
+## Security
+
+To report a security problem, see [SECURITY.md](SECURITY.md). Please don't open a public issue for it.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
