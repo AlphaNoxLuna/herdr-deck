@@ -185,8 +185,12 @@ export function buildLaunchScript() {
     'OS=$(uname -s 2>/dev/null || echo "")',
     'if [ "$OS" = "Linux" ]; then EXTRA="--disable-dev-shm-usage"; fi',
     'if [ "$OS" = "Linux" ] && [ "$(id -u)" -eq 0 ]; then EXTRA="$EXTRA --no-sandbox"; fi',
+    // `hc exec --on` kills the command's whole process group when it returns (nohup or not), so the
+    // browser gets its own: a new session where setsid exists (Linux), else its own job (macOS sh).
+    'DETACH=""',
+    'if command -v setsid >/dev/null 2>&1; then DETACH="setsid"; else set -m; fi',
     // eslint-disable-next-line no-template-curly-in-string
-    'nohup "$BIN" --headless=new --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --user-data-dir="$DIR" --no-first-run --no-default-browser-check --disable-blink-features=AutomationControlled --lang="$BLANG" --window-size="$WSIZE" $EXTRA "$URL" </dev/null >"$LOG" 2>&1 &',
+    '$DETACH nohup "$BIN" --headless=new --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --user-data-dir="$DIR" --no-first-run --no-default-browser-check --disable-blink-features=AutomationControlled --lang="$BLANG" --window-size="$WSIZE" $EXTRA "$URL" </dev/null >"$LOG" 2>&1 &',
     'PID=$!',
     'i=0',
     'while [ $i -lt 120 ]; do',
@@ -265,6 +269,51 @@ export function buildTunnelScript() {
     'echo "Timed out waiting for SSH port forward." >&2',
     'exit 1',
   ].join('\n')
+}
+
+/**
+ * Two fixed image slots for screencast frames. Herdr loads an `image()` path off-thread and paints
+ * nothing until it has loaded (~50 ms), so pointing the viewport at each new frame file blanks it
+ * on every frame. A new frame goes into the hidden slot first and is shown only once it settled;
+ * frames arriving meanwhile collapse to the latest. Methods return frame paths no longer in use.
+ */
+export class FrameSlots {
+  constructor() {
+    this.paths = [null, null]
+    this.front = 0
+    this.pending = null
+    this.settling = false
+  }
+
+  /** The frame on screen, or null before the first one settled. */
+  get shown() {
+    return this.paths[this.front]
+  }
+
+  /** A new frame file was written. */
+  offer(path) {
+    const stale = this.pending ? [this.pending] : []
+    this.pending = path
+    return stale
+  }
+
+  /** Puts the latest frame into the hidden slot to load; null when idle or already settling. */
+  load() {
+    if (this.settling || !this.pending) return null
+    const back = 1 - this.front
+    const stale = this.paths[back] ? [this.paths[back]] : []
+    this.paths[back] = this.pending
+    this.pending = null
+    this.settling = true
+    return stale
+  }
+
+  /** The hidden slot had time to load: show it. */
+  settle() {
+    if (!this.settling) return
+    this.front = 1 - this.front
+    this.settling = false
+  }
 }
 
 /** Strips HeadlessChrome from Browser.getVersion() UA so modern sites render normally. */

@@ -22,6 +22,7 @@ import {
   mapViewportPoint,
   cdpKeyEvents,
   formatTabLabel,
+  FrameSlots,
 } from './lib/browser.js'
 
 // Tracks browser tabs by "space::tab name" so PaneHead and Tabs can show the globe icon and machine tag.
@@ -32,6 +33,8 @@ const MOUSE_BUTTON_MASK = { left: 1, right: 2, middle: 4 }
 const SCREENCAP_QUALITY = 75
 const MOVE_THROTTLE_MS = 32
 const RESIZE_DEBOUNCE_MS = 180
+// How long a frame loads in the hidden slot before it is shown (image() loads take ~50 ms).
+const FRAME_SETTLE_MS = 80
 
 /** Opens a new embedded browser tab in the active (or given) space, running on that space's machine. */
 export function openBrowserTab({ space, machine, url = DEFAULT_URL } = {}) {
@@ -100,7 +103,7 @@ export class BrowserTab {
     this.lastMoveAt = 0
     this.screencastOn = false
     this.frameSeq = 0
-    this.framePath = null
+    this.frames = new FrameSlots()
     this.frameDir = `${appHome()}/data/deck/browser/${this.id}`
 
     this.urlFocused = false
@@ -425,15 +428,13 @@ export class BrowserTab {
       const fileName = `f-${seq}.jpg`
       const abs = `${this.frameDir}/${fileName}`
       const rel = `data/deck/browser/${this.id}/${fileName}`
-      const prevAbs = seq > 2 ? `${this.frameDir}/f-${seq - 2}.jpg` : null
       cx.spawn(async (cx) => {
         try {
           await fs.writeFile(abs, Buffer.from(data, 'base64'))
           if (!this.closed) {
-            this.framePath = rel
-            cx.notify()
+            this.dropFrames(this.frames.offer(rel))
+            this.loadFrame(cx)
           }
-          if (prevAbs) fs.unlink(prevAbs).catch(() => {})
         } finally {
           // ACK after write provides natural backpressure so frames never pile up.
           this.fire('Page.screencastFrameAck', { sessionId: frameSid }, sessionId)
@@ -517,6 +518,25 @@ export class BrowserTab {
         cx.notify()
       })
     }
+  }
+
+  // Loads the latest frame in the hidden slot, then shows it once it had time to load.
+  loadFrame(cx) {
+    const stale = this.frames.load()
+    if (!stale) return
+    this.dropFrames(stale)
+    cx.notify()
+    cx.spawn(async (cx) => {
+      await cx.sleep(FRAME_SETTLE_MS)
+      if (this.closed) return
+      this.frames.settle()
+      cx.notify()
+      this.loadFrame(cx)
+    })
+  }
+
+  dropFrames(rels) {
+    for (const rel of rels) fs.unlink(`${appHome()}/${rel}`).catch(() => {})
   }
 
   navigate(cx, rawUrl) {
@@ -870,7 +890,7 @@ export class BrowserTab {
             .child(tr('Retry'))))
     }
 
-    if (this.status !== 'ready' || !this.framePath) {
+    if (this.status !== 'ready' || !this.frames.shown) {
       return emptyBox(t, this.stage || tr('Waiting for first frame…'), this.on
         ? tr('Remote browser environment on {machine}', { machine: this.on })
         : tr('Local headless Chrome via CDP'))
@@ -901,7 +921,11 @@ export class BrowserTab {
       .on_scroll_wheel((e) => this.handleWheel(e))
       .on_key_down((e, cx) => this.handleKeyDown(e, cx))
       .on_key_up((e) => this.handleKeyUp(e))
-      .child(image(this.framePath).size_full())
+      // Both slots stay mounted in place so the hidden one loads while the shown one stays painted.
+      .relative()
+      .children(this.frames.paths.map((p, i) => (p
+        ? image(p).absolute().inset_0().size_full().opacity(i === this.frames.front ? 1 : 0)
+        : div())))
   }
 
   render(cx) {

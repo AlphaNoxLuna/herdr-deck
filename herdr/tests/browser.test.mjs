@@ -1,5 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   DEFAULT_URL,
   normalizeUrl,
@@ -7,6 +11,8 @@ import {
   parseLaunchOutput,
   parseTunnelOutput,
   parseSshTarget,
+  buildLaunchScript,
+  FrameSlots,
   stripHeadlessUa,
   cdpModifiers,
   mapViewportPoint,
@@ -123,4 +129,63 @@ test('formatTabLabel prefers non-blank title, else URL host, else fallback', () 
   assert.equal(formatTabLabel('Google', 'https://www.google.com'), 'Google')
   assert.equal(formatTabLabel('', 'http://127.0.0.1:3000/app'), '127.0.0.1:3000')
   assert.equal(formatTabLabel('about:blank', 'about:blank', 'Browser'), 'Browser')
+})
+
+test('launch script keeps the browser alive when its process group is killed', async () => {
+  // herdr-core's `exec --on <machine>` kills the command's whole process group once it returns,
+  // nohup or not; a remote browser that stays in that group dies before DevTools is reached.
+  const dir = mkdtempSync(join(tmpdir(), 'deck-launch-'))
+  const fake = join(dir, 'fake-chrome')
+  writeFileSync(fake, [
+    '#!/bin/sh',
+    'for a in "$@"; do case "$a" in --user-data-dir=*) d="${a#--user-data-dir=}";; esac; done',
+    'printf "45678\\n/devtools/browser/fake\\n" > "$d/DevToolsActivePort"',
+    'exec sleep 30',
+  ].join('\n'), { mode: 0o755 })
+  let pid = null
+  try {
+    const child = spawn('sh', ['-c', buildLaunchScript(), 'deck-browser', 'about:blank', 'en-US', '800,600'], {
+      detached: true,
+      env: { ...process.env, HERDR_BROWSER_BIN: fake, TMPDIR: dir },
+    })
+    let out = ''
+    child.stdout.on('data', (d) => { out += d })
+    const code = await new Promise((resolve) => child.on('close', resolve))
+    assert.equal(code, 0)
+    pid = parseLaunchOutput(out)?.pid
+    assert.ok(pid, `launcher printed no PID: ${out}`)
+    try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.doesNotThrow(() => process.kill(pid, 0), 'browser died with the launcher process group')
+  } finally {
+    if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('FrameSlots shows a frame only after it settled in the hidden slot', () => {
+  const f = new FrameSlots()
+  assert.deepEqual(f.offer('f-1'), [])
+  assert.deepEqual(f.load(), [])
+  assert.equal(f.shown, null)
+  assert.equal(f.paths[1 - f.front], 'f-1')
+
+  // Frames arriving while one is settling collapse to the latest; the skipped one can go.
+  assert.deepEqual(f.offer('f-2'), [])
+  assert.deepEqual(f.offer('f-3'), ['f-2'])
+  assert.equal(f.load(), null)
+  assert.equal(f.shown, null)
+
+  f.settle()
+  assert.equal(f.shown, 'f-1')
+  assert.deepEqual(f.load(), [])
+  assert.equal(f.paths[1 - f.front], 'f-3')
+  assert.equal(f.shown, 'f-1')
+
+  f.settle()
+  assert.equal(f.shown, 'f-3')
+  assert.deepEqual(f.offer('f-4'), [])
+  assert.deepEqual(f.load(), ['f-1'])
+  assert.equal(f.shown, 'f-3')
+  assert.equal(f.load(), null)
 })
