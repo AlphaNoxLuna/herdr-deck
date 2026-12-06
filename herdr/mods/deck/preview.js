@@ -5,6 +5,7 @@ import { div, image } from 'gpui-kit'
 import { h_flex, v_flex, Editor, EditorState, TextView } from 'gpui-base'
 import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared } from 'herdr'
 import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
+import { showMain } from './nav.js'
 import { basename, parentDir, relative, fileKind, langOf, bytes, extname } from './lib/format.js'
 
 const MAX_TEXT = 400_000
@@ -182,6 +183,7 @@ const FILE_TABS = 'deck.fileTabs'
 
 /** Shows a file in a tab of the active space: its tab when one is open, else a new one. */
 export function openFileTab(path, on, root) {
+  showMain()
   const space = spaces().find((s) => s.active)
   const tabs = space?.tabs ?? []
   const known = shared(FILE_TABS) ?? {}

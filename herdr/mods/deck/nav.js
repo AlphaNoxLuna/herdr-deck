@@ -39,6 +39,31 @@ export function showPanel(id) {
 
 export const toggle = (id) => run('layout.toggle', { id })
 
+const BOARD_OPEN = 'deck.board.open'
+
+/** Whether the pinned Agent board tab is open across spaces. */
+export const boardOpen = () => Boolean(shared(BOARD_OPEN))
+
+/** Whether the center stack is currently showing the Agent board. */
+export const boardActive = () => boardOpen() && findNode(layout(), 'deck-stage')?.active === 'deck-board'
+
+export function showBoard() {
+  if (!boardOpen()) setShared(BOARD_OPEN, true)
+  run('layout.select', { stack: 'deck-stage', child: 'deck-board' })
+}
+
+export function showMain() {
+  if (findNode(layout(), 'deck-stage')?.active === 'deck-board') {
+    run('layout.select', { stack: 'deck-stage', child: 'main' })
+  }
+}
+
+export function toggleBoard() {
+  const next = !boardOpen()
+  setShared(BOARD_OPEN, next)
+  run('layout.select', { stack: 'deck-stage', child: next ? 'deck-board' : 'main' })
+}
+
 /**
  * The agents column's selection: the focused pane's agent, so it follows tabs and panes. A pick in
  * the list wins only for an agent without a pane of its own (a helper, shown by peeking).
@@ -54,6 +79,7 @@ export function selectedAgent() {
 
 export function pickAgent(a) {
   setShared('deck.agent', a.address)
+  showMain()
   if (a.pane) run('pane.focus', { pane: a.pane })
   else run('terminal.peek', { terminal: a.address })
 }

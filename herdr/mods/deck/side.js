@@ -1,7 +1,7 @@
 // The left column's head, spaces and footer: Herdr's icon and search, every space by machine
 // (folded and ordered as dragged), the app's settings and the deck's own.
 // A space's menu (rename, worktrees, color, close) and the machines menu are Herdr's own popups.
-import { div, image } from 'gpui-kit'
+import { div, svg } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, machines, run, exec, openOverlay, updates, keys, window, checking } from 'herdr'
 import { palette, MONO, icon, iconButton, label, dot, machineColor, machineOnline, lightsRoom, load, save, tr } from './ui.js'
@@ -25,14 +25,27 @@ function shortcut(binding, mac) {
   return parts.map((m) => mods[m.toLowerCase()] ?? m).join('') + key.toUpperCase()
 }
 
-/** Top of the left column: Herdr's icon and the search box (the command palette). */
+/** Cyber-obsidian Herdr emblem: spinning accent rim arc, luminous horn & blinking >_ eyes. */
+function herdrMark(t) {
+  const layer = (name, color) => svg(`mods/deck/icons/${name}.svg`).absolute().top(1).left(1).size(26).text_color(color)
+  return div().id('head-mark').relative().size(28).flex_none().rounded(8).border_1().border_color(t.accent + '4d')
+    .bg('#0b0e12').overflow_hidden().tooltip('Herdr')
+    .child(div().absolute().top(0).left(0).right(0).h(12).bg('#ffffff0b'))
+    .child(div().absolute().top(-6).right(-6).size(20).rounded_full().bg(t.accent + '22'))
+    .child(layer('mark-body', '#4c5769'))
+    .child(layer('mark-horn', t.accent))
+    .child(layer('mark-gt', t.accent))
+    .child(layer('mark-dash', t.accent).loop('opacity', { from: 0.25, to: 1, period: 1600 }))
+    .child(svg('mods/deck/icons/mark-ring.svg').absolute().top(-4).left(-4).size(36).text_color(t.accent).spin(5200))
+}
+
+/** Top of the left column: Herdr's emblem and the search box (the command palette). */
 export class Head {
   render() {
     const t = palette()
     const hint = shortcut(keys().find((k) => k.action === 'app.palette')?.keys, window()?.platform === 'macos')
-    return h_flex().id('deck-head').size_full().pl(lightsRoom() || 14).pr(8).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      // Herdr's app icon (Herdr.app's Herdr.icns at 64 px).
-      .child(div().id('head-mark').size(20).flex_none().tooltip('Herdr').child(image('mods/deck/herdr.png').size(20)))
+    return h_flex().id('deck-head').size_full().pl(lightsRoom() || 10).pr(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(herdrMark(t))
       .child(h_flex().id('head-search').flex_1().min_w(0).h(28).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
         .text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip(tr('Command palette'))

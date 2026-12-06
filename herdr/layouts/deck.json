@@ -58,23 +58,37 @@
               "content": { "mod": "deck", "props": { "part": "tabs" } }
             },
             {
-              "id": "main",
-              "type": "block",
-              "background": "canvas",
-              "padding": 8,
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "gap": 8,
-                  "background": "background",
-                  "border": { "width": 1, "color": "border" },
-                  "focus": { "width": 1, "color": "#3a4a1c" },
-                  "corners": { "radii": [8, 8, 8, 8], "outside": "canvas" },
-                  "veil": 0.12,
-                  "lone": true,
-                  "header": { "content": { "mod": "deck", "props": { "part": "pane" } }, "height": 32 }
+              "id": "deck-stage",
+              "type": "stack",
+              "active": "main",
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "background": "canvas",
+                  "padding": 8,
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 8,
+                      "background": "background",
+                      "border": { "width": 1, "color": "border" },
+                      "focus": { "width": 1, "color": "#3a4a1c" },
+                      "corners": { "radii": [8, 8, 8, 8], "outside": "canvas" },
+                      "veil": 0.12,
+                      "lone": true,
+                      "header": { "content": { "mod": "deck", "props": { "part": "pane" } }, "height": 32 }
+                    }
+                  }
+                },
+                {
+                  "id": "deck-board",
+                  "type": "block",
+                  "background": "canvas",
+                  "padding": 8,
+                  "content": { "mod": "deck", "props": { "part": "board" } }
                 }
-              }
+              ]
             }
           ]
         },

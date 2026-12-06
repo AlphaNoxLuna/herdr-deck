@@ -40,7 +40,7 @@ function circle(b, cx, cy, r) {
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full()
 
 function graphCell(t, r, width, isHead) {
-  const lane = (i) => (i === WIP ? t.dim : LANES[i % LANES.length])
+  const lane = (i) => (i === WIP ? t.dim : i % LANES.length === 0 ? t.accent : LANES[i % LANES.length])
   const yc = H / 2
   const node = x(r.col)
   const layers = []

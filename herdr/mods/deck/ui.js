@@ -3,11 +3,14 @@ import { div, svg, image } from 'gpui-kit'
 import { h_flex, InputState, TextareaState } from 'gpui-base'
 import { theme, machines, checking, window, run, shared } from 'herdr'
 import { translate } from './lib/i18n.js'
+import { applyAccent, getAccent } from './lib/theme.js'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
 /** The language picked in Deck settings (shared, so every part re-renders when it changes). */
 export const lang = () => (shared('deck.lang') === 'zh' ? 'zh' : 'en')
+/** The accent picked in Deck settings (shared, so every part re-renders when it changes). */
+export const accent = () => getAccent(shared('deck.accent'))
 /** English text in the deck's language; `{name}` takes `vars.name`. */
 export const tr = (en, vars) => translate(lang(), en, vars)
 export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
@@ -74,9 +77,9 @@ export function mix(a, b, w) {
   }).join('')
 }
 
-/** Theme colors plus the few the design names that a theme doesn't. */
+/** Theme colors plus the few the design names that a theme doesn't, with Deck's accent pick applied. */
 export function palette() {
-  const t = theme()
+  const t = applyAccent(theme(), shared('deck.accent'))
   return {
     ...t,
     fg2: t.ansi7 ?? t.muted,
@@ -128,9 +131,9 @@ export function chip(t, id, text, on, onClick, count) {
 }
 
 /** A segmented control: [{ value, label }]. */
-export function seg(t, id, items, value, onPick, { h = 24, size = 10.5 } = {}) {
+export function seg(t, id, items, value, onPick, { h = 24, size = 10.5, px = 8 } = {}) {
   return h_flex().flex_none().rounded(6).border_1().border_color(t.line2).overflow_hidden()
-    .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(8).items_center()
+    .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(px).items_center()
       .font_family(MONO).text_size(size).font_medium().cursor_pointer()
       .when(i > 0, (el) => el.border_l(1).border_color(t.line2))
       .bg(it.value === value ? t.accent : '#00000000').text_color(it.value === value ? t.accent_foreground : t.muted)

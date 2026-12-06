@@ -4,22 +4,11 @@ import { h_flex, v_flex } from 'gpui-base'
 import { machines, setAgentOrder, checking, window } from 'herdr'
 import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
-import { pickAgent, selectedAgent } from './nav.js'
+import { boardOpen, pickAgent, selectedAgent, toggleBoard } from './nav.js'
+import { agentTitle } from './lib/board.js'
 import { ago, duration } from './lib/format.js'
 
-
 const FILTERS = ['all', 'blocked', 'working', 'idle']
-
-const clean = (s) => (s ?? '').replace(/^(?:\[ [!.] \] |[✋⏳✳✶✻✢·⠀-⣿]️?\s*)+/u, '').trim()
-
-/** A row's title: what the agent says it's doing, else its tab, else its program. */
-function titleOf(a) {
-  const live = clean(a.title)
-  if (live && live !== a.address && live !== a.program?.name && !/^[~/]/.test(live) && !/^t\d+$/.test(live)) return live
-  if (a.pane_name) return a.pane_name
-  if (a.tab_name && !/^\d+$/.test(a.tab_name)) return a.tab_name
-  return a.program?.name ?? a.address
-}
 
 export class Agents {
   constructor(cx) {
@@ -53,7 +42,7 @@ export class Agents {
     return h_flex().id(`agent-${a.address}`).relative().mx(6).px(8).py(7).gap(9).items_start().rounded(7).flex_none()
       .when(helper, (el) => el.pl(8 + 16 * lines.length))
       .bg(selected ? t.selected : '#00000000').hover((s) => s.bg(selected ? t.selected : t.hover)).cursor_pointer()
-      .tooltip(`${a.title || titleOf(a)}\n${a.address}${a.kind ? ` · ${a.kind}` : ''}`)
+      .tooltip(`${a.title || agentTitle(a)}\n${a.address}${a.kind ? ` · ${a.kind}` : ''}`)
       .on_click((_e, cx) => { pickAgent(a); cx.notify() })
       .when(selected, (el) => el.child(div().absolute().left(-6).top(8).bottom(8).w(2).rounded(2).bg(t.accent)))
       .children(lines.map((l, i) => div().absolute().top(-2).left(14 + 16 * i).w(9).h(l === '│' ? 46 : 20)
@@ -63,7 +52,7 @@ export class Agents {
       .child(tile(t, a.program, 18))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(a.status === 'idle' && !selected ? t.fg2 : t.foreground).child(titleOf(a)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(a.status === 'idle' && !selected ? t.fg2 : t.foreground).child(agentTitle(a)))
           .child(div().flex_none().font_family(MONO).text_size(11).text_color(a.status === 'blocked' ? t.blocked : t.dim).child(time)))
         .child(h_flex().gap(8).items_center().font_family(MONO).text_size(11).text_color(t.dim)
           .when(showMachine && Boolean(a.machine), (el) => el.child(machineTag(t, a.machine)))
@@ -142,12 +131,22 @@ export class Agents {
       if (!g.list.length) body.push(div().pl(36).pr(14).pt(4).pb(8).font_family(MONO).text_size(12).text_color(t.dim).child(tr('No agents here.')))
     }
     if (!checking()) setAgentOrder(order)
+    const boardOn = boardOpen()
     return v_flex().id('deck-agents').size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
-      .child(h_flex().h(40).flex_none().pl(14).pr(10).gap(8).items_center().border_b(1).border_color(t.border)
+      .child(h_flex().h(40).flex_none().pl(12).pr(8).gap(6).items_center().border_b(1).border_color(t.border)
         .child(label(t, tr('Agents'), '02'))
         .child(label(t, String(top.length), undefined, t.dim))
         .child(div().flex_1())
-        .child(seg(t, 'group', [{ value: 'status', label: tr('Status') }, { value: 'machine', label: tr('Machine') }], this.groupBy, (v, cx) => this.setGroup(v, cx), { h: 22, size: 10 })))
+        .child(seg(t, 'group', [{ value: 'status', label: tr('Status') }, { value: 'machine', label: tr('Machine') }], this.groupBy, (v, cx) => this.setGroup(v, cx), { h: 24, size: 10, px: 6 }))
+        .child(h_flex().id('agents-board-btn').h(24).px(8).flex_none().items_center().justify_center().rounded(6).border_1()
+          .font_family(MONO).text_size(10).font_medium().cursor_pointer()
+          .border_color(boardOn ? t.accent : t.line2).bg(boardOn ? t.accent : t.panel2)
+          .text_color(boardOn ? t.accent_foreground : t.muted)
+          .when(!boardOn, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+          .tooltip(boardOn ? tr('Close agent board') : tr('Open agent board'))
+          .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+          .on_click(() => toggleBoard())
+          .child(tr('Board').toUpperCase())))
       .child(h_flex().flex_none().flex_wrap().gap(4).px(10).py(8).border_b(1).border_color(t.border)
         .children(FILTERS.map((v) => chip(t, `filter-${v}`, v === 'all' ? tr('All') : statusLabel(v), this.filter === v, (_e, cx) => this.setFilter(v, cx), v === 'all' ? undefined : count(v)))))
       .child(v_flex().id('agents-scroll').flex_1().min_h(0).pt(6).pb(12).overflow_y_scrollbar()
