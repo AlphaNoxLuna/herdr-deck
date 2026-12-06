@@ -178,6 +178,10 @@ export class BrowserTab {
 
     cx.spawn(async (cx) => {
       try {
+        // Let the call that opened this tab return first. A tab opened from the + menu is set up
+        // inside the menu's click, and host calls made before that click returns never settle once
+        // the menu closes, which left the tab at "Starting…" for good.
+        await cx.sleep(0)
         await this.stopTunnel()
         await fs.mkdir(this.frameDir, { recursive: true })
         if (this.closed) return
