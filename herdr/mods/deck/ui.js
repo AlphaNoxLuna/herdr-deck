@@ -1,11 +1,70 @@
 // Shared look: Gridline's hairlines, mono labels and lime accent, drawn in the theme's colors.
 import { div, svg, image } from 'gpui-kit'
-import { h_flex } from 'gpui-base'
-import { theme, machines, checking, window, run } from 'herdr'
+import { h_flex, InputState, TextareaState } from 'gpui-base'
+import { theme, machines, checking, window, run, shared } from 'herdr'
+import { translate } from './lib/i18n.js'
+import { ACCENT_KEY, applyAccent, getAccent } from './lib/theme.js'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
-export const STATUS_LABEL = { blocked: 'Needs you', working: 'Working', done: 'Done', idle: 'Idle' }
+/** The language picked in Deck settings (shared, so every part re-renders when it changes). */
+export const lang = () => (shared('deck.lang') === 'zh' ? 'zh' : 'en')
+/** The accent picked in Deck settings (shared, so every part re-renders when it changes). */
+export const accent = () => getAccent(shared(ACCENT_KEY))
+/** English text in the deck's language; `{name}` takes `vars.name`. */
+export const tr = (en, vars) => translate(lang(), en, vars)
+export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
+
+/**
+ * Text state whose placeholder (English, translated) follows the deck's language. Draw `state()`;
+ * call `sync(cx)` in render. A state can't be made in render and has no placeholder setter, so
+ * after a language change a task right after the render makes a new one, keeping the value and
+ * handlers; the old one is freed with the field, never while a frame may still draw it.
+ */
+export class Field {
+  constructor(placeholder, { area = false, rows } = {}) {
+    this.placeholder = placeholder
+    this.area = area
+    this.rows = rows
+    this.handlers = []
+    this.old = []
+    this.make('')
+  }
+
+  make(value) {
+    this.lang = lang()
+    const opts = { placeholder: this.placeholder ? tr(this.placeholder) : undefined, value }
+    this.s = this.area ? TextareaState.new({ ...opts, rows: this.rows }) : InputState.new(opts)
+    for (const [ev, fn] of this.handlers) this.s.on(ev, fn)
+  }
+
+  on(ev, fn) {
+    this.handlers.push([ev, fn])
+    this.s.on(ev, fn)
+    return this
+  }
+
+  state() { return this.s }
+  value() { return this.s.value() }
+  set_value(v) { this.s.set_value(v) }
+  focus() { this.s.focus() }
+
+  sync(cx) {
+    if (this.lang === lang() || this.remaking) return
+    this.remaking = true
+    cx.spawn(async (cx) => {
+      this.remaking = false
+      this.old.push(this.s)
+      this.make(this.s.value())
+      cx.notify()
+    })
+  }
+
+  release() {
+    for (const s of [...this.old, this.s]) s.release?.()
+    this.old = []
+  }
+}
 export const STATUS_ORDER = ['blocked', 'working', 'done', 'idle']
 
 /** #rrggbb a → b by w. */
@@ -18,9 +77,9 @@ export function mix(a, b, w) {
   }).join('')
 }
 
-/** Theme colors plus the few the design names that a theme doesn't. */
+/** Theme colors plus the few the design names that a theme doesn't, with Deck's accent pick applied. */
 export function palette() {
-  const t = theme()
+  const t = applyAccent(theme(), shared(ACCENT_KEY))
   return {
     ...t,
     fg2: t.ansi7 ?? t.muted,
@@ -72,9 +131,9 @@ export function chip(t, id, text, on, onClick, count) {
 }
 
 /** A segmented control: [{ value, label }]. */
-export function seg(t, id, items, value, onPick, { h = 24, size = 10.5 } = {}) {
+export function seg(t, id, items, value, onPick, { h = 24, size = 10.5, px = 8 } = {}) {
   return h_flex().flex_none().rounded(6).border_1().border_color(t.line2).overflow_hidden()
-    .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(8).items_center()
+    .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(px).items_center()
       .font_family(MONO).text_size(size).font_medium().cursor_pointer()
       .when(i > 0, (el) => el.border_l(1).border_color(t.line2))
       .bg(it.value === value ? t.accent : '#00000000').text_color(it.value === value ? t.accent_foreground : t.muted)
@@ -103,6 +162,12 @@ export function pill(t, status, text, h = 20) {
     .child(String(text).toUpperCase())
 }
 
+/** Blocked prompt callout shared by agent rows and board cards. */
+export function blockedNote(t, text, { size = 11, px = 6 } = {}) {
+  return div().px(px).py(4).rounded(5).border_1().border_color(t.blocked + '40').bg(t.blocked + '14')
+    .font_family(MONO).text_size(size).text_color(t.blocked).truncate().child(text)
+}
+
 /** The program's tile (programs.json), its glyph on top. */
 export function tile(t, program, size = 18) {
   const bg = program?.tile ?? t.raised
@@ -115,7 +180,7 @@ export function tile(t, program, size = 18) {
 
 /** Machine identity: a colored square and its name. */
 export function machineTag(t, name, extra) {
-  const label = name ?? 'local'
+  const label = name ?? tr('local')
   return h_flex().h(16).px(5).gap(5).flex_none().items_center().rounded(4).border_1().border_color(t.line2)
     .font_family(MONO).text_size(10.5).font_medium().text_color(t.fg2)
     .when(!machineOnline(name), (el) => el.opacity(0.55))
@@ -134,17 +199,9 @@ export function lightsRoom() {
 export function windowButtons(t) {
   const w = window()
   return h_flex().px(6).gap(2).flex_none().items_center()
-    .child(iconButton(t, 'win-min', 'min', 'Minimize', () => run('window.minimize')))
-    .child(iconButton(t, 'win-max', 'max', w?.maximized ? 'Restore' : 'Maximize', () => run('window.maximize')))
-    .child(iconButton(t, 'win-close', 'x', 'Close window', () => run('window.close')))
-}
-
-/** A thin meter: pct 0..100. */
-export function meter(t, pct, { w, h = 4, color } = {}) {
-  const p = Math.max(0, Math.min(100, pct || 0))
-  return div().h(h).flex_none().when(w !== undefined, (el) => el.w(w)).when(w === undefined, (el) => el.w_full())
-    .rounded(h / 2).bg(t.line2).overflow_hidden()
-    .child(div().h_full().w(`${p}%`).rounded(h / 2).bg(color ?? (p >= 90 ? t.blocked : p >= 75 ? t.warn : t.accent)))
+    .child(iconButton(t, 'win-min', 'min', tr('Minimize'), () => run('window.minimize')))
+    .child(iconButton(t, 'win-max', 'max', w?.maximized ? tr('Restore') : tr('Maximize'), () => run('window.maximize')))
+    .child(iconButton(t, 'win-close', 'x', tr('Close window'), () => run('window.close')))
 }
 
 /** A 40 px section header with a hairline under it. */

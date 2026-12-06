@@ -11,8 +11,14 @@ import { Git } from './git.js'
 import { Agent } from './agent.js'
 import { Menu } from './menu.js'
 import { Head, Spaces, Foot } from './side.js'
+import { FileTab } from './preview.js'
+import { DeckSettings } from './settings.js'
+import { Board } from './board.js'
 
-const PARTS = { head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, git: Git, agent: Agent }
+const PARTS = {
+  head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, git: Git, agent: Agent,
+  file: FileTab, settings: DeckSettings, board: Board,
+}
 
 export default class Deck extends View {
   init(_props, cx) {

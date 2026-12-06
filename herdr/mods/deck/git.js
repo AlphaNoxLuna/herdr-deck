@@ -1,13 +1,13 @@
 // The Git page: the repository of the focused terminal's folder. Changes grouped Fork-style
 // (staged, unstaged, untracked) with their diffs; history as a lane graph with commit details.
 import { div, uniform_list, PathBuilder } from 'gpui-kit'
-import { h_flex, v_flex, InputState, Input, Scrollbar } from 'gpui-base'
-import { focused, exec, readTextFile, watchFolder, openOverlay, shared, settings, home, window as win, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, label, mono, emptyBox, machineTag, load, save } from './ui.js'
+import { h_flex, v_flex, Input, Scrollbar } from 'gpui-base'
+import { exec, readTextFile, watchFolder, openOverlay, shared, settings, home, notify, window as win, checking } from 'herdr'
+import { palette, MONO, icon, iconButton, label, mono, emptyBox, machineTag, load, save, tr, Field } from './ui.js'
 import { here } from './nav.js'
 import { diffRows, diffView } from './diffview.js'
 import { parseDiff } from './lib/diff.js'
-import { logArgs, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs } from './lib/gitparse.js'
+import { logArgs, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs, checkoutArgs } from './lib/gitparse.js'
 import { layoutGraph, WIP } from './lib/graph.js'
 import { ago, basename, parentDir, joinPath, tildify } from './lib/format.js'
 
@@ -40,7 +40,7 @@ function circle(b, cx, cy, r) {
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full()
 
 function graphCell(t, r, width, isHead) {
-  const lane = (i) => (i === WIP ? t.dim : LANES[i % LANES.length])
+  const lane = (i) => (i === WIP ? t.dim : i % LANES.length === 0 ? t.accent : LANES[i % LANES.length])
   const yc = H / 2
   const node = x(r.col)
   const layers = []
@@ -79,7 +79,7 @@ function refBadges(t, refs) {
 const ST_COLOR = (t, st) => ({ M: t.warn, A: t.add, D: t.del, R: t.done, C: t.done, U: t.del, '?': t.add }[st] ?? t.muted)
 
 function statBar(t, add, del) {
-  if (add === null || add === undefined || del === null) return mono(t, 'bin', 11)
+  if (add === null || add === undefined || del === null) return mono(t, tr('bin'), 11)
   const total = add + del
   const a = total ? Math.round((add / total) * 5) : 0
   return h_flex().gap(6).flex_none().items_center().font_family(MONO).text_size(11)
@@ -101,8 +101,7 @@ export class Git {
     this.detail = null
     this.rows = []
     this.q = ''
-    this.filterInput = InputState.new({ placeholder: 'Filter commits' })
-    this.filterInput.on('change', (_e, cx) => { this.q = this.filterInput.value(); cx.notify() })
+    this.filterInput = new Field('Filter commits').on('change', (_e, cx) => { this.q = this.filterInput.value(); cx.notify() })
     if (checking()) return
     cx.timer.every(10_000, (cx) => {
       if (win()?.visible !== false && (this.on || !this.watch)) this.reload(cx)
@@ -111,7 +110,7 @@ export class Git {
 
   close() {
     this.watch?.cancel()
-    this.filterInput.release?.()
+    this.filterInput.release()
   }
 
   sync(cx) {
@@ -232,7 +231,7 @@ export class Git {
         if (sel.mode === 'untracked') {
           const body = await readTextFile(joinPath(root, sel.path), { on: this.on })
           if (body === null) text = ''
-          else if (body.includes('\0')) this.diffNote = 'Binary file'
+          else if (body.includes('\0')) this.diffNote = tr('Binary file')
           else {
             const lines = body.replace(/\n$/, '').split('\n').slice(0, 5000)
             text = `--- /dev/null\n+++ b/${sel.path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => '+' + l).join('\n')}`
@@ -251,7 +250,7 @@ export class Git {
       if (this.key !== key || this.sel !== sel) return
       this.files = parseDiff(text)
       this.rows = diffRows(this.files, this.split)
-      if (!this.rows.length && !this.diffNote && !quiet) this.diffNote = 'No text changes'
+      if (!this.rows.length && !this.diffNote && !quiet) this.diffNote = tr('No text changes')
       cx.notify()
     })
   }
@@ -297,11 +296,11 @@ export class Git {
     const abs = joinPath(this.info.root, path)
     const items = [
       { header: basename(path) },
-      { label: 'Open in Files', icon: 'open', do: { file: abs, on: this.on } },
+      { label: tr('Open in Files'), icon: 'open', do: { file: abs, on: this.on } },
       { sep: true },
-      { label: 'Copy path', icon: 'copy', do: { copy: abs } },
-      { label: 'Copy relative path', icon: 'copy', do: { copy: path } },
-      { label: 'Insert path into terminal', icon: 'terminal', do: { insert: path } },
+      { label: tr('Copy path'), icon: 'copy', do: { copy: abs } },
+      { label: tr('Copy relative path'), icon: 'copy', do: { copy: path } },
+      { label: tr('Insert path into terminal'), icon: 'terminal', do: { insert: path } },
     ]
     this.openMenu(items)
   }
@@ -309,17 +308,44 @@ export class Git {
   commitMenu(c) {
     this.openMenu([
       { header: c.hash.slice(0, 10) },
-      { label: 'Copy commit hash', icon: 'copy', do: { copy: c.hash } },
-      { label: 'Copy subject', icon: 'copy', do: { copy: c.subject } },
-      { label: 'Insert hash into terminal', icon: 'terminal', do: { insert: c.hash.slice(0, 10) } },
+      { label: tr('Copy commit hash'), icon: 'copy', do: { copy: c.hash } },
+      { label: tr('Copy subject'), icon: 'copy', do: { copy: c.subject } },
     ])
+  }
+
+  /** Double-clicking a commit: `git switch` to its local branch, else a detached HEAD there. Git refuses what would lose changes. */
+  checkout(cx, hash) {
+    const c = this.commits.find((x) => x.hash === hash)
+    if (!c || !this.info?.repo) return
+    const plan = checkoutArgs(c, this.head)
+    if (!plan) return notify({ title: tr('Already on {branch}', { branch: this.info.branch }), level: 'info', timeout: 2000 })
+    const key = this.key
+    cx.spawn(async (cx) => {
+      const r = await exec('git', plan.args, { cwd: this.info.root, on: this.on }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }))
+      if (r.code === 0) {
+        notify({ title: plan.branch ? tr('Switched to branch {branch}', { branch: plan.branch }) : tr('Checked out {hash} · detached HEAD', { hash: hash.slice(0, 7) }), level: 'success', timeout: 2500 })
+      } else {
+        const why = String(r.stderr ?? '').trim().split('\n').filter((l) => l && !l.startsWith('hint:')).slice(0, 3).join('\n')
+        notify({ title: tr("Couldn't check out {hash}", { hash: hash.slice(0, 7) }), body: why, level: 'error' })
+      }
+      if (this.key === key) this.reload(cx)
+    })
+  }
+
+  /** A click on a history row; the second of two quick clicks on one row checks it out. */
+  clickCommit(cx, hash) {
+    const now = Date.now()
+    const twice = this.lastClick?.hash === hash && now - this.lastClick.at < 400
+    this.lastClick = twice ? null : { hash, at: now }
+    if (twice) this.checkout(cx, hash)
+    else this.pickCommit(cx, hash)
   }
 
   filterMenu() {
     const o = logOpts()
     this.openMenu([
-      { label: 'Collapse All Merges (First Parent only)', check: o.firstParent, do: { shared: LOG_OPTS, value: { ...o, firstParent: !o.firstParent } } },
-      { label: 'Filter by Active Branch', check: o.branch, do: { shared: LOG_OPTS, value: { ...o, branch: !o.branch } } },
+      { label: tr('Collapse All Merges (First Parent only)'), check: o.firstParent, do: { shared: LOG_OPTS, value: { ...o, firstParent: !o.firstParent } } },
+      { label: tr('Filter by Active Branch'), check: o.branch, do: { shared: LOG_OPTS, value: { ...o, branch: !o.branch } } },
     ], 300)
   }
 
@@ -355,9 +381,10 @@ export class Git {
 
   changes(t, cx) {
     const g = this.info.groups
-    if (!this.info.files.length) return emptyBox(t, 'Working tree clean', `${this.info.branch}${this.info.upstream ? ` · tracking ${this.info.upstream}` : ''}`)
+    const i = this.info
+    if (!i.files.length) return emptyBox(t, tr('Working tree clean'), i.upstream ? `${i.branch} · ${tr('tracking {upstream}', { upstream: i.upstream })}` : i.branch)
     return v_flex().id('g-changes').size_full().pb(8).overflow_y_scrollbar()
-      .children([...this.section(t, 'Staged', g.staged, 'staged', cx), ...this.section(t, 'Changes', g.unstaged, 'unstaged', cx), ...this.section(t, 'Untracked', g.untracked, 'untracked', cx)])
+      .children([...this.section(t, tr('Staged'), g.staged, 'staged', cx), ...this.section(t, tr('Changes'), g.unstaged, 'unstaged', cx), ...this.section(t, tr('Untracked'), g.untracked, 'untracked', cx)])
   }
 
   history(t, cx) {
@@ -366,23 +393,23 @@ export class Git {
       const list = this.commits.filter((c) => c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.hash.startsWith(q) || c.refs.some((r) => r.toLowerCase().includes(q)))
       return v_flex().id('g-found').size_full().overflow_y_scrollbar()
         .children(list.map((c) => this.commitRow(t, c, null, 0, cx)))
-        .when(!list.length, (el) => el.child(div().p(20).child(mono(t, 'No commit matches.', 12))))
+        .when(!list.length, (el) => el.child(div().p(20).child(mono(t, tr('No commit matches.'), 12))))
     }
     const wip = this.info.files.length > 0
     const graph = layoutGraph(this.commits, this.head, wip, { firstParent: this.firstParent })
     const width = X0 * 2 + Math.max(0, graph.lanes - 1) * W
     const rows = wip ? [null, ...graph.rows] : graph.rows
-    if (!rows.length) return div().p(20).child(mono(t, 'No commits yet.', 12))
+    if (!rows.length) return div().p(20).child(mono(t, tr('No commits yet.'), 12))
     // A virtual list's rows can't register handlers (they're rebuilt every frame): the list takes the clicks.
     return div().size_full().relative()
       .child(uniform_list('g-graph', rows.length, (i) => rows[i]?.c.hash ?? 'wip', (range) => rows.slice(range.start, range.end).map((r) => r
         ? this.commitRow(t, r.c, r, width, cx)
-        : h_flex().id('g-wip').h(H).pr(10).items_center().cursor_pointer().hover((s) => s.bg(t.hover)).tooltip('Uncommitted changes')
+        : h_flex().id('g-wip').h(H).pr(10).items_center().cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tr('Uncommitted changes'))
           .child(wipCell(t, width))
-          .child(div().flex_1().min_w(0).truncate().italic().text_size(12.5).text_color(t.muted).child(`Uncommitted changes (${this.info.files.length})`))))
+          .child(div().flex_1().min_w(0).truncate().italic().text_size(12.5).text_color(t.muted).child(tr('Uncommitted changes ({n})', { n: this.info.files.length })))))
         .size_full()
         .on_item_click((key, cx) => {
-          if (key !== 'wip') return this.pickCommit(cx, key)
+          if (key !== 'wip') return this.clickCommit(cx, key)
           this.view = 'changes'
           save('git.view', 'changes')
           cx.notify()
@@ -400,9 +427,9 @@ export class Git {
     return h_flex().id(`c-${c.hash}`).h(H).flex_none().pr(10).items_center().cursor_pointer()
       .when(!r, (el) => el.pl(12))
       .bg(sel ? t.selected : '#00000000').hover((s) => s.bg(sel ? t.selected : t.hover))
-      .tooltip(`${c.hash.slice(0, 10)} · ${c.author} · ${new Date(c.time).toISOString().replace('T', ' ').slice(0, 16)}`)
+      .tooltip(`${c.hash.slice(0, 10)} · ${c.author} · ${new Date(c.time).toISOString().replace('T', ' ').slice(0, 16)}\n${tr('Double-click to check out')}`)
       .when(!r, (el) => el
-        .on_click((_e, cx) => this.pickCommit(cx, c.hash))
+        .on_click((e, cx) => (e.click_count === 2 ? this.checkout(cx, c.hash) : this.pickCommit(cx, c.hash)))
         .on_mouse_down('right', (_e, cx) => { cx.stop_propagation(); this.commitMenu(c) }))
       .when(Boolean(r), (el) => el.child(graphCell(t, r, width, c.hash === this.head)))
       .when(!r, (el) => el.child(div().w(56).mr(8).flex_none().font_family(MONO).text_size(11).text_color(t.dim).child(c.hash.slice(0, 7))))
@@ -416,15 +443,15 @@ export class Git {
     const sel = this.sel
     return v_flex().size_full().min_h(0).bg(t.surface)
       .child(h_flex().h(34).flex_none().px(8).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(iconButton(t, 'g-back', 'back', this.detail ? 'Back to commit' : 'Close', (_e, cx) => { this.sel = null; cx.notify() }, { size: 24, glyph: 13 }))
+        .child(iconButton(t, 'g-back', 'back', this.detail ? tr('Back to commit') : tr('Close'), (_e, cx) => { this.sel = null; cx.notify() }, { size: 24, glyph: 13 }))
         .child(div().flex_none().max_w(200).truncate().text_size(12.5).font_semibold().child(basename(sel.path)))
         .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim)
-          .child(sel.mode === 'commit' ? `${sel.sha.slice(0, 7)} · ${sel.path}` : `${sel.mode} · ${sel.path}`))
-        .child(this.ghost(t, 'g-split', 'split', 'Split', this.split, (cx) => this.setSplit(!this.split, cx)))
-        .child(this.ghost(t, 'g-wrap', 'wrap', 'Wrap', this.wrap, (cx) => { this.wrap = !this.wrap; save('git.wrap', this.wrap); cx.notify() }))
-        .child(iconButton(t, 'g-close', 'x', 'Close', (_e, cx) => { this.sel = null; this.commit = sel.mode === 'commit' ? this.commit : null; cx.notify() }, { size: 24, glyph: 12 })))
+          .child(sel.mode === 'commit' ? `${sel.sha.slice(0, 7)} · ${sel.path}` : `${{ staged: tr('staged'), unstaged: tr('unstaged'), untracked: tr('untracked') }[sel.mode]} · ${sel.path}`))
+        .child(this.ghost(t, 'g-split', 'split', tr('Split'), this.split, (cx) => this.setSplit(!this.split, cx)))
+        .child(this.ghost(t, 'g-wrap', 'wrap', tr('Wrap'), this.wrap, (cx) => { this.wrap = !this.wrap; save('git.wrap', this.wrap); cx.notify() }))
+        .child(iconButton(t, 'g-close', 'x', tr('Close'), (_e, cx) => { this.sel = null; this.commit = sel.mode === 'commit' ? this.commit : null; cx.notify() }, { size: 24, glyph: 12 })))
       .child(div().flex_1().min_h(0).relative()
-        .child(this.rows.length ? diffView(t, 'gd', this.rows, { split: this.split, wrap: this.wrap }) : div().p(16).child(mono(t, this.diffNote ?? 'Loading diff…', 12))))
+        .child(this.rows.length ? diffView(t, 'gd', this.rows, { split: this.split, wrap: this.wrap }) : div().p(16).child(mono(t, this.diffNote ?? tr('Loading diff…'), 12))))
   }
 
   ghost(t, id, name, text, on, onClick) {
@@ -436,7 +463,7 @@ export class Git {
 
   commitPanel(t, cx) {
     const d = this.detail
-    if (!d) return div().p(16).child(mono(t, 'Loading commit…', 12))
+    if (!d) return div().p(16).child(mono(t, tr('Loading commit…'), 12))
     const [subject, ...rest] = d.message.split('\n')
     const body = rest.join('\n').trim()
     const add = d.files.reduce((n, f) => n + (f.add ?? 0), 0)
@@ -446,32 +473,33 @@ export class Git {
       .child(v_flex().flex_none().max_h(260).px(14).py(12).gap(8).border_b(1).border_color(t.border).overflow_y_scrollbar()
         .child(h_flex().gap(8).items_start()
           .child(div().flex_1().min_w(0).text_size(13).font_medium().text_color(t.foreground).child(subject))
-          .child(iconButton(t, 'g-dclose', 'x', 'Close', (_e, cx) => { this.commit = null; this.detail = null; cx.notify() }, { size: 22, glyph: 12 })))
+          .child(iconButton(t, 'g-dclose', 'x', tr('Close'), (_e, cx) => { this.commit = null; this.detail = null; cx.notify() }, { size: 22, glyph: 12 })))
         .when(Boolean(body), (el) => el.child(div().text_size(12.5).text_color(t.muted).whitespace_normal().child(body)))
         .when(d.refs.length > 0, (el) => el.child(h_flex().flex_wrap().gap(4).children(refBadges(t, d.refs))))
         .child(v_flex().gap(4).font_family(MONO).text_size(11.5).text_color(t.fg2)
           .children([
-            kv('commit', div().id('g-hash').text_color(t.accent).cursor_pointer().tooltip('Copy').on_click((_e, cx) => cx.write_to_clipboard(d.hash)).child(d.hash.slice(0, 12))),
-            kv('author', div().truncate().child(`${d.author} <${d.email}>`)),
-            kv('date', div().child(`${new Date(d.time).toISOString().replace('T', ' ').slice(0, 16)} · ${ago(d.time)} ago`)),
-            kv('parents', h_flex().gap(8).children(d.parents.map((p) => div().id(`g-p-${p}`).text_color(t.accent).cursor_pointer().on_click((_e, cx) => this.pickCommit(cx, p)).child(p.slice(0, 7))))),
-            kv('changes', div().child(`${d.files.length} files · +${add} −${del}`)),
+            kv(tr('commit'), div().id('g-hash').text_color(t.accent).cursor_pointer().tooltip(tr('Copy')).on_click((_e, cx) => cx.write_to_clipboard(d.hash)).child(d.hash.slice(0, 12))),
+            kv(tr('author'), div().truncate().child(`${d.author} <${d.email}>`)),
+            kv(tr('date'), div().child(`${new Date(d.time).toISOString().replace('T', ' ').slice(0, 16)} · ${tr('{time} ago', { time: ago(d.time) })}`)),
+            kv(tr('parents'), h_flex().gap(8).children(d.parents.map((p) => div().id(`g-p-${p}`).text_color(t.accent).cursor_pointer().on_click((_e, cx) => this.pickCommit(cx, p)).child(p.slice(0, 7))))),
+            kv(tr('changes'), div().child(`${tr('{n} files', { n: d.files.length })} · +${add} −${del}`)),
           ])))
-      .child(h_flex().px(12).pt(10).pb(4).gap(8).child(label(t, 'Files')).child(label(t, String(d.files.length), undefined, t.dim)))
+      .child(h_flex().px(12).pt(10).pb(4).gap(8).child(label(t, tr('Files'))).child(label(t, String(d.files.length), undefined, t.dim)))
       .child(v_flex().id('g-dfiles').flex_1().min_h(0).overflow_y_scrollbar()
         .children(d.files.map((f) => this.fileRow(t, { ...f, sha: d.hash }, 'commit', cx))))
   }
 
   render(cx) {
     this.sync(cx)
+    this.filterInput.sync(cx)
     const opts = logOpts()
     if (this.info?.repo && this.logKey !== JSON.stringify(opts)) this.reload(cx)
     const t = palette()
     const zoom = settings().zoom ?? 1
-    if (!this.cwd) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, 'No folder', 'Focus a terminal in a repository'))
-    if (this.error && !this.info?.repo) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, this.on ? `Can't reach ${this.on}` : 'Git failed', this.error))
-    if (!this.info) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, 'Loading repository…'))
-    if (!this.info.repo) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, 'Not a git repository', this.on ? this.cwd : tildify(this.cwd, home())))
+    if (!this.cwd) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, tr('No folder'), tr('Focus a terminal in a repository')))
+    if (this.error && !this.info?.repo) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, this.on ? tr("Can't reach {machine}", { machine: this.on }) : tr('Git failed'), this.error))
+    if (!this.info) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, tr('Loading repository…')))
+    if (!this.info.repo) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, tr('Not a git repository'), this.on ? this.cwd : tildify(this.cwd, home())))
     const i = this.info
     const bottom = this.sel ? this.diffPanel(t, cx) : this.commit && this.view === 'history' ? this.commitPanel(t, cx) : null
     const tab = (id, text, n) => h_flex().id(`g-tab-${id}`).h(26).px(10).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
@@ -491,21 +519,21 @@ export class Git {
       .child(h_flex().h(40).flex_none().pl(12).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().max_w(160).truncate().text_size(13).font_semibold().child(basename(i.root)))
         .child(h_flex().id('g-branch').h(22).px(8).gap(5).flex_none().items_center().rounded(6).border_1().border_color(t.line2).bg(t.raised)
-          .font_family(MONO).text_size(11).text_color(t.fg2).tooltip(i.upstream ? `tracking ${i.upstream}` : 'no upstream')
+          .font_family(MONO).text_size(11).text_color(t.fg2).tooltip(i.upstream ? tr('tracking {upstream}', { upstream: i.upstream }) : tr('no upstream'))
           .child(icon('branch', 12).text_color(t.accent)).child(div().max_w(180).truncate().child(i.branch)))
         .when(Boolean(i.upstream) && (i.ahead > 0 || i.behind > 0), (el) => el.child(div().id('g-ab').font_family(MONO).text_size(11).text_color(t.muted)
-          .tooltip(`ahead ${i.ahead}, behind ${i.behind}`).child(`↑${i.ahead} ↓${i.behind}`)))
+          .tooltip(tr('ahead {ahead}, behind {behind}', { ahead: i.ahead, behind: i.behind })).child(`↑${i.ahead} ↓${i.behind}`)))
         .when(Boolean(this.on), (el) => el.child(machineTag(t, this.on)))
         .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.dim).child(i.root))
-        .child(iconButton(t, 'g-refresh', 'refresh', 'Refresh', (_e, cx) => this.reload(cx))))
+        .child(iconButton(t, 'g-refresh', 'refresh', tr('Refresh'), (_e, cx) => this.reload(cx))))
       .child(h_flex().h(40).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border)
-        .child(tab('changes', 'Changes', i.files.length))
-        .child(tab('history', 'History', this.commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+` : this.commits.length))
+        .child(tab('changes', tr('Changes'), i.files.length))
+        .child(tab('history', tr('History'), this.commits.length >= LOG_LIMIT ? `${LOG_LIMIT}+` : this.commits.length))
         .child(div().flex_1())
         .when(this.view === 'history', (el) => el.child(h_flex().w(170).h(28).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
           .child(icon('search', 13).text_color(t.dim))
-          .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground))))
-          .child(iconButton(t, 'g-filter', 'filter', 'History filters', () => this.filterMenu(), { on: opts.firstParent || opts.branch }))))
+          .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput.state()).h_full().text_size(12).text_color(t.foreground))))
+          .child(iconButton(t, 'g-filter', 'filter', tr('History filters'), () => this.filterMenu(), { on: opts.firstParent || opts.branch }))))
       .child(div().flex_1().min_h(80).relative()
         .child(this.view === 'changes' ? this.changes(t, cx) : this.history(t, cx)))
       .when(Boolean(bottom), (el) => el

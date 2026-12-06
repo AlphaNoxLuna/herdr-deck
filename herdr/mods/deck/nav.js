@@ -1,10 +1,11 @@
 // Moving between the deck's parts: layout nodes, the panel's pages, and hand-offs between parts.
 import { layout, run, setShared, shared, focused, panes, agents, spaces } from 'herdr'
+import { ACCENT_KEY, withLayoutAccent } from './lib/theme.js'
 
 export const PANELS = [
-  { id: 'files', node: 'deck-files', label: 'Files' },
-  { id: 'git', node: 'deck-git', label: 'Git' },
-  { id: 'agent', node: 'deck-agent', label: 'Agent' },
+  { id: 'files', node: 'deck-files' },
+  { id: 'git', node: 'deck-git' },
+  { id: 'agent', node: 'deck-agent' },
 ]
 
 export function findNode(node, id) {
@@ -39,9 +40,50 @@ export function showPanel(id) {
 
 export const toggle = (id) => run('layout.toggle', { id })
 
+const BOARD_OPEN = 'deck.board.open'
+
+/** Whether the pinned Agent board tab is open across spaces. */
+export const boardOpen = () => Boolean(shared(BOARD_OPEN))
+
+/** Whether the center stack node itself currently points to deck-board. */
+export const onBoardStage = () => findNode(layout(), 'deck-stage')?.active === 'deck-board'
+
+/** Whether the center stack is currently showing the Agent board. */
+export const boardActive = () => boardOpen() && onBoardStage()
+
+export function showBoard() {
+  if (!boardOpen()) setShared(BOARD_OPEN, true)
+  run('layout.select', { stack: 'deck-stage', child: 'deck-board' })
+}
+
+export function showMain() {
+  if (findNode(layout(), 'deck-stage')?.active === 'deck-board') {
+    run('layout.select', { stack: 'deck-stage', child: 'main' })
+  }
+}
+
+export function toggleBoard() {
+  const next = !boardOpen()
+  setShared(BOARD_OPEN, next)
+  run('layout.select', { stack: 'deck-stage', child: next ? 'deck-board' : 'main' })
+}
+
+/** Focuses a tab in the active space, leaving the Agent board when it is on show. */
+export function selectTab(id) {
+  showMain()
+  run('tab.select', { id })
+}
+
+/** Persists the picked Deck accent and syncs layout dividers and pane focus border. */
+export function pickAccent(id) {
+  setShared(ACCENT_KEY, id)
+  const next = withLayoutAccent(layout(), id)
+  if (next) run('layout.set', { layout: next })
+}
+
 /**
- * The agent the Agent page shows: the focused pane's, so it follows tabs and panes. A pick in the
- * list wins only for an agent without a pane of its own (a helper, shown by peeking).
+ * The agents column's selection: the focused pane's agent, so it follows tabs and panes. A pick in
+ * the list wins only for an agent without a pane of its own (a helper, shown by peeking).
  */
 export function selectedAgent() {
   const list = agents()
@@ -54,6 +96,7 @@ export function selectedAgent() {
 
 export function pickAgent(a) {
   setShared('deck.agent', a.address)
+  showMain()
   if (a.pane) run('pane.focus', { pane: a.pane })
   else run('terminal.peek', { terminal: a.address })
 }

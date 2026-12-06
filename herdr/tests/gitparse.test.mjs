@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs, logArgs, LOG_FORMAT } from '../mods/deck/lib/gitparse.js'
+import { parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs, logArgs, LOG_FORMAT, checkoutArgs } from '../mods/deck/lib/gitparse.js'
+
+test('a double-clicked commit: its local branch when it has one, else a detached HEAD', () => {
+  const c = (hash, refs) => ({ hash, refs })
+  assert.equal(checkoutArgs(c('aaa', ['HEAD -> refs/heads/main']), 'aaa'), null)
+  assert.deepEqual(checkoutArgs(c('bbb', ['refs/heads/feat/x', 'refs/remotes/origin/feat/x']), 'aaa'), { args: ['switch', 'feat/x'], branch: 'feat/x' })
+  assert.deepEqual(checkoutArgs(c('ccc', ['refs/remotes/origin/main', 'tag: refs/tags/v1']), 'aaa'), { args: ['switch', '--detach', 'ccc'], branch: null })
+  // HEAD detached elsewhere, the branch's own commit: switch to the branch.
+  assert.deepEqual(checkoutArgs(c('ddd', ['refs/heads/main']), 'aaa'), { args: ['switch', 'main'], branch: 'main' })
+})
 
 test('status -z keeps renames and untracked files', () => {
   const out = 'M  src/a.ts\0R  new.ts\0old.ts\0?? notes.md\0 M b.ts\0UU c.ts\0'
