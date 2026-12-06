@@ -3,9 +3,9 @@
 // Another machine's files and folders download to this computer.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Input, ScrollHandle } from 'gpui-base'
-import { exec, watchFolder, home, shared, openOverlay, run, settings, window, checking, notify } from 'herdr'
+import { exec, watchFolder, home, shared, openOverlay, settings, window, checking, notify } from 'herdr'
 import { palette, MONO, icon, iconButton, mono, machineTag, load, save, tr, Field } from './ui.js'
-import { Preview } from './preview.js'
+import { Preview, openFileTab } from './preview.js'
 import { here, pickedRoot, pickRoot } from './nav.js'
 import { DOWNLOAD_SH } from './lib/download.js'
 import { parseStatusZ } from './lib/gitparse.js'
@@ -225,7 +225,7 @@ export class Files {
     this.preview.open(cx, path, this.on)
   }
 
-  /** A path asked for elsewhere (Git, Agent): show its folder and open it. */
+  /** A path asked for elsewhere (Git's Open in Files): show its folder and open it. */
   reveal(path, on, cx) {
     if ((on ?? null) !== (this.on ?? null)) {
       return this.say(tr('{name} is on {there}; Files shows {here}', { name: basename(path), there: on ?? tr('this computer'), here: this.on ?? tr('this computer') }), cx)
@@ -324,9 +324,9 @@ export class Files {
     })
   }
 
-  /** Moves the preview to a tab of its own in the work area. */
+  /** Moves the preview to a tab of its own in the work area (the file's tab, when one is open). */
   openInTab(path, cx) {
-    run('tab.new', { name: basename(path), mod: 'deck', props: { part: 'file', path, on: this.on ?? null, root: this.root } })
+    openFileTab(path, this.on, this.root)
     this.preview.close()
     cx.notify()
   }
@@ -336,7 +336,6 @@ export class Files {
     if (cmd?.at > this.cmdAt) {
       this.cmdAt = cmd.at
       if (cmd.op === 'open') this.openFile(cmd.path, cx)
-      else if (cmd.op === 'toggle') this.toggle(cmd.path, cx)
       else if (cmd.op === 'root') this.goRoot(cmd.path, cx)
       else if (cmd.op === 'refresh') this.refresh(cx)
       else if (cmd.op === 'download') this.download(cmd.path, cmd.dir, cmd.on, cx)

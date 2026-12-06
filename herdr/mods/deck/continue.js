@@ -13,6 +13,12 @@ const LOG_TAIL = 3_000_000
 export const HANDOFFS = 'deck.handoffs'
 
 const kindLabel = (k) => ({ you: tr('You'), agent: tr('Agent'), edit: tr('Edit'), command: tr('Command'), waiting: tr('Waiting') })[k] ?? k
+const busy = (a) => a.status === 'working' || a.status === 'blocked'
+
+function checkbox(t, on) {
+  return div().size(13).flex_none().rounded(3).border_1().border_color(on ? t.accent : t.line2).bg(on ? t.accent : '#00000000')
+    .flex().items_center().justify_center().when(on, (el) => el.child(icon('check', 11).text_color(t.accent_foreground)))
+}
 
 /** The handoff links of an agent: { from, to } as addresses with their program names. */
 export const handoffOf = (address) => (shared(HANDOFFS) ?? {})[address] ?? null
@@ -25,6 +31,12 @@ export class ContinueCard {
 
   close() {
     this.s?.message.release()
+  }
+
+  /** Closes the open setup. */
+  reset() {
+    this.close()
+    this.s = null
   }
 
   /** Herdr's agents installed on that machine, asked once. */
@@ -49,8 +61,7 @@ export class ContinueCard {
 
   pick(a, target, cx) {
     if (this.s?.address === a.address && this.s.target.key === target.key) {
-      this.close()
-      this.s = null
+      this.reset()
       return cx.notify()
     }
     this.close()
@@ -59,7 +70,7 @@ export class ContinueCard {
     const current = usageEntry(a)?.summary?.model ?? null
     this.s = {
       address: a.address, target, model: target.key === a.kind && current && modelChoices(target.key, current).includes(current) ? current : '',
-      items: [], on: new Set(), message, stop: a.status === 'working' || a.status === 'blocked', preview: false, loading: true, error: null,
+      items: [], on: new Set(), message, stop: busy(a), preview: false, loading: true, error: null,
     }
     const s = this.s
     const entry = usageEntry(a)
@@ -71,7 +82,8 @@ export class ContinueCard {
           s.items = a.kind === 'claude' ? claudeItems(r.stdout) : codexItems(r.stdout)
           const last = s.items[s.items.length - 1]
           if (a.status === 'blocked' && last?.pending) last.kind = 'waiting'
-          s.on = pickRecent(s.items, BUDGET)
+          // Picked from the items the list shows, so everything carried can be unticked there.
+          s.on = pickRecent(s.items.slice(-SHOWN), BUDGET)
         }
       } catch (e) {
         s.error = String(e?.message ?? e)
@@ -107,10 +119,9 @@ export class ContinueCard {
     const argv = agentArgv(s.target.run, s.target.key, s.model)
     const name = a.tab_name && !/^\d+$/.test(a.tab_name) ? `${a.tab_name} · ${s.target.name}` : s.target.name
     const n = s.on.size
-    const stop = s.stop && (a.status === 'working' || a.status === 'blocked')
+    const stop = s.stop && busy(a)
     const target = s.target
-    this.close()
-    this.s = null
+    this.reset()
     cx.spawn(async (cx) => {
       // `herdr-app do` answers with the new terminal, so the two agents can link to each other.
       const args = ['do', 'tab.new', '--name', name, '--argv', JSON.stringify(argv), '--task', text]
@@ -164,7 +175,7 @@ export class ContinueCard {
     const sec = () => v_flex().gap(8).pt(12).border_t(1).border_color(t.border)
     const models = modelChoices(s.target.key, s.model || null)
     const shown = s.items.slice(-SHOWN).reverse()
-    const active = a.status === 'working' || a.status === 'blocked'
+    const active = busy(a)
     return [
       sec()
         .child(h_flex().gap(7).items_center().font_family(MONO).text_size(11.5).text_color(t.fg2)
@@ -188,8 +199,7 @@ export class ContinueCard {
             const on = s.on.has(i.id)
             return h_flex().id(`hand-i-${i.id}`).h(26).px(6).gap(8).items_center().rounded(5).cursor_pointer().hover((st) => st.bg(t.hover))
               .tooltip(i.text).on_click((_e, cx) => this.toggle(i.id, cx))
-              .child(div().size(13).flex_none().rounded(3).border_1().border_color(on ? t.accent : t.line2).bg(on ? t.accent : '#00000000')
-                .flex().items_center().justify_center().when(on, (el) => el.child(icon('check', 11).text_color(t.accent_foreground))))
+              .child(checkbox(t, on))
               .child(div().w(62).flex_none().font_family(MONO).text_size(10).font_medium()
                 .text_color(i.kind === 'you' ? t.done : i.kind === 'waiting' ? t.blocked : t.muted).opacity(on ? 1 : 0.5).child(kindLabel(i.kind).toUpperCase()))
               .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? t.fg2 : t.dim).when(!on, (el) => el.line_through()).child(i.text))
@@ -203,8 +213,7 @@ export class ContinueCard {
           .child(Textarea.new(s.message.state()).w_full().text_size(12.5).text_color(t.foreground)))
         .when(active, (el) => el.child(h_flex().id('hand-stop').gap(8).items_start().cursor_pointer()
           .on_click((_e, cx) => { s.stop = !s.stop; cx.notify() })
-          .child(div().mt(2).size(13).flex_none().rounded(3).border_1().border_color(s.stop ? t.accent : t.line2).bg(s.stop ? t.accent : '#00000000')
-            .flex().items_center().justify_center().when(s.stop, (el) => el.child(icon('check', 11).text_color(t.accent_foreground))))
+          .child(checkbox(t, s.stop).mt(2))
           .child(v_flex().gap(2)
             .child(div().text_size(12.5).text_color(t.fg2).child(tr('Stop {address} after the handoff', { address: a.address })))
             .child(note(t, tr('So two agents don’t edit {folder} at once.', { folder: a.cwd ?? '—' }))))))
@@ -214,7 +223,7 @@ export class ContinueCard {
         .when(s.preview, (el) => el.child(div().id('hand-text').max_h(240).overflow_y_scrollbar().rounded(7).border_1().border_color(t.border).bg(t.canvas).p(10)
           .font_family(MONO).text_size(11).line_height('16px').text_color(t.fg2).whitespace_normal().child(this.text(a)))),
       h_flex().gap(8).pt(12).justify_end().border_t(1).border_color(t.border)
-        .child(this.button(t, 'hand-cancel', tr('Cancel'), false, (cx) => { this.close(); this.s = null; cx.notify() }))
+        .child(this.button(t, 'hand-cancel', tr('Cancel'), false, (cx) => { this.reset(); cx.notify() }))
         .child(this.button(t, 'hand-start', tr('Start {program}', { program: s.target.name }), true, (cx) => this.start(a, cx), s.loading || !s.message.value().trim())),
     ]
   }

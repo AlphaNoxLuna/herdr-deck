@@ -3,7 +3,7 @@
 // FileTab shows one in a tab of the work area (Files' "Open in a tab").
 import { div, image } from 'gpui-kit'
 import { h_flex, v_flex, Editor, EditorState, TextView } from 'gpui-base'
-import { readTextFile, exec, appHome, settings, run, notify } from 'herdr'
+import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared } from 'herdr'
 import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
 import { basename, parentDir, relative, fileKind, langOf, bytes, extname } from './lib/format.js'
 
@@ -177,6 +177,25 @@ export class Preview {
   }
 }
 
+// Which file each file tab was opened for, by "space\0tab name": a mod pane isn't told its own tab.
+const FILE_TABS = 'deck.fileTabs'
+
+/** Shows a file in a tab of the active space: its tab when one is open, else a new one. */
+export function openFileTab(path, on, root) {
+  const space = spaces().find((s) => s.active)
+  const tabs = space?.tabs ?? []
+  const known = shared(FILE_TABS) ?? {}
+  const holds = (tab) => panes().some((p) => p.tab === tab.id && p.mod === 'deck')
+  const same = (f) => f && f.path === path && (f.on ?? null) === (on ?? null)
+  const open = tabs.find((tb) => holds(tb) && same(known[`${space?.id}\0${tb.name}`]))
+  if (open) return run('tab.select', { id: open.id })
+  // Another file with this name is open: name the folder too.
+  const taken = tabs.some((tb) => tb.name === basename(path) && holds(tb))
+  const name = taken ? `${basename(path)} · ${basename(parentDir(path))}` : basename(path)
+  setShared(FILE_TABS, Object.fromEntries([...Object.entries(known), [`${space?.id}\0${name}`, { path, on: on ?? null }]].slice(-50)))
+  run('tab.new', { name, mod: 'deck', props: { part: 'file', path, on: on ?? null, root } })
+}
+
 /** A tab whose only pane shows one file: props { path, on, root }. A linked file opens in a tab of its own. */
 export class FileTab {
   constructor(cx, p) {
@@ -198,7 +217,7 @@ export class FileTab {
         root: this.p.root,
         // The button is in this tab's pane, so this tab is the one on show.
         onClose: () => run('tab.close'),
-        onOpen: (path) => run('tab.new', { name: basename(path), mod: 'deck', props: { part: 'file', path, on, root: this.p.root } }),
+        onOpen: (path) => openFileTab(path, on, this.p.root),
         onCopy: (path, cx) => {
           cx.write_to_clipboard(path)
           notify({ title: tr('Copied'), body: path, level: 'success', timeout: 1800 })

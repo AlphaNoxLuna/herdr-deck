@@ -1,5 +1,5 @@
 // Deck settings: a dialog laid out like Herdr's Settings (sections on the left, grouped rows on
-// the right). One section for now: the language the deck's panels use.
+// the right). Its one setting: the language the deck's panels use.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { props, closeOverlay, setShared } from 'herdr'
@@ -10,11 +10,8 @@ import { LANGS } from './lib/i18n.js'
 export const deckSettingsSpec = () => ({ mod: 'deck', kind: 'dialog', width: 720, height: 460, props: { part: 'settings' } })
 
 export class DeckSettings {
-  constructor() {
-    this.section = 'language'
-  }
-
-  close() {
+  /** The close button. (close() would be the teardown hook main.js calls once the overlay is gone.) */
+  dismiss() {
     closeOverlay(props().overlay)
   }
 
@@ -34,7 +31,7 @@ export class DeckSettings {
         .child(icon('globe', 15).text_color(t.accent))
         .child(div().flex_1().text_size(13.5).text_color(t.foreground).child(tr('Language'))))
     const body = v_flex().flex_1().min_w(0).h_full().px(24).py(22).relative()
-      .child(div().absolute().top(10).right(10).child(iconButton(t, 'ds-close', 'x', tr('Close (Esc)'), () => this.close())))
+      .child(div().absolute().top(10).right(10).child(iconButton(t, 'ds-close', 'x', tr('Close (Esc)'), () => this.dismiss())))
       .child(div().px(2).pb(8).text_size(13).font_semibold().text_color(t.foreground).child(tr('Language')))
       .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.surface)
         .child(this.row(t, tr('Display language'), tr('The language the deck’s panels and dialogs use.'),

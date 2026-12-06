@@ -379,13 +379,10 @@ export class Git {
     ]
   }
 
-  tracking(i) {
-    return i.upstream ? `${i.branch} · ${tr('tracking {upstream}', { upstream: i.upstream })}` : i.branch
-  }
-
   changes(t, cx) {
     const g = this.info.groups
-    if (!this.info.files.length) return emptyBox(t, tr('Working tree clean'), this.tracking(this.info))
+    const i = this.info
+    if (!i.files.length) return emptyBox(t, tr('Working tree clean'), i.upstream ? `${i.branch} · ${tr('tracking {upstream}', { upstream: i.upstream })}` : i.branch)
     return v_flex().id('g-changes').size_full().pb(8).overflow_y_scrollbar()
       .children([...this.section(t, tr('Staged'), g.staged, 'staged', cx), ...this.section(t, tr('Changes'), g.unstaged, 'unstaged', cx), ...this.section(t, tr('Untracked'), g.untracked, 'untracked', cx)])
   }

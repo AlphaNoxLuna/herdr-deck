@@ -40,8 +40,8 @@ export function showPanel(id) {
 export const toggle = (id) => run('layout.toggle', { id })
 
 /**
- * The agent the Agent page shows: the focused pane's, so it follows tabs and panes. A pick in the
- * list wins only for an agent without a pane of its own (a helper, shown by peeking).
+ * The agents column's selection: the focused pane's agent, so it follows tabs and panes. A pick in
+ * the list wins only for an agent without a pane of its own (a helper, shown by peeking).
  */
 export function selectedAgent() {
   const list = agents()

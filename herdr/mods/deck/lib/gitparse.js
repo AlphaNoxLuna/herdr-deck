@@ -75,7 +75,6 @@ export function groupChanges(files, staged, unstaged) {
   return out
 }
 
-/** `%D` with --decorate=full → badges. Remote HEAD pointers are dropped. */
 /**
  * What double-clicking a commit in the history runs: `git switch` to its local branch when it
  * has one, else a detached HEAD at it; null when HEAD is already there on a branch.
@@ -90,6 +89,7 @@ export function checkoutArgs(commit, head) {
   return { args: ['switch', '--detach', commit.hash], branch: null }
 }
 
+/** `%D` with --decorate=full → badges. Remote HEAD pointers are dropped. */
 export function parseRefs(refs) {
   const out = []
   for (const r of refs) {
