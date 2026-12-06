@@ -17,6 +17,8 @@ import {
   parseSshTarget,
   buildLaunchScript,
   buildTunnelScript,
+  buildSweepScript,
+  buildDetachScript,
   stripHeadlessUa,
   cdpModifiers,
   mapViewportPoint,
@@ -28,6 +30,9 @@ import {
 // Tracks browser tabs by "space::tab name" so PaneHead and Tabs can show the globe icon and machine tag.
 export const BROWSER_TABS = 'deck.browserTabs'
 export const browserTabKey = (spaceId, tabName) => `${spaceId}::${tabName}`
+// Each browser tab's running browser and SSH tunnel by tab id, so a dropped connection, a reloaded
+// mod or a restarted app reattaches to the same browser instead of starting (and orphaning) one.
+const BROWSER_SESSIONS = 'deck.browserSessions'
 
 const MOUSE_BUTTON_MASK = { left: 1, right: 2, middle: 4 }
 const SCREENCAP_QUALITY = 75
@@ -35,6 +40,8 @@ const MOVE_THROTTLE_MS = 32
 const RESIZE_DEBOUNCE_MS = 180
 // How long a frame loads in the hidden slot before it is shown (image() loads take ~50 ms).
 const FRAME_SETTLE_MS = 80
+// Waits before each automatic reconnect after the DevTools connection drops.
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000]
 
 /** Opens a new embedded browser tab in the active (or given) space, running on that space's machine. */
 export function openBrowserTab({ space, machine, url = DEFAULT_URL } = {}) {
@@ -65,6 +72,8 @@ export function openBrowserTab({ space, machine, url = DEFAULT_URL } = {}) {
 export class BrowserTab {
   constructor(cx, p) {
     this.id = p?.id || `b-${Date.now().toString(36)}`
+    // Names this tab's browser profile, tunnel log and launch processes (see buildSweepScript).
+    this.tag = String(this.id).replace(/[^A-Za-z0-9_-]/g, '')
     this.on = p?.on ?? null
     this.initialUrl = normalizeUrl(p?.url || DEFAULT_URL)
     this.spaceId = p?.space ?? null
@@ -75,10 +84,13 @@ export class BrowserTab {
     this.error = null
     this.closed = false
 
-    this.remotePid = null
-    this.remoteDir = null
-    this.tunnelPid = null
-    this.tunnelLog = null
+    const saved = shared(BROWSER_SESSIONS)?.[this.id]
+    this.remotePid = saved?.pid ?? null
+    this.remoteDir = saved?.dir ?? null
+    this.tunnelPid = saved?.tunnelPid ?? null
+    this.tunnelLog = saved?.tunnelLog ?? null
+    this.tunnelPort = saved?.tunnelPort ?? null
+    this.reconnects = 0
     this.localPort = null
     this.wsPath = null
     this.ws = null
@@ -103,6 +115,8 @@ export class BrowserTab {
     this.lastMoveAt = 0
     this.screencastOn = false
     this.frameSeq = 0
+    // Frame names differ per copy: a reloaded copy must not reuse a path the image cache still holds.
+    this.frameTag = Date.now().toString(36)
     this.frames = new FrameSlots()
     this.frameDir = `${appHome()}/data/deck/browser/${this.id}`
 
@@ -164,16 +178,17 @@ export class BrowserTab {
 
     cx.spawn(async (cx) => {
       try {
+        await this.stopTunnel()
         await fs.mkdir(this.frameDir, { recursive: true })
         if (this.closed) return
 
         const blang = lang() === 'zh' ? 'zh-CN' : 'en-US'
         const wsize = `${this.viewport.width},${this.viewport.height}`
-        const launch = await exec('sh', ['-c', buildLaunchScript(), 'deck-browser', this.initialUrl, blang, wsize], {
+        const launch = await exec('sh', ['-c', buildLaunchScript(), `deck-launch:${this.tag}`, this.initialUrl, blang, wsize, String(this.remotePid ?? ''), this.remoteDir ?? '', this.tag], {
           on: this.on,
           timeout: 30000,
         })
-        if (this.closed) return
+        if (this.closed && launch.code !== 0) return
         if (launch.code !== 0) {
           throw new Error(launch.stderr.trim() || launch.stdout.trim() || tr('Could not start Chrome/Chromium'))
         }
@@ -184,6 +199,9 @@ export class BrowserTab {
         this.remotePid = info.pid
         this.remoteDir = info.dir
         this.wsPath = info.wsPath
+        // Closed while it started: close() could not know this browser yet.
+        if (this.closed) return await Promise.allSettled(this.cleanupProcesses())
+        this.saveSession()
 
         if (this.on) {
           this.stage = tr('Opening SSH tunnel to {machine}…', { machine: this.on })
@@ -198,10 +216,10 @@ export class BrowserTab {
           const ssh = parseSshTarget(entry.target, Boolean(entry.via))
           if (!ssh.ok) throw new Error(ssh.error)
 
-          const tun = await exec('sh', ['-c', buildTunnelScript(), 'deck-tunnel', String(info.port), ...ssh.sshArgs], {
+          const tun = await exec('sh', ['-c', buildTunnelScript(), `deck-tunnel:${this.tag}`, this.tag, String(info.port), ...ssh.sshArgs], {
             timeout: 30000,
           })
-          if (this.closed) return
+          if (this.closed && tun.code !== 0) return
           if (tun.code !== 0) {
             throw new Error(tun.stderr.trim() || tun.stdout.trim() || tr('SSH tunnel failed'))
           }
@@ -209,7 +227,10 @@ export class BrowserTab {
           if (!tinfo) throw new Error(tr('Unexpected SSH tunnel output'))
           this.tunnelPid = tinfo.pid
           this.tunnelLog = tinfo.log
+          this.tunnelPort = tinfo.port
           this.localPort = tinfo.port
+          if (this.closed) return await Promise.allSettled(this.cleanupProcesses())
+          this.saveSession()
         } else {
           this.localPort = info.port
         }
@@ -228,12 +249,57 @@ export class BrowserTab {
         await this.initCdp(cx)
       } catch (e) {
         if (this.closed) return
+        // The browser stays up (close() stops it): retrying reattaches to its pages and history.
+        if (this.ws) {
+          const ws = this.ws
+          this.ws = null
+          ws.close().catch(() => {})
+        }
+        await this.stopTunnel()
+        if (this.reconnects > 0 && this.scheduleReconnect(cx)) return
         this.status = 'error'
         this.error = String(e?.message ?? e)
-        this.cleanupProcesses()
         cx.notify()
       }
     })
+  }
+
+  // The DevTools connection dropped (often the SSH path to a remote machine): reconnect to the
+  // same browser after a growing wait. False once the waits are used up.
+  scheduleReconnect(cx) {
+    const delay = RECONNECT_DELAYS_MS[this.reconnects]
+    if (delay === undefined) return false
+    this.reconnects++
+    this.status = 'starting'
+    this.stage = tr('Reconnecting…')
+    cx.notify()
+    cx.spawn(async (cx) => {
+      await cx.sleep(delay)
+      if (!this.closed) this.start(cx)
+    })
+    return true
+  }
+
+  // Remembers this tab's browser and tunnel (see BROWSER_SESSIONS); forgets them once stopped.
+  saveSession() {
+    const all = { ...(shared(BROWSER_SESSIONS) ?? {}) }
+    if (this.remotePid) {
+      all[this.id] = { pid: this.remotePid, dir: this.remoteDir, tunnelPid: this.tunnelPid, tunnelLog: this.tunnelLog, tunnelPort: this.tunnelPort }
+    } else {
+      delete all[this.id]
+    }
+    setShared(BROWSER_SESSIONS, all)
+  }
+
+  // Stops this tab's SSH tunnel, only while that PID still forwards its port; the browser stays.
+  stopTunnel() {
+    if (!this.tunnelPid) return Promise.resolve()
+    const args = [String(this.tunnelPid), this.tunnelLog || '', String(this.tunnelPort || '')]
+    this.tunnelPid = null
+    this.tunnelLog = null
+    this.tunnelPort = null
+    if (!this.closed) this.saveSession()
+    return exec('sh', ['-c', 'ps -o command= -p "$1" 2>/dev/null | grep -qF -- "-L 127.0.0.1:$3:" && kill "$1" 2>/dev/null; [ -n "$2" ] && rm -f "$2" 2>/dev/null; true', 'deck-browser', ...args]).catch(() => {})
   }
 
   startReader(cx) {
@@ -273,9 +339,11 @@ export class BrowserTab {
       if (!this.closed && this.ws === ws) {
         this.ws = null
         this.screencastOn = false
-        this.status = 'error'
-        this.error = tr('Browser connection closed')
-        cx.notify()
+        if (!this.scheduleReconnect(cx)) {
+          this.status = 'error'
+          this.error = tr('Browser connection closed')
+          cx.notify()
+        }
       }
     })
   }
@@ -301,6 +369,14 @@ export class BrowserTab {
   }
 
   async initCdp(cx) {
+    // A new connection, maybe to a browser already showing pages: earlier sessions are gone, and
+    // the page shown before a reconnect is shown again.
+    const previous = this.activeTargetId
+    this.targets.clear()
+    this.sessionToTarget.clear()
+    this.activeSessionId = null
+    this.screencastOn = false
+
     const ver = await this.cdp('Browser.getVersion').catch(() => ({}))
     this.userAgent = stripHeadlessUa(ver.userAgent || '')
 
@@ -310,7 +386,7 @@ export class BrowserTab {
     for (const info of targetInfos) {
       if (info.type !== 'page') continue
       this.targets.set(info.targetId, { targetId: info.targetId, title: info.title || '', url: info.url || '', sessionId: null })
-      if (!initial) initial = info
+      if (!initial || info.targetId === previous) initial = info
     }
     if (!initial) {
       const created = await this.cdp('Target.createTarget', { url: this.initialUrl })
@@ -321,6 +397,7 @@ export class BrowserTab {
     await this.activateTarget(cx, initial.targetId)
     this.status = 'ready'
     this.stage = ''
+    this.reconnects = 0
     cx.notify()
   }
 
@@ -425,7 +502,7 @@ export class BrowserTab {
         return
       }
       const seq = ++this.frameSeq
-      const fileName = `f-${seq}.jpg`
+      const fileName = `f-${this.frameTag}-${seq}.jpg`
       const abs = `${this.frameDir}/${fileName}`
       const rel = `data/deck/browser/${this.id}/${fileName}`
       cx.spawn(async (cx) => {
@@ -752,23 +829,16 @@ export class BrowserTab {
     }
   }
 
+  // Stops the tab's tunnel and browser for good (the tab closed) and forgets them. A detached sweep
+  // on each machine involved stops them by this tab's name, also when a launch is still running
+  // (its result never reaches a closed tab).
   cleanupProcesses() {
-    const ops = []
-    if (this.tunnelPid) {
-      const pid = this.tunnelPid
-      const log = this.tunnelLog || ''
-      this.tunnelPid = null
-      this.tunnelLog = null
-      ops.push(exec('sh', ['-c', 'kill "$1" 2>/dev/null || true; [ -n "$2" ] && rm -f "$2" 2>/dev/null || true', 'deck-browser', String(pid), log]).catch(() => {}))
-    }
-    if (this.remotePid || this.remoteDir) {
-      const pid = this.remotePid ? String(this.remotePid) : ''
-      const dir = this.remoteDir || ''
-      const on = this.on
-      this.remotePid = null
-      this.remoteDir = null
-      ops.push(exec('sh', ['-c', '[ -n "$1" ] && kill "$1" 2>/dev/null || true; [ -n "$2" ] && rm -rf "$2" 2>/dev/null || true', 'deck-browser', pid, dir], { on }).catch(() => {}))
-    }
+    const sweep = (on) => exec('sh', ['-c', buildDetachScript(), 'deck-detach', buildSweepScript(), 'deck-sweep', this.tag], { on }).catch(() => {})
+    const ops = [this.stopTunnel(), sweep(this.on)]
+    if (this.on) ops.push(sweep(null))
+    this.remotePid = null
+    this.remoteDir = null
+    this.saveSession()
     return ops
   }
 
@@ -886,7 +956,10 @@ export class BrowserTab {
           .child(mono(t, this.error || tr('Unknown error'), 11.5, t.muted).text_center())
           .child(h_flex().id(`br-retry-${this.id}`).mt(4).h(28).px(14).items_center().rounded(6).bg(t.accent)
             .font_family(MONO).text_size(11.5).font_medium().text_color(t.accent_foreground).cursor_pointer()
-            .on_click((_e, cx) => this.start(cx))
+            .on_click((_e, cx) => {
+              this.reconnects = 0
+              this.start(cx)
+            })
             .child(tr('Retry'))))
     }
 

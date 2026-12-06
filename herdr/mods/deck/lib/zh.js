@@ -395,6 +395,7 @@ export const ZH = {
   'Unexpected SSH tunnel output': 'SSH 隧道输出格式异常',
   'Connecting to DevTools…': '正在连接 DevTools…',
   'Browser connection closed': '浏览器连接已断开',
+  'Reconnecting…': '正在重新连接…',
   Back: '后退',
   Forward: '前进',
   Stop: '停止',

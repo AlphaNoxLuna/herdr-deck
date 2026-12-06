@@ -144,7 +144,11 @@ export function parseSshTarget(target, via = false) {
 /**
  * Portable POSIX sh script to start an isolated headless Chromium/Chrome instance with
  * `--remote-debugging-port=0` (Chrome 136+ compliant) and wait for `DevToolsActivePort`.
- * Argv: $1 = initial URL, $2 = lang (e.g. zh-CN or en-US), $3 = window size (e.g. 1280,800).
+ * Given the PID and profile of the tab's earlier browser, it reports that browser instead while
+ * it still runs, so a reconnect keeps its pages and history; a dead one's profile is removed.
+ * Argv: $1 = initial URL, $2 = lang (e.g. zh-CN or en-US), $3 = window size (e.g. 1280,800),
+ * $4 = earlier browser PID, $5 = earlier profile dir (both optional), $6 = tab id, which names the
+ * profile for buildSweepScript(). Run it with argv0 `deck-launch:<tab id>`.
  */
 export function buildLaunchScript() {
   return [
@@ -152,6 +156,16 @@ export function buildLaunchScript() {
     'URL="${1:-https://www.google.com}"',
     'BLANG="${2:-en-US}"',
     'WSIZE="${3:-1280,800}"',
+    'OLDPID="${4:-}"',
+    'OLDDIR="${5:-}"',
+    'TAB="${6:-}"',
+    'if [ -n "$OLDDIR" ]; then',
+    '  if [ -n "$OLDPID" ] && [ -s "$OLDDIR/DevToolsActivePort" ] && ps -o command= -p "$OLDPID" 2>/dev/null | grep -qF -- "--user-data-dir=$OLDDIR"; then',
+    '    printf "PID=%s\\nPORT=%s\\nWS=%s\\nDIR=%s\\n" "$OLDPID" "$(sed -n 1p "$OLDDIR/DevToolsActivePort" | tr -d "\\r")" "$(sed -n 2p "$OLDDIR/DevToolsActivePort" | tr -d "\\r")" "$OLDDIR"',
+    '    exit 0',
+    '  fi',
+    '  rm -rf "$OLDDIR" 2>/dev/null || true',
+    'fi',
     'BIN=""',
     'if [ -n "${HERDR_BROWSER_BIN:-}" ] && [ -x "$HERDR_BROWSER_BIN" ]; then BIN="$HERDR_BROWSER_BIN"; fi',
     'if [ -z "$BIN" ]; then',
@@ -179,7 +193,7 @@ export function buildLaunchScript() {
     '  echo "No Chrome or Chromium binary found. Install Google Chrome or Chromium, or set HERDR_BROWSER_BIN." >&2',
     '  exit 127',
     'fi',
-    'DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-deck-browser.XXXXXX")',
+    'DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-deck-browser.$TAB.XXXXXX")',
     'LOG="$DIR/chrome.log"',
     'EXTRA=""',
     'OS=$(uname -s 2>/dev/null || echo "")',
@@ -222,13 +236,15 @@ export function buildLaunchScript() {
 /**
  * Local POSIX sh script that picks a free 127.0.0.1 port, launches `ssh -N -L`, and verifies
  * the local forwarded port is listening before returning PID + PORT.
- * Argv: $1 = remotePort, $2.. = ssh target args from parseSshTarget().
+ * Argv: $1 = tab id, which names the ssh log for buildSweepScript(), $2 = remotePort,
+ * $3.. = ssh target args from parseSshTarget(). Run it with argv0 `deck-tunnel:<tab id>`.
  */
 export function buildTunnelScript() {
   return [
     'set -e',
-    'RPORT="$1"',
-    'shift',
+    'TAB="$1"',
+    'RPORT="$2"',
+    'shift 2',
     'pick_port() {',
     '  if command -v python3 >/dev/null 2>&1; then',
     '    python3 -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()\'',
@@ -239,8 +255,8 @@ export function buildTunnelScript() {
     '  fi',
     '}',
     'LPORT=$(pick_port)',
-    'LOG=$(mktemp "${TMPDIR:-/tmp}/herdr-deck-ssh.XXXXXX")',
-    'nohup ssh -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o BatchMode=yes -L "127.0.0.1:${LPORT}:127.0.0.1:${RPORT}" "$@" </dev/null >"$LOG" 2>&1 &',
+    'LOG=$(mktemp "${TMPDIR:-/tmp}/herdr-deck-ssh.$TAB.XXXXXX")',
+    'nohup ssh -N -T -E "$LOG" -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o BatchMode=yes -L "127.0.0.1:${LPORT}:127.0.0.1:${RPORT}" "$@" </dev/null >"$LOG" 2>&1 &',
     'PID=$!',
     'port_ready() {',
     '  if command -v nc >/dev/null 2>&1; then nc -z 127.0.0.1 "$LPORT" >/dev/null 2>&1; return $?; fi',
@@ -268,6 +284,54 @@ export function buildTunnelScript() {
     'rm -f "$LOG" 2>/dev/null || true',
     'echo "Timed out waiting for SSH port forward." >&2',
     'exit 1',
+  ].join('\n')
+}
+
+/**
+ * POSIX sh script that stops everything one browser tab started on this machine: its browsers
+ * (profiles herdr-deck-browser.<tab>.*) and SSH tunnels (logs herdr-deck-ssh.<tab>.*), then removes
+ * those files. It goes by name because a tab closed while starting never learns its browser's PID,
+ * and first waits for that tab's launches still running (argv0 deck-launch:<tab>, deck-tunnel:<tab>).
+ * Chrome writes into its profile while it shuts down, so files go once the processes have exited.
+ * Argv: $1 = tab id (letters, digits, - and _). Run it with buildDetachScript().
+ */
+export function buildSweepScript() {
+  return [
+    'TAB="$1"',
+    '[ -n "$TAB" ] || exit 0',
+    'procs() { ps -ww -A -o pid= -o args= 2>/dev/null; }',
+    // A launch asked for just before the tab closed may not have started yet.
+    'sleep 1',
+    'i=0',
+    'while [ $i -lt 600 ] && procs | grep -Eq -- "[d]eck-(launch|tunnel):$TAB "; do sleep 0.1; i=$((i + 1)); done',
+    'B=$(procs | grep -E -- "[-]-user-data-dir=[^ ]*herdr-deck-browser\\.$TAB\\." | grep -v -- "--type=" | awk \'{print $1}\')',
+    'S=$(procs | grep -E -- "[s]sh .*-E [^ ]*herdr-deck-ssh\\.$TAB\\." | awk \'{print $1}\')',
+    'for p in $B $S; do kill "$p" 2>/dev/null; done',
+    'for p in $B $S; do',
+    '  j=0',
+    '  while kill -0 "$p" 2>/dev/null && [ $j -lt 50 ]; do sleep 0.1; j=$((j + 1)); done',
+    '  kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null',
+    'done',
+    'T="${TMPDIR:-/tmp}"',
+    'rm -rf "$T"/herdr-deck-browser."$TAB".* "$T"/herdr-deck-ssh."$TAB".* 2>/dev/null',
+    'true',
+  ].join('\n')
+}
+
+/**
+ * POSIX sh script that runs script $1 with the remaining args in the background, out of the
+ * caller's process group and session (see the browser launch), so it outlives the exec.
+ */
+export function buildDetachScript() {
+  return [
+    'S="$1"',
+    'shift',
+    'if command -v setsid >/dev/null 2>&1; then',
+    '  setsid nohup sh -c "$S" "$@" </dev/null >/dev/null 2>&1 &',
+    'else',
+    '  set -m',
+    '  nohup sh -c "$S" "$@" </dev/null >/dev/null 2>&1 &',
+    'fi',
   ].join('\n')
 }
 
