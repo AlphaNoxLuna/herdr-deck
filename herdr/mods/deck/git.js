@@ -2,12 +2,12 @@
 // (staged, unstaged, untracked) with their diffs; history as a lane graph with commit details.
 import { div, uniform_list, PathBuilder } from 'gpui-kit'
 import { h_flex, v_flex, InputState, Input, Scrollbar } from 'gpui-base'
-import { focused, exec, readTextFile, watchFolder, openOverlay, setShared, shared, settings, home, window as win, checking } from 'herdr'
+import { focused, exec, readTextFile, watchFolder, openOverlay, shared, settings, home, window as win, checking } from 'herdr'
 import { palette, MONO, icon, iconButton, label, mono, emptyBox, machineTag, load, save } from './ui.js'
-import { here, pickedRoot } from './nav.js'
+import { here } from './nav.js'
 import { diffRows, diffView } from './diffview.js'
 import { parseDiff } from './lib/diff.js'
-import { LOG_FORMAT, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs } from './lib/gitparse.js'
+import { logArgs, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs } from './lib/gitparse.js'
 import { layoutGraph, WIP } from './lib/graph.js'
 import { ago, basename, parentDir, joinPath, tildify } from './lib/format.js'
 
@@ -17,6 +17,12 @@ const W = 12
 const X0 = 10
 const LOG_LIMIT = 500
 const READ = ['--no-optional-locks', '-c', 'core.quotepath=false']
+// History filters, picked from the filter menu (a popup, so they travel through shared).
+const LOG_OPTS = 'deck.git.log'
+const logOpts = () => {
+  const o = shared(LOG_OPTS) ?? {}
+  return { firstParent: Boolean(o.firstParent), branch: Boolean(o.branch) }
+}
 
 
 // ---- graph cell
@@ -109,14 +115,13 @@ export class Git {
   }
 
   sync(cx) {
-    // The folder open in Files, else the focused terminal's.
+    // The focused terminal's folder: the active space's focused tab, whatever Files has open.
     const h = here()
-    const cwd = pickedRoot(h.space) ?? h.cwd
-    const key = JSON.stringify([h.on, cwd])
+    const key = JSON.stringify([h.on, h.cwd])
     if (key === this.key) return
     this.key = key
     this.on = h.on
-    this.cwd = cwd
+    this.cwd = h.cwd
     this.info = null
     this.commits = []
     this.sel = null
@@ -138,7 +143,9 @@ export class Git {
     // One load per folder at a time; a load for a folder left behind doesn't hold up the new one.
     if (!this.cwd || this.loading === this.key) return
     const key = this.key
+    const opts = logOpts()
     this.loading = key
+    this.logKey = JSON.stringify(opts)
     cx.spawn(async (cx) => {
       try {
         // Rejects when the machine can't be reached: that is not "no repository" (see catch).
@@ -159,7 +166,7 @@ export class Git {
           run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']),
           run(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']),
           run(['rev-parse', 'HEAD']),
-          run(['log', '--all', '--date-order', `-n${LOG_LIMIT}`, '--decorate=full', `--format=${LOG_FORMAT}`]),
+          run(logArgs(opts, LOG_LIMIT)),
         ])
         if (this.key !== key) return
         const files = st.code === 0 ? parseStatusZ(st.stdout) : []
@@ -172,7 +179,7 @@ export class Git {
         }
         this.head = head.code === 0 ? head.stdout.trim() : null
         this.commits = log.code === 0 ? parseLog(log.stdout) : []
-        if ((shared('deck.git.count') ?? 0) !== files.length) setShared('deck.git.count', files.length)
+        this.firstParent = opts.firstParent
         this.startWatch(cx, root)
         // A diff on show follows the file as it changes.
         if (this.sel && this.sel.mode !== 'commit') this.loadDiff(cx, this.sel, true)
@@ -308,9 +315,17 @@ export class Git {
     ])
   }
 
-  openMenu(items) {
+  filterMenu() {
+    const o = logOpts()
+    this.openMenu([
+      { label: 'Collapse All Merges (First Parent only)', check: o.firstParent, do: { shared: LOG_OPTS, value: { ...o, firstParent: !o.firstParent } } },
+      { label: 'Filter by Active Branch', check: o.branch, do: { shared: LOG_OPTS, value: { ...o, branch: !o.branch } } },
+    ], 300)
+  }
+
+  openMenu(items, width = 240) {
     const h = items.reduce((n, i) => n + (i.sep ? 9 : i.header ? 24 : 28), 12)
-    openOverlay({ mod: 'deck', kind: 'popup', width: 240, height: h, props: { menu: 'items', items } })
+    openOverlay({ mod: 'deck', kind: 'popup', width, height: h, props: { menu: 'items', items } })
   }
 
   // ---- view
@@ -354,7 +369,7 @@ export class Git {
         .when(!list.length, (el) => el.child(div().p(20).child(mono(t, 'No commit matches.', 12))))
     }
     const wip = this.info.files.length > 0
-    const graph = layoutGraph(this.commits, this.head, wip)
+    const graph = layoutGraph(this.commits, this.head, wip, { firstParent: this.firstParent })
     const width = X0 * 2 + Math.max(0, graph.lanes - 1) * W
     const rows = wip ? [null, ...graph.rows] : graph.rows
     if (!rows.length) return div().p(20).child(mono(t, 'No commits yet.', 12))
@@ -449,6 +464,8 @@ export class Git {
 
   render(cx) {
     this.sync(cx)
+    const opts = logOpts()
+    if (this.info?.repo && this.logKey !== JSON.stringify(opts)) this.reload(cx)
     const t = palette()
     const zoom = settings().zoom ?? 1
     if (!this.cwd) return v_flex().size_full().bg(t.chrome).child(emptyBox(t, 'No folder', 'Focus a terminal in a repository'))
@@ -487,7 +504,8 @@ export class Git {
         .child(div().flex_1())
         .when(this.view === 'history', (el) => el.child(h_flex().w(170).h(28).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
           .child(icon('search', 13).text_color(t.dim))
-          .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground))))))
+          .child(div().flex_1().min_w(0).h_full().on_mouse_down('left', (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).h_full().text_size(12).text_color(t.foreground))))
+          .child(iconButton(t, 'g-filter', 'filter', 'History filters', () => this.filterMenu(), { on: opts.firstParent || opts.branch }))))
       .child(div().flex_1().min_h(80).relative()
         .child(this.view === 'changes' ? this.changes(t, cx) : this.history(t, cx)))
       .when(Boolean(bottom), (el) => el

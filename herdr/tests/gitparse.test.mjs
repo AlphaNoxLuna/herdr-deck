@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs, LOG_FORMAT } from '../mods/deck/lib/gitparse.js'
+import { parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs, logArgs, LOG_FORMAT } from '../mods/deck/lib/gitparse.js'
 
 test('status -z keeps renames and untracked files', () => {
   const out = 'M  src/a.ts\0R  new.ts\0old.ts\0?? notes.md\0 M b.ts\0UU c.ts\0'
@@ -51,4 +51,11 @@ test('full refs become head, branch, remote and tag badges', () => {
     { kind: 'tag', name: 'v1' },
     { kind: 'branch', name: 'dev' },
   ])
+})
+
+test('log args: every ref by default, HEAD only and first parents on request', () => {
+  const tail = ['--date-order', '-n500', '--decorate=full', `--format=${LOG_FORMAT}`]
+  assert.deepEqual(logArgs({}, 500), ['log', '--all', ...tail])
+  assert.deepEqual(logArgs({ branch: true }, 500), ['log', 'HEAD', ...tail])
+  assert.deepEqual(logArgs({ firstParent: true, branch: true }, 500), ['log', 'HEAD', '--first-parent', ...tail])
 })
