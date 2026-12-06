@@ -25,19 +25,19 @@ function shortcut(binding, mac) {
   return parts.map((m) => mods[m.toLowerCase()] ?? m).join('') + key.toUpperCase()
 }
 
-/** Cyber-obsidian Herdr emblem: spinning accent rim arc, luminous horn & blinking >_ eyes. */
+// The deck's four panels as a 2×2 grid: left, top, accent pulse period (out of phase, like status lights).
+const MARK_CELLS = [[4, 4, 1300], [14, 4, 1700], [4, 14, 2100], [14, 14, 2600]]
+
+/** Herdr emblem: a 2×2 panel grid whose cells breathe in the accent out of phase, with a > prompt in the first. */
 function herdrMark(t) {
-  const layer = (name, color) => svg(`mods/deck/icons/${name}.svg`).absolute().top(0).left(0).size(26).text_color(color)
+  const cell = ([left, top, period]) => div().absolute().top(top).left(left).size(8).rounded(2)
+    .border_1().border_color('#4c5769').bg('#141a22')
+    .child(div().absolute().inset_0().rounded(2).bg(t.accent + 'd9').loop('opacity', { from: 0.2, to: 1, period }))
   return div().id('head-mark').size(28).flex_none().rounded(8).border_1().border_color(t.accent + '4d')
     .bg('#0b0e12').overflow_hidden().tooltip('Herdr')
     .child(div().relative().size_full()
-      .child(div().absolute().top(0).left(0).right(0).h(14).rounded_t(7).bg('#ffffff0b'))
-      .child(div().absolute().top(0).right(0).size(14).rounded_full().bg(t.accent + '22'))
-      .child(svg('mods/deck/icons/mark-ring.svg').absolute().top(-2).left(-2).size(30).text_color(t.accent).spin(5200))
-      .child(layer('mark-body', '#4c5769'))
-      .child(layer('mark-horn', t.accent))
-      .child(layer('mark-gt', t.accent))
-      .child(layer('mark-dash', t.accent).loop('opacity', { from: 0.25, to: 1, period: 1600 })))
+      .children(MARK_CELLS.map(cell))
+      .child(svg('mods/deck/icons/mark-prompt.svg').absolute().top(4).left(4).size(8).text_color('#0b0e12')))
 }
 
 /** Top of the left column: Herdr's emblem and the search box (the command palette). */
