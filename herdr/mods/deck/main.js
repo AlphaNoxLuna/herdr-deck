@@ -14,11 +14,10 @@ import { Head, Spaces, Foot } from './side.js'
 import { FileTab } from './preview.js'
 import { DeckSettings } from './settings.js'
 import { Board } from './board.js'
-import { NewMenu } from './newmenu.js'
 
 const PARTS = {
   head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, git: Git, agent: Agent,
-  file: FileTab, settings: DeckSettings, board: Board, newmenu: NewMenu,
+  file: FileTab, settings: DeckSettings, board: Board,
 }
 
 export default class Deck extends View {

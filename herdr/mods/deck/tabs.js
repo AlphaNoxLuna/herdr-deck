@@ -3,8 +3,7 @@ import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
-import { boardActive, boardOpen, shown, showBoard, showMain, showPanel, toggle } from './nav.js'
-import { newMenuSpec } from './newmenu.js'
+import { boardActive, boardOpen, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, toggle } from './nav.js'
 
 // Strong colors per sheet-side swatch, readable under a white letter.
 const STRONG = { ansi6: '#1b8a7e', ansi3: '#c8653a', ansi4: '#3f74d9', ansi5: '#7461e0', ansi2: '#2f8f55', ansi1: '#c24f84' }
@@ -39,6 +38,7 @@ export class Tabs {
   constructor(cx) {
     this.lastSpace = null
     this.lastTab = null
+    this.leavingBoard = false
     if (checking()) return
     // Palette entries and key bindings ("deck:files") arrive here: this strip is always shown.
     cx.spawn(async (cx) => {
@@ -52,18 +52,28 @@ export class Tabs {
     })
   }
 
-  render() {
+  /** Defers leaving the board out of render() when a same-space tab switch or board close happens. */
+  scheduleLeaveBoard(cx) {
+    if (this.leavingBoard) return
+    this.leavingBoard = true
+    cx.spawn(async () => {
+      this.leavingBoard = false
+      showMain()
+    })
+  }
+
+  render(cx) {
     const t = palette()
     const space = spaces().find((s) => s.active)
     const tabs = space?.tabs ?? []
     const activeTabId = tabs.find((tb) => tb.active)?.id ?? null
     const isBoardOpen = boardOpen()
-    let isBoardActive = boardActive()
+    const onBoard = onBoardStage()
+    let isBoardActive = isBoardOpen && onBoard
     if (!checking()) {
-      if (!isBoardOpen) showMain()
-      else if (isBoardActive && space?.id === this.lastSpace && activeTabId && activeTabId !== this.lastTab) {
-        // A keyboard tab switch or new tab within this space leaves the board; switching spaces keeps it.
-        showMain()
+      const sameSpaceSwitch = isBoardActive && space?.id === this.lastSpace && activeTabId && activeTabId !== this.lastTab
+      if (onBoard && (!isBoardOpen || sameSpaceSwitch)) {
+        this.scheduleLeaveBoard(cx)
         isBoardActive = false
       }
       this.lastSpace = space?.id ?? null
@@ -101,7 +111,7 @@ export class Tabs {
           cx.stop_propagation()
           if (e.click_count === 2) run('tab.rename', { id: tab.id })
         })
-        .on_click(() => { showMain(); run('tab.select', { id: tab.id }) })
+        .on_click(() => selectTab(tab.id))
         .on_mouse_down('middle', (_e, cx) => { cx.stop_propagation(); run('tab.close', { id: tab.id }) })
         .on_mouse_down('right', (_e, cx) => {
           cx.stop_propagation()
@@ -125,7 +135,7 @@ export class Tabs {
       .child(h_flex().id('tab-new').h_full().px(12).flex_none().items_center().border_r(1).border_color(t.border)
         .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tr('New tab'))
         .on_mouse_down('left', stop)
-        .on_click(() => openOverlay(newMenuSpec()))
+        .on_click(() => openOverlay({ mod: 'new-menu', kind: 'popup', width: 250, height: 512 }))
         .child(icon('plus', 13)))
       .child(div().flex_1().h_full())
       .when(showRight, (el) => el.child(sideButton('tabs-show-right', 'panel-right', tr('Show panel'), () => toggle('deck-right')).border_l(1))

@@ -4,7 +4,6 @@ import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { exec, hc, run, knownAgents, notify, shared, setShared, checking } from 'herdr'
 import { MONO, label, mono, note, seg, tile, icon, tr, Field } from './ui.js'
-import { showMain } from './nav.js'
 import { usageEntry } from './data.js'
 import { BUDGET, claudeItems, codexItems, pickRecent, handoffText, agentArgv, modelChoices, est } from './lib/handoff.js'
 import { kfmt } from './lib/format.js'
@@ -136,7 +135,6 @@ export class ContinueCard {
         made = null
       }
       if (!made) run('tab.new', { name, argv, task: text, ...(a.space ? { space: a.space } : {}), ...(a.cwd ? { folder: a.cwd } : {}) })
-      showMain()
       if (stop) await hc(['interrupt', a.address]).catch(() => null)
       if (made) {
         const links = { ...(shared(HANDOFFS) ?? {}) }

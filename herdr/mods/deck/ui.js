@@ -3,14 +3,14 @@ import { div, svg, image } from 'gpui-kit'
 import { h_flex, InputState, TextareaState } from 'gpui-base'
 import { theme, machines, checking, window, run, shared } from 'herdr'
 import { translate } from './lib/i18n.js'
-import { applyAccent, getAccent } from './lib/theme.js'
+import { ACCENT_KEY, applyAccent, getAccent } from './lib/theme.js'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
 /** The language picked in Deck settings (shared, so every part re-renders when it changes). */
 export const lang = () => (shared('deck.lang') === 'zh' ? 'zh' : 'en')
 /** The accent picked in Deck settings (shared, so every part re-renders when it changes). */
-export const accent = () => getAccent(shared('deck.accent'))
+export const accent = () => getAccent(shared(ACCENT_KEY))
 /** English text in the deck's language; `{name}` takes `vars.name`. */
 export const tr = (en, vars) => translate(lang(), en, vars)
 export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
@@ -79,7 +79,7 @@ export function mix(a, b, w) {
 
 /** Theme colors plus the few the design names that a theme doesn't, with Deck's accent pick applied. */
 export function palette() {
-  const t = applyAccent(theme(), shared('deck.accent'))
+  const t = applyAccent(theme(), shared(ACCENT_KEY))
   return {
     ...t,
     fg2: t.ansi7 ?? t.muted,
@@ -160,6 +160,12 @@ export function pill(t, status, text, h = 20) {
     .border_color(c ? c + '5c' : t.line2).bg(c ? c + '1c' : '#00000000').text_color(c ?? t.muted)
     .when(status === 'working', (el) => el.child(dot(t, 'working', 6)))
     .child(String(text).toUpperCase())
+}
+
+/** Blocked prompt callout shared by agent rows and board cards. */
+export function blockedNote(t, text, { size = 11, px = 6 } = {}) {
+  return div().px(px).py(4).rounded(5).border_1().border_color(t.blocked + '40').bg(t.blocked + '14')
+    .font_family(MONO).text_size(size).text_color(t.blocked).truncate().child(text)
 }
 
 /** The program's tile (programs.json), its glyph on top. */

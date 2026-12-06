@@ -2,12 +2,11 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, settings, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, dot, tile, machineTag, statusLabel, STATUS_ORDER, mix, tr } from './ui.js'
+import { palette, MONO, dot, tile, machineTag, blockedNote, statusLabel, STATUS_ORDER, mix, tr } from './ui.js'
 import { agentList } from './data.js'
 import { boardActive, pickAgent, selectedAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
-import { agentTitle, boardColumns, boardLayoutMode } from './lib/board.js'
-import { ago, duration } from './lib/format.js'
+import { agentTitle, agentElapsed, boardColumns, boardLayoutMode } from './lib/board.js'
 
 const statusColor = (t, s) => ({ blocked: t.blocked, working: t.working, done: t.done, idle: t.idle ?? t.dim })[s] ?? t.dim
 
@@ -22,9 +21,8 @@ export class Board {
 
   card(t, a, helpers, space, current, now) {
     const color = statusColor(t, a.status)
-    const since = a.since ?? now
-    const elapsed = a.status === 'working' ? duration(now - since) : ago(since, now)
-    const timeColor = a.status === 'blocked' ? t.blocked : a.status === 'working' ? t.working : a.status === 'done' ? t.done : t.dim
+    const elapsed = agentElapsed(a, now)
+    const timeColor = a.status === 'idle' ? t.dim : color
     const bg = a.status === 'blocked' ? mix(t.panel2, t.blocked, 0.06) : t.panel2
     const border = current ? mix(t.line2, color, 0.48) : t.border
     const title = agentTitle(a)
@@ -41,9 +39,7 @@ export class Board {
           .child(div().flex_none().font_family(MONO).text_size(10.5).font_medium().text_color(t.dim).child(a.address)))
         .child(div().max_h(36).overflow_hidden().text_size(13).line_height('18px').font_medium()
           .text_color(a.status === 'idle' ? t.fg2 : t.foreground).child(title))
-        .when(a.status === 'blocked', (el) => el.child(div().px(7).py(4).rounded(5).border_1()
-          .border_color(t.blocked + '38').bg(t.blocked + '14')
-          .font_family(MONO).text_size(10.5).text_color(t.blocked).truncate().child(tr('Waiting for your answer'))))
+        .when(a.status === 'blocked', (el) => el.child(blockedNote(t, tr('Waiting for your answer'), { size: 10.5, px: 7 })))
         .child(h_flex().pt(2).gap(8).items_center().justify_between().min_w(0)
           .child(h_flex().flex_1().min_w(0).gap(5).items_center()
             .when(Boolean(space), (el) => el.child(spaceMark(space, 14)))

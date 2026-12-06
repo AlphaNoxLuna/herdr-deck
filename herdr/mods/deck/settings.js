@@ -4,8 +4,9 @@ import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { props, closeOverlay, setShared } from 'herdr'
 import { palette, MONO, icon, iconButton, seg, lang, accent, tr } from './ui.js'
+import { pickAccent } from './nav.js'
 import { LANGS } from './lib/i18n.js'
-import { ACCENTS, DEFAULT_ACCENT } from './lib/theme.js'
+import { ACCENTS, DEFAULT_ACCENT, accentLabel } from './lib/theme.js'
 
 /** Opens the dialog (from the left column's footer). */
 export const deckSettingsSpec = () => ({ mod: 'deck', kind: 'dialog', width: 720, height: 460, props: { part: 'settings' } })
@@ -28,24 +29,24 @@ export class DeckSettings {
       .child(div().flex_none().child(control))
   }
 
-  swatch(t, a, current, isZh) {
+  swatch(t, a, current, language) {
     const active = a.id === current.id
-    const name = isZh ? a.zh : a.en
+    const name = accentLabel(a, language)
     return h_flex().id(`ds-accent-${a.id}`).flex_1().min_w(0).h(38).px(10).gap(8).items_center().rounded(8).border_1()
       .border_color(active ? t.accent : t.line2).bg(active ? t.accent + '24' : t.surface)
       .text_size(12).font_medium().text_color(active ? t.foreground : t.fg2).cursor_pointer()
       .when(!active, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .tooltip(`${name} · ${a.hex}${a.isDefault ? ` (${tr('Default')})` : ''}`)
-      .on_click(() => setShared('deck.accent', a.id))
+      .on_click(() => pickAccent(a.id))
       .child(h_flex().size(16).flex_none().items_center().justify_center().rounded_full().bg(a.hex)
-        .when(active, (el) => el.child(icon('check', 10).text_color('#0a0b0d'))))
+        .when(active, (el) => el.child(icon('check', 10).text_color(t.accent_foreground))))
       .child(div().flex_1().min_w(0).truncate().child(name))
   }
 
   appearanceBody(t) {
     const current = accent()
-    const isZh = lang() === 'zh'
-    const label = isZh ? current.zh : current.en
+    const language = lang()
+    const label = accentLabel(current, language)
     return v_flex().w_full()
       .child(div().px(2).pb(8).text_size(13).font_semibold().text_color(t.foreground).child(tr('Appearance')))
       .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.surface)
@@ -56,13 +57,13 @@ export class DeckSettings {
             .child(label)
             .child(div().text_color(t.dim).child(current.isDefault ? tr('Default') : current.hex))))
         .child(v_flex().w_full().px(16).pt(14).pb(16).gap(8).border_t(1).border_color(t.border)
-          .child(h_flex().w_full().gap(8).children(ACCENTS.slice(0, 4).map((a) => this.swatch(t, a, current, isZh))))
-          .child(h_flex().w_full().gap(8).children(ACCENTS.slice(4, 8).map((a) => this.swatch(t, a, current, isZh))))))
+          .child(h_flex().w_full().gap(8).children(ACCENTS.slice(0, 4).map((a) => this.swatch(t, a, current, language))))
+          .child(h_flex().w_full().gap(8).children(ACCENTS.slice(4, 8).map((a) => this.swatch(t, a, current, language))))))
       .child(h_flex().px(2).pt(8).items_center().justify_between()
         .child(div().text_size(12).line_height('17px').text_color(t.muted).child(tr('Saved on this computer.')))
         .when(!current.isDefault, (el) => el.child(div().id('ds-accent-reset').font_family(MONO).text_size(11.5).font_medium()
           .text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.accent))
-          .on_click(() => setShared('deck.accent', DEFAULT_ACCENT))
+          .on_click(() => pickAccent(DEFAULT_ACCENT))
           .child(tr('Reset')))))
   }
 

@@ -2,11 +2,10 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { machines, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
+import { palette, MONO, icon, label, chip, seg, dot, tile, machineTag, machineColor, blockedNote, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
 import { boardOpen, pickAgent, selectedAgent, toggleBoard } from './nav.js'
-import { agentTitle } from './lib/board.js'
-import { ago, duration } from './lib/format.js'
+import { agentTitle, agentElapsed, groupHelpers } from './lib/board.js'
 
 const FILTERS = ['all', 'blocked', 'working', 'idle']
 
@@ -36,8 +35,7 @@ export class Agents {
   row(t, a, { helper = false, showMachine, selected, now, lines = [] }) {
     const ctx = contextOf(a)
     const pct = ctx ? Math.min(100, (ctx.used / ctx.window) * 100) : null
-    const since = a.since ?? now
-    const time = a.status === 'working' ? duration(now - since) : ago(since, now)
+    const time = agentElapsed(a, now)
     const where = helper ? a.address : [a.space_name, a.branch].filter(Boolean).join(' · ')
     return h_flex().id(`agent-${a.address}`).relative().mx(6).px(8).py(7).gap(9).items_start().rounded(7).flex_none()
       .when(helper, (el) => el.pl(8 + 16 * lines.length))
@@ -60,8 +58,7 @@ export class Agents {
           .when(pct !== null, (el) => el.child(div().id(`ctx-${a.address}`).w(38).h(3).flex_none().rounded(2).bg(t.line2).overflow_hidden()
             .tooltip(tr('context {pct}%', { pct: Math.round(pct) }))
             .child(div().h_full().w(`${pct}%`).bg(pct > 75 ? t.warn : t.muted)))))
-        .when(a.status === 'blocked', (el) => el.child(div().mt(3).px(6).py(4).rounded(5).border_1().border_color(t.blocked + '40').bg(t.blocked + '14')
-          .font_family(MONO).text_size(11).text_color(t.blocked).truncate().child(a.helper ? tr('A helper needs you') : tr('Waiting for your answer')))))
+        .when(a.status === 'blocked', (el) => el.child(blockedNote(t, a.helper ? tr('A helper needs you') : tr('Waiting for your answer')).mt(3))))
   }
 
   groupHead(t, k, head, count, folded, cx) {
@@ -78,8 +75,7 @@ export class Agents {
     const all = agentList()
     const sel = selectedAgent()
     const top = all.filter((a) => !a.helper)
-    const kids = new Map()
-    for (const a of all) if (a.parent) kids.set(a.parent, [...(kids.get(a.parent) ?? []), a])
+    const kids = groupHelpers(all)
     const visible = top.filter((a) => this.filter === 'all' || a.status === this.filter)
     const count = (s) => top.filter((a) => a.status === s).length
     const rank = (a) => STATUS_ORDER.indexOf(a.status)

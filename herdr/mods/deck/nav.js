@@ -1,5 +1,6 @@
 // Moving between the deck's parts: layout nodes, the panel's pages, and hand-offs between parts.
 import { layout, run, setShared, shared, focused, panes, agents, spaces } from 'herdr'
+import { ACCENT_KEY, withLayoutAccent } from './lib/theme.js'
 
 export const PANELS = [
   { id: 'files', node: 'deck-files' },
@@ -44,8 +45,11 @@ const BOARD_OPEN = 'deck.board.open'
 /** Whether the pinned Agent board tab is open across spaces. */
 export const boardOpen = () => Boolean(shared(BOARD_OPEN))
 
+/** Whether the center stack node itself currently points to deck-board. */
+export const onBoardStage = () => findNode(layout(), 'deck-stage')?.active === 'deck-board'
+
 /** Whether the center stack is currently showing the Agent board. */
-export const boardActive = () => boardOpen() && findNode(layout(), 'deck-stage')?.active === 'deck-board'
+export const boardActive = () => boardOpen() && onBoardStage()
 
 export function showBoard() {
   if (!boardOpen()) setShared(BOARD_OPEN, true)
@@ -62,6 +66,19 @@ export function toggleBoard() {
   const next = !boardOpen()
   setShared(BOARD_OPEN, next)
   run('layout.select', { stack: 'deck-stage', child: next ? 'deck-board' : 'main' })
+}
+
+/** Focuses a tab in the active space, leaving the Agent board when it is on show. */
+export function selectTab(id) {
+  showMain()
+  run('tab.select', { id })
+}
+
+/** Persists the picked Deck accent and syncs layout dividers and pane focus border. */
+export function pickAccent(id) {
+  setShared(ACCENT_KEY, id)
+  const next = withLayoutAccent(layout(), id)
+  if (next) run('layout.set', { layout: next })
 }
 
 /**

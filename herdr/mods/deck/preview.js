@@ -5,7 +5,7 @@ import { div, image } from 'gpui-kit'
 import { h_flex, v_flex, Editor, EditorState, TextView } from 'gpui-base'
 import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared } from 'herdr'
 import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
-import { showMain } from './nav.js'
+import { selectTab } from './nav.js'
 import { basename, parentDir, relative, fileKind, langOf, bytes, extname } from './lib/format.js'
 
 const MAX_TEXT = 400_000
@@ -183,14 +183,13 @@ const FILE_TABS = 'deck.fileTabs'
 
 /** Shows a file in a tab of the active space: its tab when one is open, else a new one. */
 export function openFileTab(path, on, root) {
-  showMain()
   const space = spaces().find((s) => s.active)
   const tabs = space?.tabs ?? []
   const known = shared(FILE_TABS) ?? {}
   const holds = (tab) => panes().some((p) => p.tab === tab.id && p.mod === 'deck')
   const same = (f) => f && f.path === path && (f.on ?? null) === (on ?? null)
   const open = tabs.find((tb) => holds(tb) && same(known[`${space?.id}\0${tb.name}`]))
-  if (open) return run('tab.select', { id: open.id })
+  if (open) return selectTab(open.id)
   // Another file with this name is open: name the folder too.
   const taken = tabs.some((tb) => tb.name === basename(path) && holds(tb))
   const name = taken ? `${basename(path)} · ${basename(parentDir(path))}` : basename(path)
