@@ -1,11 +1,13 @@
-// New menu popup: Terminal, installed agents only (1-9 / ↑↓ / Enter), New space, and worktrees.
-import { div, svg, image } from 'gpui-kit'
+// New menu popup: Terminal, Browser, configured agents for this machine (1-9 / ↑↓ / Enter), New space, and worktrees.
+import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from 'herdr'
-import { palette, MONO, icon, tr } from './ui.js'
+import { palette, MONO, icon, entryTile, agentEntriesConfig, tr } from './ui.js'
 import { showMain } from './nav.js'
 import { openBrowserTab } from './browser.js'
-import { MENU_WIDTH, MENU_PAD, ROW_H, HEADER_H, STATUS_H, MAX_HEIGHT, installedAgents, newMenuLayout, formatShortcut } from './lib/newmenu.js'
+import { deckSettingsSpec } from './settings.js'
+import { MENU_WIDTH, MENU_PAD, ROW_H, HEADER_H, STATUS_H, MAX_HEIGHT, newMenuLayout, formatShortcut } from './lib/newmenu.js'
+import { enabledMenuAgents } from './lib/entries.js'
 
 // Reuses Herdr's agent cache key so each machine's installed list shows immediately on open.
 const KNOWN = 'new-menu.agents'
@@ -16,17 +18,6 @@ export const newMenuSpec = () => ({ mod: 'deck', kind: 'popup', width: MENU_WIDT
 function shortcut(name) {
   const k = keys().find((b) => b.section === 'global' && b.action === name)
   return formatShortcut(k?.keys, window()?.platform === 'macos')
-}
-
-function agentGlyph(t, a) {
-  if (a.icon) {
-    return a.tint
-      ? svg(a.icon).size(14).flex_none().text_color(t.foreground)
-      : image(a.icon).size(14).flex_none()
-  }
-  return h_flex().size(14).flex_none().items_center().justify_center().rounded(3).bg(t.raised)
-    .font_family(MONO).text_size(9.5).font_bold().text_color(t.accent)
-    .child((a.name ?? '?')[0].toUpperCase())
 }
 
 export class NewMenu {
@@ -49,7 +40,8 @@ export class NewMenu {
         if (this.closed) return
         this.agents = list
         this.failed = false
-        setShared(KNOWN, { ...(shared(KNOWN) ?? {}), [where]: list })
+        const prev = shared(KNOWN)
+        setShared(KNOWN, { ...(prev && typeof prev === 'object' ? prev : {}), [where]: list })
       } catch {
         if (this.closed) return
         this.failed = true
@@ -76,9 +68,10 @@ export class NewMenu {
     action()
   }
 
-  row(t, { id, glyph, label, hint = '', enabled = true, active = false, action }) {
-    return h_flex().id(`nm-${id}`).h(ROW_H).px(9).gap(10).items_center().rounded(6).flex_none()
+  row(t, { id, glyph, label, cmd = '', cmdHi = false, hint = '', enabled = true, active = false, tip = '', action }) {
+    return h_flex().id(`nm-${id}`).h(ROW_H).px(9).gap(9).items_center().rounded(6).flex_none()
       .text_color(enabled ? (active ? t.foreground : t.fg2) : t.dim)
+      .when(Boolean(tip), (el) => el.tooltip(tip))
       .when(!enabled, (el) => el.opacity(0.55))
       .when(enabled, (el) => el.cursor_pointer()
         .bg(active ? t.selected : '#00000000')
@@ -86,6 +79,9 @@ export class NewMenu {
         .on_click(() => this.runAction(action)))
       .child(glyph)
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(label))
+      .when(Boolean(cmd), (el) => el.child(div().max_w(96).truncate().px(5).py(2).rounded(4)
+        .bg(cmdHi ? t.accent + '22' : t.raised)
+        .font_family(MONO).text_size(10).text_color(cmdHi ? t.accent : t.dim).child(cmd)))
       .when(Boolean(hint), (el) => el.child(div().flex_none().font_family(MONO).text_size(10.5).text_color(t.dim).child(hint)))
   }
 
@@ -101,16 +97,20 @@ export class NewMenu {
       mod: 'worktree', kind: 'dialog', width, height,
       props: { space: space?.id, folder, action },
     })
+    const openEntriesConfig = () => this.runAction(() => openOverlay(deckSettingsSpec({ section: 'agents', machine: this.machine })))
 
-    const installed = installedAgents(this.agents)
-    const layout = newMenuLayout({ installedCount: installed.length, loading: this.loading, failed: this.failed })
+    const entries = enabledMenuAgents(this.machine, this.agents, agentEntriesConfig())
+    const layout = newMenuLayout({ installedCount: entries.length, loading: this.loading, failed: this.failed, configurable: true })
 
     const terminalItem = { id: 'terminal', glyph: icon('terminal', 14).text_color(t.muted), label: tr('Terminal'), hint: shortcut('tab.new'), enabled: true, action: startTerminal }
     const browserItem = { id: 'browser', glyph: icon('globe', 14).text_color(t.muted), label: tr('Browser'), hint: space?.machine ?? '', enabled: true, action: startBrowser }
-    const agentItems = installed.map((a, i) => ({
-      id: `agent-${a.key}`,
-      glyph: agentGlyph(t, a),
+    const agentItems = entries.map((a, i) => ({
+      id: `agent-${a.id}`,
+      glyph: entryTile(t, a, 16),
       label: a.name,
+      cmd: a.commandOverridden || a.source === 'custom' ? a.command : '',
+      cmdHi: a.commandOverridden || a.source === 'custom',
+      tip: `${a.name} · $ ${a.command}`,
       hint: i < 9 ? String(i + 1) : '',
       enabled: true,
       action: () => startAgent(a),
@@ -129,14 +129,16 @@ export class NewMenu {
       ? tr('Checking installed agents…')
       : layout.status === 'failed'
         ? tr('Could not check installed agents')
-        : null
+        : layout.status === 'empty'
+          ? tr('No enabled agents on this machine')
+          : null
 
     return v_flex().id('deck-new-menu').min_h(0).w_full().h(layout.height).p(MENU_PAD).bg(t.popover).text_color(t.fg2)
       .track_focus(this.focus)
       .on_key_down((e, cx) => {
         if (e.key === 'escape') return this.dismiss()
         if (!e.modifiers?.control && !e.modifiers?.platform && !e.modifiers?.alt && /^[1-9]$/.test(e.key)) {
-          const agent = installed[Number(e.key) - 1]
+          const agent = entries[Number(e.key) - 1]
           if (agent) this.runAction(() => startAgent(agent))
           return
         }
@@ -150,9 +152,16 @@ export class NewMenu {
       .child(this.row(t, { ...terminalItem, active: terminalItem.id === activeId }))
       .child(this.row(t, { ...browserItem, active: browserItem.id === activeId }))
       .when(layout.showAgents, (el) => el
-        .child(h_flex().h(HEADER_H).px(9).pt(6).pb(2).items_center().flex_none()
-          .font_family(MONO).text_size(10).font_medium().text_color(t.dim).truncate()
-          .child(tr('Start an agent').toUpperCase()))
+        .child(h_flex().h(HEADER_H).pl(9).pr(4).pt(6).pb(2).gap(6).items_center().justify_between().flex_none()
+          .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(10).font_medium().text_color(t.dim)
+            .child((this.machine ? `${tr('Start an agent')} · ${this.machine}` : tr('Start an agent')).toUpperCase()))
+          .child(h_flex().id('nm-configure').h(20).px(6).gap(4).flex_none().items_center().rounded(5)
+            .font_family(MONO).text_size(10).font_medium().text_color(t.muted).cursor_pointer()
+            .hover((s) => s.bg(t.hover).text_color(t.accent))
+            .tooltip(tr('Configure agent entries for this machine'))
+            .on_click(() => openEntriesConfig())
+            .child(icon('sliders', 10))
+            .child(tr('Configure'))))
         .child(v_flex().id('newmenu-agents').flex_1().min_h(0).overflow_y_scrollbar()
           .children(agentItems.map((it) => this.row(t, { ...it, active: it.id === activeId })))
           .when(Boolean(statusText), (list) => list.child(h_flex().h(STATUS_H).px(9).items_center().flex_none()

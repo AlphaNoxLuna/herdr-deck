@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, settings, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, dot, tile, machineTag, blockedNote, statusLabel, STATUS_ORDER, mix, tr } from './ui.js'
+import { palette, MONO, dot, tile, programFor, machineTag, blockedNote, statusLabel, STATUS_ORDER, mix, tr } from './ui.js'
 import { agentList } from './data.js'
 import { boardActive, pickAgent, selectedAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
@@ -25,6 +25,7 @@ export class Board {
     const timeColor = a.status === 'idle' ? t.dim : color
     const bg = a.status === 'blocked' ? mix(t.panel2, t.blocked, 0.06) : t.panel2
     const border = current ? mix(t.line2, color, 0.48) : t.border
+    const prog = programFor(a.machine, a.program, a.app)
     const title = agentTitle(a)
     const stripe = color + (a.status === 'idle' ? '99' : 'e6')
     return div().id(`board-card-${a.address}`).w_full().flex_none().rounded(8).overflow_hidden()
@@ -36,8 +37,8 @@ export class Board {
         .hover((s) => s.border_color(color))
         .px(11).py(10).gap(8)
         .child(h_flex().gap(6).items_center().min_w(0)
-          .child(tile(t, a.program, 16))
-          .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(a.program?.name ?? a.address))
+          .child(tile(t, prog, 16))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(prog?.name ?? a.address))
           .child(machineTag(t, a.machine)))
         .child(div().max_h(36).overflow_hidden().text_size(13).line_height('18px').font_medium()
           .text_color(a.status === 'idle' ? t.fg2 : t.foreground).child(title))

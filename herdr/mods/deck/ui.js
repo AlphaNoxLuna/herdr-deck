@@ -4,6 +4,7 @@ import { h_flex, InputState, TextareaState } from 'gpui-base'
 import { theme, machines, checking, window, run, shared } from 'herdr'
 import { translate } from './lib/i18n.js'
 import { ACCENT_KEY, applyAccent, getAccent } from './lib/theme.js'
+import { AGENT_ENTRIES_KEY, contrastFg, resolveRunningProgram } from './lib/entries.js'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
@@ -11,6 +12,13 @@ export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size
 export const lang = () => (shared('deck.lang') === 'zh' ? 'zh' : 'en')
 /** The accent picked in Deck settings (shared, so every part re-renders when it changes). */
 export const accent = () => getAccent(shared(ACCENT_KEY))
+/** Per-machine agent entry overrides and custom entries (shared across every part). */
+export const agentEntriesConfig = () => {
+  const v = shared(AGENT_ENTRIES_KEY)
+  return v && typeof v === 'object' ? v : {}
+}
+/** Live program enriched with any per-machine display name / icon override. */
+export const programFor = (machine, program, app) => resolveRunningProgram(machine, program, app, agentEntriesConfig())
 /** English text in the deck's language; `{name}` takes `vars.name`. */
 export const tr = (en, vars) => translate(lang(), en, vars)
 export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
@@ -170,8 +178,36 @@ export function blockedNote(t, text, { size = 11, px = 6 } = {}) {
     .font_family(MONO).text_size(size).text_color(t.blocked).truncate().child(text)
 }
 
+/** Renders a custom AgentIconSpec ({ kind: 'preset' | 'text' | 'image', color, ... }) inside a rounded tile. */
+export function iconSpecTile(t, spec, size = 18, tip = '') {
+  const bg = spec?.color ?? t.raised
+  const fg = contrastFg(bg)
+  const radius = Math.max(4, Math.round(size * 0.28))
+  let glyph
+  if (spec?.kind === 'image' && spec.path) {
+    glyph = image(spec.path).size(Math.round(size * 0.78))
+  } else if (spec?.kind === 'text') {
+    const text = String(spec.text ?? '?').trim() || '?'
+    const len = [...text].length
+    glyph = div().font_family(MONO).text_size(Math.round(size * (len > 1 ? 0.44 : 0.56))).font_bold().text_color(fg).child(text)
+  } else {
+    const preset = spec?.preset || 'terminal'
+    glyph = svg(`mods/deck/icons/agent-${preset}.svg`).size(Math.round(size * 0.66)).flex_none().text_color(fg)
+  }
+  return h_flex().size(size).flex_none().items_center().justify_center().rounded(radius).bg(bg).overflow_hidden()
+    .when(Boolean(tip), (el) => el.tooltip(tip))
+    .child(glyph)
+}
+
+/** Draws a configured agent entry's tile (custom iconSpec when set, else Herdr's shipped program icon). */
+export function entryTile(t, entry, size = 18) {
+  if (entry?.iconSpec) return iconSpecTile(t, entry.iconSpec, size, entry.name)
+  return tile(t, entry, size)
+}
+
 /** The program's tile (programs.json), its glyph on top. */
 export function tile(t, program, size = 18) {
+  if (program?.iconSpec) return iconSpecTile(t, program.iconSpec, size, program.name)
   const bg = program?.tile ?? t.raised
   const glyph = program?.icon
     ? program.tint ? svg(program.icon).size(size * 0.66).text_color(program.color ?? t.foreground) : image(program.icon).size(size * 0.66)

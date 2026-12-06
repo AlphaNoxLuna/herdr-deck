@@ -3,8 +3,9 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeTextFile } from 'herdr'
-import { MONO, label, mono, note, seg, tile, icon, tr, Field } from './ui.js'
+import { MONO, label, mono, note, seg, tile, entryTile, programFor, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
+import { enabledMenuAgents } from './lib/entries.js'
 import {
   BUDGET, SPILL_BYTES, claudeItems, codexItems, antigravityItems, terminalFallbackItems,
   parseAntigravityModels, pickRecent, handoffText, handoffSpillText, utf8Bytes, agentLaunch, modelChoices, est,
@@ -59,18 +60,24 @@ export class ContinueCard {
     this.s = null
   }
 
-  /** Herdr's agents installed on that machine, asked once. */
+  /** Configured & enabled agents on that machine (knownAgents merged with Deck settings overrides). */
   agentsOn(machine, cx) {
     const k = machine ?? ''
     if (!(k in this.known) && !checking()) {
-      this.known[k] = 'loading'
-      cx.spawn(async (cx) => {
-        const list = await knownAgents({ on: machine }).catch(() => [])
-        this.known[k] = list.filter((p) => p.installed && p.key !== 'shell')
-        cx.notify()
-      })
+      const cached = shared('new-menu.agents')?.[k]
+      if (Array.isArray(cached)) {
+        this.known[k] = cached
+      } else {
+        this.known[k] = 'loading'
+        cx.spawn(async (cx) => {
+          const list = await knownAgents({ on: machine }).catch(() => [])
+          this.known[k] = list
+          cx.notify()
+        })
+      }
     }
-    return Array.isArray(this.known[k]) ? this.known[k] : []
+    const raw = Array.isArray(this.known[k]) ? this.known[k] : []
+    return enabledMenuAgents(machine, raw, agentEntriesConfig())
   }
 
   /** Models available in Antigravity on that machine (`agy models`), asked once. */
@@ -96,7 +103,7 @@ export class ContinueCard {
   }
 
   pick(a, target, cx) {
-    if (this.s?.address === a.address && this.s.target.key === target.key) {
+    if (this.s?.address === a.address && this.s.target.id === target.id) {
       this.reset()
       return cx.notify()
     }
@@ -104,10 +111,11 @@ export class ContinueCard {
     const message = new Field(null, { area: true, rows: 3 })
     message.set_value(this.defaultMessage(a))
     const current = usageEntry(a)?.summary?.model ?? null
-    const agList = target.key === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
+    const proto = target.protocol ?? target.key
+    const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
     this.s = {
       address: a.address, target,
-      model: target.key === a.kind && current && modelChoices(target.key, current, agList.ids).includes(current) ? current : '',
+      model: proto === a.kind && current && modelChoices(proto, current, agList.ids).includes(current) ? current : '',
       modelOpen: false,
       items: [], on: new Set(), message, stop: busy(a), preview: false, loading: true, error: null, fallback: false,
     }
@@ -181,7 +189,7 @@ export class ContinueCard {
           }, tr)
         }
       }
-      const launch = agentLaunch(target.run, target.key, model, launchText)
+      const launch = agentLaunch(target.run, target.protocol ?? target.key, model, launchText)
       // `herdr-app do` answers with the new terminal, so the two agents can link to each other.
       const args = ['do', 'tab.new', '--name', name, '--argv', JSON.stringify(launch.argv)]
       if (launch.task) args.push('--task', launch.task)
@@ -225,11 +233,14 @@ export class ContinueCard {
       .child(note(t, tr('Start a new agent in this folder with this conversation as its context. Good when the context is nearly full or another model suits the next step.')))
       .when(Boolean(link?.to), (el) => el.child(mono(t, tr('Already continued in {address} · {program}', { address: link.to, program: link.toName ?? '' }), 11, t.muted)))
       .child(h_flex().flex_wrap().gap(6)
-        .children(targets.map((p) => h_flex().id(`hand-${p.key}`).h(34).px(10).gap(8).min_w(150).flex_1().items_center().rounded(7).border_1()
-          .border_color(s?.target.key === p.key ? t.accent : t.line2).bg(s?.target.key === p.key ? t.accent + '24' : '#00000000')
-          .text_size(12.5).text_color(s?.target.key === p.key ? t.foreground : t.fg2).cursor_pointer().hover((st) => st.bg(t.hover))
+        .children(targets.map((p) => h_flex().id(`hand-${p.id}`).h(34).px(10).gap(8).min_w(150).flex_1().items_center().rounded(7).border_1()
+          .border_color(s?.target.id === p.id ? t.accent : t.line2).bg(s?.target.id === p.id ? t.accent + '24' : '#00000000')
+          .text_size(12.5).text_color(s?.target.id === p.id ? t.foreground : t.fg2).cursor_pointer().hover((st) => st.bg(t.hover))
+          .tooltip(`${p.name} · $ ${p.command}`)
           .on_click((_e, cx) => this.pick(a, p, cx))
-          .child(tile(t, p, 16)).child(div().min_w(0).truncate().child(p.name))))
+          .child(entryTile(t, p, 16))
+          .child(div().flex_1().min_w(0).truncate().child(p.name))
+          .when(p.commandOverridden || p.source === 'custom', (el) => el.child(mono(t, p.command, 10)))))
         .when(!targets.length, (el) => el.child(mono(t, this.known[a.machine ?? ''] === 'loading' ? tr('Looking for agents on this machine…') : tr('No agent program found on this machine.'), 11))))
     if (s) body.children(this.setup(t, a, s, cx))
     return { n, title: tr('Continue in another agent'), body }
@@ -240,16 +251,17 @@ export class ContinueCard {
     const tokens = picked.reduce((n, i) => n + i.tokens, 0) + est(s.message.value())
     const over = tokens > BUDGET
     const sec = () => v_flex().gap(8).pt(12).border_t(1).border_color(t.border)
-    const agList = s.target.key === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
-    const models = modelChoices(s.target.key, s.model || null, agList.ids)
+    const proto = s.target.protocol ?? s.target.key
+    const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
+    const models = modelChoices(proto, s.model || null, agList.ids)
     const modelLabel = (m) => (!m ? tr('default') : (agList.labels.get(m) ?? m))
     const shown = s.items.slice(-SHOWN).reverse()
     const active = busy(a)
     return [
       sec()
         .child(h_flex().gap(7).items_center().font_family(MONO).text_size(11.5).text_color(t.fg2)
-          .child(tile(t, a.program, 14)).child(a.address).child(div().text_color(t.dim).child('→'))
-          .child(tile(t, s.target, 14)).child(s.target.key === a.kind ? tr('fresh session') : tr('new tab'))
+          .child(tile(t, programFor(a.machine, a.program, a.app), 14)).child(a.address).child(div().text_color(t.dim).child('→'))
+          .child(entryTile(t, s.target, 14)).child(proto === a.kind ? tr('fresh session') : tr('new tab'))
           .child(div().flex_1())
           .when(models.length > 1 && models.length <= 4, (el) => el.child(seg(t, 'hand-model', models.map((m) => ({ value: m, label: modelLabel(m) })), s.model,
             (v, cx) => { s.model = v; cx.notify() }, { h: 22, size: 10 })))

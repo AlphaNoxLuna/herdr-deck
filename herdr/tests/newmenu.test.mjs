@@ -57,6 +57,14 @@ test('newMenuLayout shows checking or failed status only when no installed agent
   assert.equal(cachedButFailed.height, base + HEADER_H + 2 * ROW_H)
 })
 
+test('newMenuLayout keeps the agent section visible with an empty status when configurable is true', () => {
+  const base = MENU_PAD * 2 + ROW_H * 2 + SEP_H + ROW_H * 3
+  const empty = newMenuLayout({ installedCount: 0, loading: false, failed: false, configurable: true })
+  assert.equal(empty.showAgents, true)
+  assert.equal(empty.status, 'empty')
+  assert.equal(empty.height, base + HEADER_H + STATUS_H)
+})
+
 test('formatShortcut formats macOS and non-macOS bindings', () => {
   assert.equal(formatShortcut('cmd-t', true), '⌘T')
   assert.equal(formatShortcut('cmd-n', true), '⌘N')

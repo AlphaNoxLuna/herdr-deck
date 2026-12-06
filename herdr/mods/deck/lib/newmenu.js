@@ -1,6 +1,6 @@
 // Pure helpers for Deck's New menu: installed-agent filtering, popup sizing and shortcut labels.
 
-export const MENU_WIDTH = 256
+export const MENU_WIDTH = 286
 export const MENU_PAD = 6
 export const ROW_H = 30
 export const HEADER_H = 26
@@ -19,9 +19,9 @@ export function installedAgents(agents) {
  * height of the popup content. When checking finishes with zero installed agents, the section is
  * hidden completely so no empty header or uninstalled placeholder appears.
  */
-export function newMenuLayout({ installedCount = 0, loading = false, failed = false } = {}) {
+export function newMenuLayout({ installedCount = 0, loading = false, failed = false, configurable = false } = {}) {
   const count = Math.max(0, installedCount)
-  const status = count > 0 ? null : loading ? 'checking' : failed ? 'failed' : null
+  const status = count > 0 ? null : loading ? 'checking' : failed ? 'failed' : configurable ? 'empty' : null
   const showAgents = count > 0 || status !== null
   // Padding + Terminal & Browser rows + separator + 3 bottom rows (New space, New worktree, Open worktree).
   let height = MENU_PAD * 2 + ROW_H * 2 + SEP_H + ROW_H * 3

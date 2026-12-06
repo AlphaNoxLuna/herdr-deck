@@ -1,5 +1,5 @@
 // Deck settings: a dialog laid out like Herdr's Settings (sections on the left, grouped rows on
-// the right). Sections: Appearance (accent color) and Language.
+// the right). Sections: Appearance (accent color), Agent entries (per machine), and Language.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { props, closeOverlay, setShared } from 'herdr'
@@ -7,16 +7,28 @@ import { palette, MONO, icon, iconButton, seg, lang, accent, tr } from './ui.js'
 import { pickAccent } from './nav.js'
 import { LANGS } from './lib/i18n.js'
 import { ACCENTS, DEFAULT_ACCENT, accentLabel } from './lib/theme.js'
+import { AgentEntriesSection } from './entries.js'
 
-/** Opens the dialog (from the left column's footer). */
-export const deckSettingsSpec = () => ({ mod: 'deck', kind: 'dialog', width: 720, height: 460, props: { part: 'settings' } })
+/** Opens the dialog (from the left column's footer, or from NewMenu's Configure button). */
+export const deckSettingsSpec = ({ section = 'appearance', machine = null } = {}) => ({
+  mod: 'deck',
+  kind: /** @type {'dialog'} */ ('dialog'),
+  width: 820,
+  height: 580,
+  props: { part: 'settings', section, machine },
+})
 
 export class DeckSettings {
-  constructor() {
-    this.section = 'appearance'
+  constructor(_cx, p = {}) {
+    this.section = p.section === 'agents' || p.section === 'language' ? p.section : 'appearance'
+    this.entries = new AgentEntriesSection(p.machine ?? null)
   }
 
-  /** The close button. (close() would be the teardown hook main.js calls once the overlay is gone.) */
+  close() {
+    this.entries.close()
+  }
+
+  /** The close button. */
   dismiss() {
     closeOverlay(props().overlay)
   }
@@ -77,7 +89,7 @@ export class DeckSettings {
         .child(tr('Herdr’s own menus and dialogs follow Herdr, not this setting.')))
   }
 
-  render() {
+  render(cx) {
     const t = palette()
     const navItem = (id, glyph, title) => {
       const on = this.section === id
@@ -90,10 +102,16 @@ export class DeckSettings {
     const nav = v_flex().w(190).flex_none().h_full().p(10).gap(2).border_r(1).border_color(t.border).bg(t.panel2)
       .child(div().px(10).pt(6).pb(12).text_size(16).font_semibold().text_color(t.foreground).child(tr('Deck settings')))
       .child(navItem('appearance', 'palette', tr('Appearance')))
+      .child(navItem('agents', 'cpu', tr('Agent entries')))
       .child(navItem('language', 'globe', tr('Language')))
-    const body = v_flex().flex_1().min_w(0).h_full().px(24).py(22).relative()
+    const content = this.section === 'appearance'
+      ? this.appearanceBody(t)
+      : this.section === 'agents'
+        ? this.entries.render(t, cx)
+        : this.languageBody(t)
+    const body = div().flex_1().min_w(0).h_full().relative()
+      .child(v_flex().id('ds-body-scroll').size_full().min_h(0).px(24).py(22).overflow_y_scrollbar().child(content))
       .child(div().absolute().top(10).right(10).child(iconButton(t, 'ds-close', 'x', tr('Close (Esc)'), () => this.dismiss())))
-      .child(this.section === 'appearance' ? this.appearanceBody(t) : this.languageBody(t))
     return h_flex().id('deck-settings').size_full().min_h(0).bg(t.popover).text_color(t.foreground).child(nav).child(body)
   }
 }

@@ -271,11 +271,14 @@ export function utf8Bytes(text) {
   return unescape(encodeURIComponent(String(text ?? ''))).length
 }
 
+const canonKey = (key) => (key === 'agy' ? 'antigravity' : key)
+
 /** Model choices for a program: '' is its own default. */
 export function modelChoices(key, current, dynamic = []) {
-  if (key === 'claude') return ['', 'opus', 'sonnet', 'haiku']
-  if (key === 'codex') return current ? ['', current] : ['']
-  if (key === 'antigravity') {
+  const k = canonKey(key)
+  if (k === 'claude') return ['', 'opus', 'sonnet', 'haiku']
+  if (k === 'codex') return current ? ['', current] : ['']
+  if (k === 'antigravity') {
     const list = dynamic.length ? dynamic : ANTIGRAVITY_DEFAULT_MODELS
     const out = ['']
     const add = (m) => { if (m && !out.includes(m)) out.push(m) }
@@ -288,11 +291,12 @@ export function modelChoices(key, current, dynamic = []) {
 
 /** The command that starts the program (from Herdr's agent table), with the model flag it takes. */
 export function agentArgv(run, key, model) {
+  const k = canonKey(key)
   const argv = [...(run ?? [key])]
   if (!model) return argv
-  if (key === 'claude') return [...argv, '--model', model]
-  if (key === 'codex') return [...argv, '-m', model]
-  if (key === 'antigravity') return [...argv, '--model', model]
+  if (k === 'claude') return [...argv, '--model', model]
+  if (k === 'codex') return [...argv, '-m', model]
+  if (k === 'antigravity') return [...argv, '--model', model]
   return argv
 }
 
@@ -302,9 +306,10 @@ export function agentArgv(run, key, model) {
  * - Programs that accept a positional prompt (`claude`, `codex`) keep using Herdr's `task`.
  */
 export function agentLaunch(run, key, model, task) {
-  const argv = agentArgv(run, key, model)
+  const k = canonKey(key)
+  const argv = agentArgv(run, k, model)
   if (!task) return { argv, task: null }
-  if (key === 'antigravity' || key === 'gemini' || key === 'copilot') return { argv: [...argv, '-i', task], task: null }
-  if (key === 'opencode') return { argv: [...argv, '--prompt', task], task: null }
+  if (k === 'antigravity' || k === 'gemini' || k === 'copilot') return { argv: [...argv, '-i', task], task: null }
+  if (k === 'opencode') return { argv: [...argv, '--prompt', task], task: null }
   return { argv, task }
 }

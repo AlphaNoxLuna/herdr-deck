@@ -164,3 +164,19 @@ test('parseAntigravityModels, terminalFallbackItems and handoffSpillText handle 
   assert.match(spill, /\/tmp\/h\.md/)
   assert.match(spill, /Go on$/)
 })
+
+test('agentLaunch and modelChoices support overridden commands and protocol aliases', () => {
+  assert.deepEqual(
+    agentLaunch(['tclaude', '--profile', 'work'], 'claude', 'opus', 'Continue'),
+    { argv: ['tclaude', '--profile', 'work', '--model', 'opus'], task: 'Continue' },
+  )
+  assert.deepEqual(
+    agentLaunch(['my-agy'], 'agy', 'gemini-4', 'Continue'),
+    { argv: ['my-agy', '--model', 'gemini-4', '-i', 'Continue'], task: null },
+  )
+  assert.deepEqual(
+    agentLaunch(['aider', '--architect'], 'generic', '', 'Continue'),
+    { argv: ['aider', '--architect'], task: 'Continue' },
+  )
+  assert.ok(modelChoices('agy', null, ['gemini-4']).includes('gemini-4'))
+})

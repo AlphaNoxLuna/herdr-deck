@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { panes, props, run, home, spaces, window, shared } from 'herdr'
-import { palette, MONO, icon, iconButton, tile, machineTag, pill, statusLabel, tr } from './ui.js'
+import { palette, MONO, icon, iconButton, tile, programFor, machineTag, pill, statusLabel, tr } from './ui.js'
 import { agentList, contextOf, rev } from './data.js'
 import { kfmt, machineOf, tildify, duration, num } from './lib/format.js'
 import { BROWSER_TABS, browserTabKey } from './browser.js'
@@ -32,7 +32,8 @@ export class PaneHead {
     const modTab = modOwner?.tabs?.find((tb) => tb.id === p.tab) ?? null
     const browserMeta = modTab ? shared(BROWSER_TABS)?.[browserTabKey(modOwner.id, modTab.name)] : null
     const shownMachine = machine ?? browserMeta?.on ?? null
-    const name = p.name || modTab?.name || (p.program?.agent || p.program?.shell ? p.program.name : null) || p.title || p.program?.name || tr('terminal')
+    const prog = programFor(shownMachine, p.program, p.app)
+    const name = p.name || modTab?.name || (prog?.agent || prog?.shell ? prog.name : null) || p.title || prog?.name || tr('terminal')
     const where = p.cwd ? (machine ? p.cwd : tildify(p.cwd, home())) : ''
     const st = p.status
     const ink = p.focused ? t.foreground : t.muted
@@ -40,7 +41,7 @@ export class PaneHead {
       .font_family(MONO).text_size(11.5).text_color(t.muted).overflow_hidden()
       .on_hover((over, cx) => { this.hovered = over; cx.notify() })
       .on_click(() => run('pane.focus', { pane: id }))
-      .child(p.mod ? icon(browserMeta ? 'globe' : 'file', 14).text_color(t.muted) : tile(t, p.program, 16))
+      .child(p.mod ? icon(browserMeta ? 'globe' : 'file', 14).text_color(t.muted) : tile(t, prog, 16))
       .child(div().flex_none().max_w(200).truncate().font_medium().text_color(ink).child(name))
       .when(Boolean(shownMachine), (el) => el.child(machineTag(t, shownMachine)))
       .child(div().min_w(0).truncate().text_color(t.dim).child(where))
