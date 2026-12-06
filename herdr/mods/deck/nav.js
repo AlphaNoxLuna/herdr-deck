@@ -66,7 +66,7 @@ export function here() {
   return { space: space?.id ?? null, on: space?.machine ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null }
 }
 
-/** The folder picked in Files for a space (Git follows it too), or null: the terminal's folder. */
+/** The folder picked in Files for a space, or null: the terminal's folder. Git always shows the terminal's. */
 export const pickedRoot = (space) => (space && shared('deck.files.roots')?.[space]) || null
 
 export function pickRoot(space, path) {

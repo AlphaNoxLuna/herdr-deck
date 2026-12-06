@@ -14,6 +14,7 @@ import { insertIntoTerminal, requestFile } from './nav.js'
  *   { file: path, on }                 show a file in the Files page
  *   { reveal: path, on }               Finder / the file manager (this machine only)
  *   { open: path }                     the system's default app (this machine only)
+ * An item with `check` (true or false) is a toggle: a check mark shows when it's on.
  */
 async function perform(action, cx) {
   if ('copy' in action) {
@@ -61,6 +62,7 @@ export class Menu {
         .bg(k ? t.accent : '#00000000').text_color(k ? t.accent_foreground : t.fg2)
         .hover((s) => s.bg(t.accent).text_color(t.accent_foreground))
         .on_click((_e, cx) => this.pick(item, cx))
+        .when('check' in item, (el) => el.child(div().w(14).flex_none().when(Boolean(item.check), (el) => el.child(icon('check', 14)))))
         .when(Boolean(item.icon), (el) => el.child(icon(item.icon, 14).opacity(0.85)))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(item.label))
         .when(Boolean(item.shortcut), (el) => el.child(div().font_family(MONO).text_size(10.5).opacity(0.6).child(item.shortcut)))

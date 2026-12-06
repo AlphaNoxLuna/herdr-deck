@@ -2,6 +2,11 @@
 
 export const LOG_FORMAT = '%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e'
 
+/** The history's `git log`: every ref, or HEAD only (`branch`); `firstParent` collapses merges. */
+export function logArgs({ firstParent = false, branch = false } = {}, limit) {
+  return ['log', branch ? 'HEAD' : '--all', ...(firstParent ? ['--first-parent'] : []), '--date-order', `-n${limit}`, '--decorate=full', `--format=${LOG_FORMAT}`]
+}
+
 export function parseStatusZ(out) {
   const tokens = String(out).split('\0')
   const files = []

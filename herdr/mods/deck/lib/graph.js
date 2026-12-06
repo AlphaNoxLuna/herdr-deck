@@ -7,8 +7,9 @@ export const WIP = -1
  * @param commits newest first, each { hash, parents }
  * @param head the HEAD commit, for the uncommitted-changes lane
  * @param wip whether to reserve a dashed lane from "uncommitted changes" down to HEAD
+ * @param firstParent follow first parents only (`git log --first-parent`): merges draw no edge to what they merged
  */
-export function layoutGraph(commits, head, wip) {
+export function layoutGraph(commits, head, wip, { firstParent = false } = {}) {
   const lanes = []
   const colors = []
   let seq = 0
@@ -37,7 +38,7 @@ export function layoutGraph(commits, head, wip) {
     else {
       lanes[col] = c.parents[0]
       parentCols.push(col)
-      for (const p of c.parents.slice(1)) {
+      for (const p of firstParent ? [] : c.parents.slice(1)) {
         let k = lanes.indexOf(p)
         if (k === -1) {
           k = lanes.findIndex((x, i) => x === null && i !== col)

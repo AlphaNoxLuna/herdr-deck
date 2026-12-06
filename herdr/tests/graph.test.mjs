@@ -36,3 +36,11 @@ test('uncommitted changes reserve a dashed lane above HEAD', () => {
   assert.equal(rows[0].beforeColors[0], WIP)
   assert.notEqual(rows[0].color, WIP)
 })
+
+test('first parent only: a merge keeps one lane and draws no edge to the merged side', () => {
+  // m merges x into b, but only b's line is listed (git log --first-parent).
+  const { rows, lanes } = layoutGraph([c('m', 'b', 'x'), c('b', 'a'), c('a')], 'm', false, { firstParent: true })
+  assert.deepEqual(rows.map((r) => r.col), [0, 0, 0])
+  assert.deepEqual(rows[0].parentCols, [0])
+  assert.equal(lanes, 1)
+})
