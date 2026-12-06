@@ -3,7 +3,7 @@ import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
-import { boardActive, boardOpen, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, toggle } from './nav.js'
+import { boardActive, boardOpen, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
 import { newMenuSpec } from './newmenu.js'
 import { BROWSER_TABS, browserTabKey, openBrowserTab } from './browser.js'
 
@@ -42,6 +42,8 @@ export class Tabs {
     this.lastTab = null
     this.leavingBoard = false
     if (checking()) return
+    // Keep layout-level colors (cursor, selection, dividers, focus border) aligned with saved accent after reloads/reinstalls.
+    cx.spawn(async () => syncLayoutAccent())
     // Palette entries and key bindings ("deck:files") arrive here: this strip is always shown.
     cx.spawn(async (cx) => {
       for (;;) {
