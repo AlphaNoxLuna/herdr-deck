@@ -140,5 +140,57 @@ test('accounts read identities and limits per config folder but never secrets', 
 
 test('a machine with neither agent reports empty accounts', () => {
   const a = parseAccountOutput(run(home(), ACCOUNT_SH, ['']))
-  assert.deepEqual(a, { claude: { '': { account: null, heartbeat: null, apiKey: false } }, codex: null })
+  assert.deepEqual(a, { claude: { '': { account: null, heartbeat: null, apiKey: false } }, codex: null, antigravity: null })
+})
+
+test('antigravity finds its transcript, title and per-session heartbeat', () => {
+  const h = home()
+  const cid = '11111111-2222-3333-4444-555555555555'
+  put(join(h, '.gemini/antigravity-cli/cache/last_conversations.json'), JSON.stringify({ '/r/app': cid }))
+  put(join(h, `.gemini/antigravity-cli/annotations/${cid}.pbtxt`), 'title:"Fix deck panels"')
+  put(join(h, `.gemini/antigravity-cli/brain/${cid}/.system_generated/logs/transcript.jsonl`), '{"type":"USER_INPUT"}\n')
+  put(join(h, `.gemini/antigravity-cli/deck-heartbeats/${cid}.json`), JSON.stringify({
+    conversation_id: cid,
+    context_window: { context_window_size: 1048576 },
+    cost: { total_usd: 0.35 },
+  }))
+  const r = parseUsageOutput(run(h, USAGE_SH, ['antigravity', '/r/app', '', '', ECHO]))
+  assert.equal(r.file, join(h, `.gemini/antigravity-cli/brain/${cid}/.system_generated/logs/transcript.jsonl`))
+  assert.equal(r.name, 'Fix deck panels')
+  assert.equal(r.heartbeat.contextWindow, 1048576)
+  assert.equal(r.heartbeat.cost, 0.35)
+})
+
+test('antigravity reports a fresh session when transcript does not exist yet', () => {
+  const h = home()
+  const cid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  put(join(h, '.gemini/antigravity-cli/cache/last_conversations.json'), JSON.stringify({ '/r/new': cid }))
+  const r = parseUsageOutput(run(h, USAGE_SH, ['antigravity', '/r/new', '', '', ECHO]))
+  assert.equal(r.file, null)
+  assert.equal(r.fresh, true)
+})
+
+test('antigravity accounts read statusLine heartbeat and cli.log email fallback without leaking secrets', () => {
+  const h = home()
+  put(join(h, '.gemini/antigravity-cli/settings.json'), JSON.stringify({ model: 'Gemini 4 Neon (XHigh)', apiKey: 'sk-secret' }))
+  put(join(h, '.gemini/antigravity-cli/deck-heartbeat.json'), JSON.stringify({
+    email: 'me@example.com',
+    plan_tier: 'Google AI Pro',
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.5, reset_time: '2026-12-06T18:00:00Z' },
+      '3p-weekly': { remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+    },
+  }))
+  const out = run(h, ACCOUNT_SH, [''])
+  assert.doesNotMatch(out, /secret/)
+  const a = parseAccountOutput(out)
+  assert.equal(a.antigravity.heartbeat.email, 'me@example.com')
+  assert.equal(a.antigravity.heartbeat.planTier, 'Google AI Pro')
+  assert.equal(a.antigravity.heartbeat.windows.length, 2)
+
+  const h2 = home()
+  put(join(h2, '.gemini/antigravity-cli/log/cli-20261206.log'), 'I1206 applyAuthResult: email=fallback@example.com, authMethod=consumer, quotaProject=\n')
+  const a2 = parseAccountOutput(run(h2, ACCOUNT_SH, ['']))
+  assert.equal(a2.antigravity.email, 'fallback@example.com')
+  assert.equal(a2.antigravity.authMethod, 'consumer')
 })

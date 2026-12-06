@@ -1,15 +1,17 @@
 // Shell run on the machine that holds an agent's logs (`exec("sh", ["-c", SCRIPT, "deck", ...args], { on })`),
 // so only a summary travels. POSIX sh, sed, grep and awk: macOS and Linux alike.
-import { parseHeartbeat } from './usage.js'
+import { parseHeartbeat, parseAntigravityHeartbeat } from './usage.js'
 
 /**
- * args: kind (claude | codex), cwd, pid (the agent's process, may be ""), size last read ("" for none), awk program.
+ * args: kind (claude | codex | antigravity), cwd, pid (the agent's process, may be ""), size last read ("" for none), awk program.
  * Claude first prints `C\t<config folder>`: CLAUDE_CONFIG_DIR from the agent's process or a descendant
  * (a wrapper's child: only that variable is read), else ~/.claude.
+ * Antigravity may first print `H\t<mtime_sec>\t<json>` when a per-conversation statusLine heartbeat exists.
  * Then `F\t<size>\t<session name>\t<file>`, and `SAME` when the file is the size given, else the awk output;
  * or `N` for a session too fresh to have a transcript.
  * Claude: the process's <config>/sessions/<pid>.json, else the newest one for the folder, names the transcript;
  * else the folder's newest transcript. Codex: the newest rollout whose session started in the folder.
+ * Antigravity: the process's open presence/<id>.lock FD names the conversation, else cache/last_conversations.json.
  */
 export const USAGE_SH = String.raw`kind=$1 cwd=$2 pid=$3 last=$4 prog=$5
 f= name=
@@ -62,6 +64,65 @@ if [ "$kind" = claude ]; then
       [ -n "$m" ] && [ $(( $(date +%s) - m )) -gt $(( age + 5 )) ] && { echo N; exit 0; }
     fi
   fi
+elif [ "$kind" = antigravity ]; then
+  ag="$HOME/.gemini/antigravity-cli"
+  cid= by_pid=
+  q=$pid i=0
+  while [ -n "$q" ] && [ -z "$cid" ] && [ "$i" -lt 4 ]; do
+    next=
+    for p in $q; do
+      if [ -d "/proc/$p/fd" ]; then
+        cid=$(ls -l "/proc/$p/fd" 2>/dev/null | sed -n 's|.*/presence/\([^/ ]*\)\.lock$|\1|p' | head -n 1)
+      else
+        cid=$(lsof -n -P -Fn -p "$p" 2>/dev/null | sed -n 's|^n.*/presence/\([^/]*\)\.lock$|\1|p' | head -n 1)
+      fi
+      if [ -n "$cid" ]; then by_pid=1; break; fi
+      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
+    done
+    q=$(printf %s "$next" | tr -s ' ')
+    [ "$q" = " " ] && q=
+    i=$((i+1))
+  done
+  if [ -z "$cid" ] && [ -f "$ag/cache/last_conversations.json" ]; then
+    cid=$(awk -v c="$cwd" '{
+      s = $0; k = "\"" c "\""
+      while ((i = index(s, k)) > 0) {
+        s = substr(s, i + length(k))
+        if (match(s, /^[ \t]*:[ \t]*"[^"]*"/)) {
+          v = substr(s, RSTART, RLENGTH)
+          sub(/^[ \t]*:[ \t]*"/, "", v); sub(/"$/, "", v)
+          print v; exit
+        }
+      }
+    }' "$ag/cache/last_conversations.json")
+  fi
+  if [ -z "$cid" ] && [ -d "$ag/deck-heartbeats" ]; then
+    cid=$(ls -t "$ag"/deck-heartbeats/*.json 2>/dev/null | head -n 20 | while IFS= read -r hb; do
+      grep -qF "\"cwd\":\"$cwd\"" "$hb" && { basename "$hb" .json; break; }
+    done)
+  fi
+  if [ -n "$cid" ]; then
+    hb="$ag/deck-heartbeats/$cid.json"
+    if [ -f "$hb" ]; then
+      mt=$(stat -f %m "$hb" 2>/dev/null || stat -c %Y "$hb" 2>/dev/null || echo 0)
+      printf 'H\t%s\t%s\n' "$mt" "$(tr -d '\n\r' < "$hb")"
+    fi
+    if [ -f "$ag/annotations/$cid.pbtxt" ]; then
+      name=$(sed -n 's/^title:[[:space:]]*"\(.*\)"$/\1/p' "$ag/annotations/$cid.pbtxt" | head -n 1)
+    fi
+    f="$ag/brain/$cid/.system_generated/logs/transcript.jsonl"
+    if [ ! -f "$f" ]; then
+      echo N
+      exit 0
+    fi
+    if [ -z "$by_pid" ] && [ -n "$pid" ]; then
+      age=$(ps -o etime= -p "$pid" 2>/dev/null | awk -F'[-:]' '{ n = NF; s = $n + $(n-1) * 60; if (n >= 3) s += $(n-2) * 3600; if (n >= 4) s += $(n-3) * 86400; print s }')
+      if [ -n "$age" ]; then
+        m=$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null)
+        [ -n "$m" ] && [ $(( $(date +%s) - m )) -gt $(( age + 5 )) ] && { echo N; exit 0; }
+      fi
+    fi
+  fi
 else
   f=$(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 80 | while IFS= read -r g; do
     head -c 20000 "$g" | head -n 1 | grep -qF "\"cwd\":\"$cwd\"" && { printf %s "$g"; break; }
@@ -73,22 +134,34 @@ printf 'F\t%s\t%s\t%s\n' "$size" "$name" "$f"
 [ "$size" = "$last" ] && { echo SAME; exit 0; }
 awk "$prog" "$f"`
 
-/** → { cfg, file, size, name, same, fresh, body }; file null when the agent has no log there (yet: fresh). */
+/** → { cfg, heartbeat, file, size, name, same, fresh, body }; file null when the agent has no log there (yet: fresh). */
 export function parseUsageOutput(out) {
   let text = String(out)
   let cfg = null
-  if (text.startsWith('C\t')) {
-    const nl = text.indexOf('\n')
-    cfg = text.slice(2, nl < 0 ? undefined : nl)
-    text = nl < 0 ? '' : text.slice(nl + 1)
+  let heartbeat = null
+  for (;;) {
+    if (text.startsWith('C\t')) {
+      const nl = text.indexOf('\n')
+      cfg = text.slice(2, nl < 0 ? undefined : nl)
+      text = nl < 0 ? '' : text.slice(nl + 1)
+    } else if (text.startsWith('H\t')) {
+      const nl = text.indexOf('\n')
+      const row = text.slice(2, nl < 0 ? undefined : nl)
+      const tab = row.indexOf('\t')
+      if (tab >= 0) {
+        const mt = Number(row.slice(0, tab)) || 0
+        heartbeat = parseAntigravityHeartbeat(row.slice(tab + 1), mt * 1000)
+      }
+      text = nl < 0 ? '' : text.slice(nl + 1)
+    } else break
   }
   const nl = text.indexOf('\n')
   const first = nl < 0 ? text : text.slice(0, nl)
-  if (!first.startsWith('F\t')) return { cfg, file: null, size: 0, name: null, same: false, fresh: first === 'N', body: '' }
+  if (!first.startsWith('F\t')) return { cfg, heartbeat, file: null, size: 0, name: null, same: false, fresh: first === 'N', body: '' }
   const [, size, name, ...file] = first.split('\t')
   const body = nl < 0 ? '' : text.slice(nl + 1)
   const same = body.trim() === 'SAME'
-  return { cfg, file: file.join('\t'), size: Number(size) || 0, name: name || null, same, fresh: false, body: same ? '' : body }
+  return { cfg, heartbeat, file: file.join('\t'), size: Number(size) || 0, name: name || null, same, fresh: false, body: same ? '' : body }
 }
 
 /**
@@ -115,17 +188,41 @@ if [ -f "$a" ]; then
   i=$(grep -o '"account_id": *"[^"]*"' "$a" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
   printf 'X\t%s\t%s\n' "$m" "$i"
 fi
+ag="$HOME/.gemini/antigravity-cli"
+if [ -d "$ag" ]; then
+  printf 'G\n'
+  if [ -f "$ag/settings.json" ]; then
+    mp=$(grep -o '"modelProvider": *"[^"]*"' "$ag/settings.json" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
+    [ -n "$mp" ] && printf 'GM\t%s\n' "$mp"
+    gp=$(grep -o '"project": *"[^"]*"' "$ag/settings.json" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
+    [ -n "$gp" ] && printf 'GP\t%s\n' "$gp"
+  fi
+  if [ -f "$ag/deck-heartbeat.json" ]; then
+    mt=$(stat -f %m "$ag/deck-heartbeat.json" 2>/dev/null || stat -c %Y "$ag/deck-heartbeat.json" 2>/dev/null || echo 0)
+    printf 'GH\t%s\t%s\n' "$mt" "$(tr -d '\n\r' < "$ag/deck-heartbeat.json")"
+  elif [ -d "$ag/log" ]; then
+    al=$(ls -t "$ag"/log/cli-*.log 2>/dev/null | head -n 5 | while IFS= read -r lg; do
+      grep 'applyAuthResult:' "$lg" 2>/dev/null
+    done | tail -n 1)
+    if [ -n "$al" ]; then
+      em=$(printf '%s\n' "$al" | sed -n 's/.*email=\([^, ]*\).*/\1/p')
+      am=$(printf '%s\n' "$al" | sed -n 's/.*authMethod=\([^, ]*\).*/\1/p')
+      [ -n "$em$am" ] && printf 'GA\t%s\t%s\n' "$em" "$am"
+    fi
+  fi
+fi
 exit 0`
 
-/** → { claude: { [config folder]: { account, heartbeat, apiKey } }, codex }. */
+/** → { claude: { [config folder]: { account, heartbeat, apiKey } }, codex, antigravity }. */
 export function parseAccountOutput(out) {
   const claude = {}
   let cur = null
   let codex = null
+  let antigravity = null
   for (const line of String(out).split('\n')) {
     const tab = line.indexOf('\t')
     const kind = tab < 0 ? line : line.slice(0, tab)
-    const rest = line.slice(tab + 1)
+    const rest = tab < 0 ? '' : line.slice(tab + 1)
     if (kind === 'D') cur = claude[rest] = { account: null, heartbeat: null, apiKey: false, config: false }
     else if (kind === 'J' && cur) cur.config = true
     else if (kind === 'C' && cur) {
@@ -135,6 +232,22 @@ export function parseAccountOutput(out) {
     else if (kind === 'X') {
       const [authMode, accountId] = rest.split('\t')
       codex = { authMode: authMode || null, accountId: accountId || null }
+    } else if (kind === 'G') {
+      antigravity = { modelProvider: null, gcpProject: null, email: null, authMethod: null, heartbeat: null }
+    } else if (kind === 'GM' && antigravity) {
+      antigravity.modelProvider = rest || null
+    } else if (kind === 'GP' && antigravity) {
+      antigravity.gcpProject = rest || null
+    } else if (kind === 'GA' && antigravity) {
+      const [email, authMethod] = rest.split('\t')
+      antigravity.email = email || null
+      antigravity.authMethod = authMethod || null
+    } else if (kind === 'GH' && antigravity) {
+      const t = rest.indexOf('\t')
+      if (t >= 0) {
+        const mt = Number(rest.slice(0, t)) || 0
+        antigravity.heartbeat = parseAntigravityHeartbeat(rest.slice(t + 1), mt * 1000)
+      }
     }
   }
   // A config without a subscription login signs in with an API key (or a gateway token).
@@ -142,5 +255,5 @@ export function parseAccountOutput(out) {
     c.apiKey = c.config && !c.account?.accountUuid
     delete c.config
   }
-  return { claude, codex }
+  return { claude, codex, antigravity }
 }

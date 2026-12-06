@@ -2,34 +2,43 @@
 // context, tools, prompts) and the accounts and limits on each machine. One store for every
 // copy of the mod; each copy's timer takes the stalest due job, so a closed copy strands nothing.
 import { exec, hc, agents, terminals, panes, window } from 'herdr'
-import { CLAUDE_AWK, CODEX_AWK, parseClaudeSummary, parseCodexSummary, codexWindows } from './lib/usage.js'
+import {
+  CLAUDE_AWK, CODEX_AWK, ANTIGRAVITY_AWK,
+  parseClaudeSummary, parseCodexSummary, parseAntigravitySummary,
+  codexWindows, parseAntigravityUsage, mergeAntigravityWindows,
+} from './lib/usage.js'
 import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
 import { machineOf } from './lib/format.js'
-import { tr } from './ui.js'
+import { resolveEntryProtocol } from './lib/entries.js'
+import { agentEntriesConfig, tr } from './ui.js'
 
 // Kept on globalThis so it outlives a reload of this module, and set up on first use rather than
 // at the top level: a broken save runs its top-level code but keeps the old build (AGENTS.md).
 function store() {
   const s = (globalThis[Symbol.for('herdr.deck.data')] ??= {})
-  s.usage ??= new Map() // address → { kind, at, cfg, size, file, name, fresh, summary, error, inflight }
+  s.usage ??= new Map() // address → { kind, at, cfg, heartbeat, size, file, name, fresh, summary, error, inflight }
   s.machines ??= new Map() // machine key → { at, accounts, error, inflight }
+  s.agQuota ??= new Map() // machine key → { at, windows, error, inflight }
   s.procs ??= new Map() // address → { kind, at, pid, cwd }: the program in the terminal, from hc
   s.rev ??= 0
   return s
 }
 
 const JOB_TIMEOUT = 45_000
+const AGY_QUOTA_TTL = 300_000
 export const rev = () => store().rev
 const bump = () => store().rev++
 const key = (machine) => machine ?? ''
+const normModel = (m) => String(m ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '')
 
-/** claude | codex | null, from the agent's report or its program. */
-export function kindOf(a) {
+/** claude | codex | antigravity | null, from the agent's report, program, or configured custom protocol. */
+export function kindOf(a, machine = null, argv = null) {
   const app = a?.app
   const k = a?.program?.key
   if (app === 'claude-code' || k === 'claude') return 'claude'
   if (app === 'codex' || k === 'codex') return 'codex'
-  return null
+  if (app === 'antigravity' || k === 'antigravity' || k === 'agy') return 'antigravity'
+  return resolveEntryProtocol(machine, argv, agentEntriesConfig())
 }
 
 /** Every agent, with the facts the panels need: machine, folder, branch, parent, helpers. */
@@ -41,14 +50,17 @@ export function agentList() {
   const out = listed.map((a) => {
     const rec = byAddress.get(a.address)
     const pane = paneOf.get(a.pane)
+    const machine = machineOf(a.address)
+    const argv = Array.isArray(rec?.argv) ? rec.argv : null
     return {
       ...a,
-      machine: machineOf(a.address),
+      machine,
+      argv,
       cwd: rec?.foreground?.cwd ?? pane?.cwd ?? rec?.cwd ?? null,
       branch: pane?.branch ?? null,
       pid: rec?.foreground?.pid ?? null,
       parent: rec?.parent ?? null,
-      kind: kindOf(a),
+      kind: kindOf(a, machine, argv),
       helper: false,
     }
   })
@@ -56,13 +68,15 @@ export function agentList() {
   // Helpers that don't report a status still belong under their parent.
   for (const k of all) {
     if (!k.parent || k.state !== 'live' || known.has(k.address)) continue
+    const machine = machineOf(k.address)
+    const argv = Array.isArray(k.argv) ? k.argv : null
     out.push({
       address: k.address, pane: null, space: null, space_name: '', tab: null, tab_name: '',
       status: k.status === 'error' ? 'blocked' : k.status === 'done' ? 'idle' : (k.status ?? 'idle'),
       since: k.status_ms ?? null, app: k.report?.app ?? null, program: k.program, title: k.name || k.template || k.program?.name || k.address,
       pane_name: null, seq: 0, pinned: false, focused: false,
-      machine: machineOf(k.address), cwd: k.foreground?.cwd ?? k.cwd ?? null, branch: null, pid: k.foreground?.pid ?? null,
-      parent: k.parent, kind: kindOf(k), helper: true,
+      machine, argv, cwd: k.foreground?.cwd ?? k.cwd ?? null, branch: null, pid: k.foreground?.pid ?? null,
+      parent: k.parent, kind: kindOf(k, machine, argv), helper: true,
     })
   }
   for (const a of out) if (a.parent) a.helper = true
@@ -85,20 +99,55 @@ export function claudeLogin(a) {
   return (cfg && claude[cfg]) ?? claude[''] ?? null
 }
 
+/** The Antigravity login info on the agent's machine. */
+export function antigravityLogin(a) {
+  return machineInfo(a.machine)?.accounts?.antigravity ?? null
+}
+
+function agyConversationId(file) {
+  const m = String(file ?? '').match(/\/brain\/([^/]+)\//)
+  return m ? m[1] : null
+}
+
+/** The freshest statusLine heartbeat for this specific Antigravity conversation, if any. */
+export function antigravityHeartbeat(a) {
+  const entry = entryOf(a)
+  if (entry?.heartbeat) return entry.heartbeat
+  const gb = antigravityLogin(a)?.heartbeat ?? null
+  if (!gb) return null
+  const cid = agyConversationId(entry?.file)
+  if (cid && gb.sessionId && gb.sessionId === cid) return gb
+  if (entry?.fresh && !gb.sessionId) return gb
+  return null
+}
+
 /** Tokens in context and the window: the log's last request, the model's window. */
 export function contextOf(a) {
   const entry = entryOf(a)
   const s = entry?.summary
+  if (a.kind === 'antigravity') {
+    const hb = antigravityHeartbeat(a)
+    const gb = antigravityLogin(a)?.heartbeat ?? null
+    const gbWindow = gb?.contextWindow && (!s?.model || !gb.model || normModel(gb.model) === normModel(s.model)) ? gb.contextWindow : null
+    if (!s) {
+      if (hb?.usedTokens > 0 && hb.contextWindow) return { used: hb.usedTokens, window: hb.contextWindow, base: 0 }
+      if (entry?.fresh) return { used: 0, window: hb?.contextWindow || gbWindow || guessWindow(hb?.model || gb?.model, 'antigravity'), base: 0 }
+      return null
+    }
+    const window = s.contextWindow || hb?.contextWindow || gbWindow || guessWindow(s.model || hb?.model, 'antigravity')
+    return { used: s.context || hb?.usedTokens || 0, window, base: s.base ?? 0 }
+  }
   const hb = a.kind === 'claude' ? claudeLogin(a)?.heartbeat : null
-  if (!s) return entry?.fresh ? { used: 0, window: hb?.contextWindow || guessWindow(null), base: 0 } : null
-  const window = s.contextWindow || (hb?.contextWindow && hb.model === s.model ? hb.contextWindow : null) || guessWindow(s.model)
+  if (!s) return entry?.fresh ? { used: 0, window: hb?.contextWindow || guessWindow(null, a.kind), base: 0 } : null
+  const window = s.contextWindow || (hb?.contextWindow && hb.model === s.model ? hb.contextWindow : null) || guessWindow(s.model, a.kind)
   return { used: s.context, window, base: s.base ?? 0 }
 }
 
-function guessWindow(model) {
-  if (!model) return 200_000
-  if (/\[1m\]|opus-[45]|sonnet-[45]/.test(model)) return 1_000_000
-  return 200_000
+function guessWindow(model, kind = null) {
+  if (!model) return kind === 'antigravity' ? 1_048_576 : 200_000
+  if (/gemini-[34]|gemini-pro-orchestrator/i.test(model)) return 1_048_576
+  if (/\[1m\]|opus-[45]|sonnet-[45]|claude-(?:opus|sonnet)-5/i.test(model)) return 1_000_000
+  return kind === 'antigravity' ? 1_048_576 : 200_000
 }
 
 function due(entry, ttl, now) {
@@ -129,6 +178,19 @@ export function pump(cx, focus) {
     const age = entry ? now - entry.at - 60_000 : Infinity
     if (!best || age > best.age) best = { age, job: () => loadMachine(cx, h || null) }
   }
+  const agHosts = new Set(list.filter((a) => a.kind === 'antigravity').map((a) => key(a.machine)))
+  for (const h of agHosts) {
+    const mach = store().machines.get(h)
+    // Wait until machine info has been read once so a fresh statusLine heartbeat avoids the slow CLI call.
+    if (!mach || mach.inflight) continue
+    const hb = mach.accounts?.antigravity?.heartbeat
+    const hasFullHb = Boolean(hb && hb.windows.length >= 4 && now - hb.at < AGY_QUOTA_TTL)
+    if (hasFullHb) continue
+    const q = store().agQuota.get(h)
+    if (!due(q, AGY_QUOTA_TTL, now)) continue
+    const age = q ? now - q.at - AGY_QUOTA_TTL : Infinity
+    if (!best || age > best.age) best = { age, job: () => loadAntigravityQuota(cx, h || null) }
+  }
   best?.job()
 }
 
@@ -136,7 +198,7 @@ function loadUsage(cx, a) {
   const prev = entryOf(a) ?? undefined
   const entry = { ...prev, kind: a.kind, inflight: Date.now() }
   store().usage.set(a.address, entry)
-  const awk = a.kind === 'claude' ? CLAUDE_AWK : CODEX_AWK
+  const awk = a.kind === 'claude' ? CLAUDE_AWK : a.kind === 'codex' ? CODEX_AWK : ANTIGRAVITY_AWK
   cx.spawn(async (cx) => {
     try {
       const proc = await program(a)
@@ -144,14 +206,43 @@ function loadUsage(cx, a) {
       const pid = proc?.pid ?? a.pid
       const r = await exec('sh', ['-c', USAGE_SH, 'deck', a.kind, cwd, pid ? String(pid) : '', prev?.size ? String(prev.size) : '', awk], { on: a.machine, timeout: 30_000 })
       const out = parseUsageOutput(r.stdout)
-      const next = { kind: a.kind, at: Date.now(), inflight: 0, cfg: out.cfg ?? prev?.cfg ?? null, file: out.file, size: out.size, name: out.name, fresh: out.fresh, error: r.code === 0 ? null : r.stderr.trim() || `exit ${r.code}` }
+      const hb = out.heartbeat ?? prev?.heartbeat ?? null
+      const next = {
+        kind: a.kind, at: Date.now(), inflight: 0,
+        cfg: out.cfg ?? prev?.cfg ?? null,
+        heartbeat: hb,
+        file: out.file, size: out.size, name: out.name || hb?.title || null, fresh: out.fresh,
+        error: r.code === 0 ? null : r.stderr.trim() || `exit ${r.code}`,
+      }
       if (!out.file) next.summary = null
       else if (out.same && prev?.file === out.file) next.summary = prev.summary
-      else next.summary = a.kind === 'claude' ? parseClaudeSummary(out.body) : parseCodexSummary(out.body)
+      else next.summary = a.kind === 'claude' ? parseClaudeSummary(out.body) : a.kind === 'codex' ? parseCodexSummary(out.body) : parseAntigravitySummary(out.body)
       if (out.same && prev?.file !== out.file) next.size = 0 // a different file of the same size: read it next time
       store().usage.set(a.address, next)
     } catch (e) {
       store().usage.set(a.address, { ...prev, kind: a.kind, at: Date.now(), inflight: 0, error: String(e) })
+    }
+    bump()
+    cx.notify()
+  })
+}
+
+function loadAntigravityQuota(cx, machine) {
+  const h = key(machine)
+  const prev = store().agQuota.get(h)
+  store().agQuota.set(h, { ...prev, inflight: Date.now() })
+  cx.spawn(async (cx) => {
+    try {
+      const r = await exec('agy', ['usage', '--json'], { on: machine, timeout: 35_000 })
+      const parsed = r.code === 0 ? parseAntigravityUsage(r.stdout) : null
+      store().agQuota.set(h, {
+        at: Date.now(),
+        inflight: 0,
+        windows: parsed?.windows ?? prev?.windows ?? [],
+        error: parsed ? null : r.stderr.trim() || `exit ${r.code}`,
+      })
+    } catch (e) {
+      store().agQuota.set(h, { ...prev, at: Date.now(), inflight: 0, windows: prev?.windows ?? [], error: String(e) })
     }
     bump()
     cx.notify()
@@ -217,6 +308,19 @@ export function accounts() {
         plan: c?.planDisplayName ?? (login?.apiKey ? tr('API key') : null),
         identity: c?.emailAddress ?? c?.organizationName ?? (login?.apiKey ? `${a.machine ?? tr('this computer')} · ${cfg.replace(/^.*\//, '') || '.claude'}` : null),
       }
+    } else if (a.kind === 'antigravity') {
+      const ag = info?.antigravity
+      const hb = antigravityHeartbeat(a) ?? ag?.heartbeat ?? null
+      const email = hb?.email || ag?.email || null
+      const api = ag?.modelProvider === 'gemini'
+      const plan = hb?.planTier || (api ? tr('API key') : ag?.gcpProject ? 'GCP' : ag?.authMethod === 'consumer' ? 'Google' : null)
+      id = !info ? `antigravity:?@${key(a.machine)}` : api ? `antigravity:key@${key(a.machine)}` : email ? `antigravity:${email}` : `antigravity:@${key(a.machine)}`
+      acc = {
+        id, program: a.program, provider: 'Google', product: 'Antigravity',
+        kind: !info ? 'unknown' : api ? 'api' : 'subscription',
+        plan,
+        identity: email ?? ag?.gcpProject ?? (api ? (a.machine ?? tr('this computer')) : null),
+      }
     } else {
       const x = info?.codex
       // No auth.json once the machine is read: a key from the environment.
@@ -229,19 +333,28 @@ export function accounts() {
         identity: api ? (a.machine ?? tr('this computer')) : null,
       }
     }
-    if (!byId.has(id)) byId.set(id, { ...acc, agents: [], machines: [], windows: [], windowsAt: 0 })
+    if (!byId.has(id)) byId.set(id, { ...acc, agents: [], machines: [], windows: [], windowsAt: 0, agSources: [] })
     const entry = byId.get(id)
     entry.agents.push(a)
     if (!entry.machines.includes(a.machine)) entry.machines.push(a.machine)
     if (a.kind === 'claude') {
       const hb = claudeLogin(a)?.heartbeat
       if (hb && hb.at >= entry.windowsAt && hb.windows.length) { entry.windows = hb.windows; entry.windowsAt = hb.at }
+    } else if (a.kind === 'antigravity') {
+      const shb = entryOf(a)?.heartbeat
+      const mhb = info?.antigravity?.heartbeat
+      const q = store().agQuota.get(key(a.machine))
+      if (shb?.windows?.length) entry.agSources.push({ at: shb.at, windows: shb.windows })
+      if (mhb?.windows?.length) entry.agSources.push({ at: mhb.at, windows: mhb.windows })
+      if (q?.windows?.length) entry.agSources.push({ at: q.at, windows: q.windows })
     } else {
       const s = usageOf(a)
       if (s?.rateLimits && s.lastAt >= entry.windowsAt) { entry.windows = codexWindows(s.rateLimits); entry.windowsAt = s.lastAt }
     }
   }
   for (const acc of byId.values()) {
+    if (acc.agSources.length) acc.windows = mergeAntigravityWindows(acc.agSources)
+    delete acc.agSources
     const recent = new Map()
     for (const a of acc.agents) {
       const s = usageOf(a)

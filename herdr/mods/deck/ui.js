@@ -4,6 +4,7 @@ import { h_flex, InputState, TextareaState } from 'gpui-base'
 import { theme, machines, checking, window, run, shared } from 'herdr'
 import { translate } from './lib/i18n.js'
 import { ACCENT_KEY, applyAccent, getAccent } from './lib/theme.js'
+import { AGENT_ENTRIES_KEY, contrastFg, resolveRunningProgram } from './lib/entries.js'
 
 export const MONO = 'JetBrains Mono'
 export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size(size).flex_none()
@@ -11,6 +12,15 @@ export const icon = (name, size = 15) => svg(`mods/deck/icons/${name}.svg`).size
 export const lang = () => (shared('deck.lang') === 'zh' ? 'zh' : 'en')
 /** The accent picked in Deck settings (shared, so every part re-renders when it changes). */
 export const accent = () => getAccent(shared(ACCENT_KEY))
+/** Per-machine agent entry overrides and custom entries (shared across every part). */
+export const agentEntriesConfig = () => {
+  const v = shared(AGENT_ENTRIES_KEY)
+  return v && typeof v === 'object' ? v : {}
+}
+/** Live program enriched with any per-machine custom entry or built-in display name / icon override. */
+export const programFor = (machine, program, app, argv = null) => resolveRunningProgram(machine, program, app, agentEntriesConfig(), argv)
+/** Shortcut for an agent object from agentList(). */
+export const programForAgent = (a) => programFor(a?.machine, a?.program, a?.app, a?.argv)
 /** English text in the deck's language; `{name}` takes `vars.name`. */
 export const tr = (en, vars) => translate(lang(), en, vars)
 export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
@@ -135,6 +145,8 @@ export function seg(t, id, items, value, onPick, { h = 24, size = 10.5, px = 8 }
   return h_flex().flex_none().rounded(6).border_1().border_color(t.line2).overflow_hidden()
     .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(px).items_center()
       .font_family(MONO).text_size(size).font_medium().cursor_pointer()
+      .when(i === 0, (el) => el.rounded_l(5))
+      .when(i === items.length - 1, (el) => el.rounded_r(5))
       .when(i > 0, (el) => el.border_l(1).border_color(t.line2))
       .bg(it.value === value ? t.accent : '#00000000').text_color(it.value === value ? t.accent_foreground : t.muted)
       .when(it.value !== value, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
@@ -168,8 +180,30 @@ export function blockedNote(t, text, { size = 11, px = 6 } = {}) {
     .font_family(MONO).text_size(size).text_color(t.blocked).truncate().child(text)
 }
 
-/** The program's tile (programs.json), its glyph on top. */
+/** Renders a custom AgentIconSpec ({ kind: 'preset' | 'text' | 'image', color, ... }) inside a rounded tile. */
+export function iconSpecTile(t, spec, size = 18, tip = '') {
+  const bg = spec?.color ?? t.raised
+  const fg = contrastFg(bg)
+  const radius = Math.max(4, Math.round(size * 0.28))
+  let glyph
+  if (spec?.kind === 'image' && spec.path) {
+    glyph = image(spec.path).size(Math.round(size * 0.78))
+  } else if (spec?.kind === 'text') {
+    const text = String(spec.text ?? '?').trim() || '?'
+    const len = [...text].length
+    glyph = div().font_family(MONO).text_size(Math.round(size * (len > 1 ? 0.44 : 0.56))).font_bold().text_color(fg).child(text)
+  } else {
+    const preset = spec?.preset || 'terminal'
+    glyph = svg(`mods/deck/icons/agent-${preset}.svg`).size(Math.round(size * 0.66)).flex_none().text_color(fg)
+  }
+  return h_flex().size(size).flex_none().items_center().justify_center().rounded(radius).bg(bg).overflow_hidden()
+    .when(Boolean(tip), (el) => el.tooltip(tip))
+    .child(glyph)
+}
+
+/** The program's tile (custom iconSpec when set, else programs.json glyph on top). */
 export function tile(t, program, size = 18) {
+  if (program?.iconSpec) return iconSpecTile(t, program.iconSpec, size, program.name)
   const bg = program?.tile ?? t.raised
   const glyph = program?.icon
     ? program.tint ? svg(program.icon).size(size * 0.66).text_color(program.color ?? t.foreground) : image(program.icon).size(size * 0.66)

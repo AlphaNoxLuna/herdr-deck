@@ -89,6 +89,70 @@ export const CODEX_AWK = String.raw`{
   }
 }`
 
+/**
+ * Antigravity CLI transcript (one JSON object per line) → tab-separated records:
+ *   A ts model in cr cw out   one per PLANNER_RESPONSE
+ *   T name file_path          one per tool call
+ *   U ts text                 one per USER_INPUT (inner <USER_REQUEST> text)
+ */
+export const ANTIGRAVITY_AWK = String.raw`{
+  line = $0
+  ts = ""
+  if (match(line, /"created_at":"[^"]*"/)) ts = substr(line, RSTART + 14, RLENGTH - 15)
+  if (index(line, "\"type\":\"PLANNER_RESPONSE\"")) {
+    head = line
+    k = index(head, ",\"thinking\":\"")
+    if (k > 0) head = substr(head, 1, k - 1)
+    k = index(head, ",\"content\":\"")
+    if (k > 0) head = substr(head, 1, k - 1)
+    k = index(head, ",\"tool_calls\":[")
+    if (k > 0) head = substr(head, 1, k - 1)
+    m = ""
+    if (match(head, /"model":"[^"]*"/)) m = substr(head, RSTART + 9, RLENGTH - 10)
+    inp = 0; cr = 0; cw = 0; out = 0
+    if (match(head, /"input_tokens":[0-9]+/)) inp = substr(head, RSTART + 15, RLENGTH - 15)
+    if (match(head, /"cache_read_tokens":[0-9]+/)) cr = substr(head, RSTART + 20, RLENGTH - 20)
+    if (match(head, /"cache_write_tokens":[0-9]+/)) cw = substr(head, RSTART + 21, RLENGTH - 21)
+    else if (match(head, /"cache_creation_input_tokens":[0-9]+/)) cw = substr(head, RSTART + 30, RLENGTH - 30)
+    if (match(head, /"output_tokens":[0-9]+/)) out = substr(head, RSTART + 16, RLENGTH - 16)
+    if (inp + cr + cw + out > 0 || m != "") print "A\t" ts "\t" m "\t" inp "\t" cr "\t" cw "\t" out
+    tc = index(line, ",\"tool_calls\":[")
+    if (tc > 0) {
+      s = substr(line, tc + 15)
+      while ((i = index(s, "{\"name\":\"")) > 0) {
+        s = substr(s, i + 9)
+        q = index(s, "\"")
+        if (q <= 1) break
+        name = substr(s, 1, q - 1)
+        j = index(s, "{\"name\":\"")
+        seg = j ? substr(s, 1, j - 1) : s
+        fp = ""
+        if (match(seg, /"(Path|TargetFile|file_path)":"(\\")?[^"\\]*/)) {
+          t = substr(seg, RSTART, RLENGTH)
+          sub(/^"[^"]*":"(\\")?/, "", t)
+          fp = t
+        }
+        print "T\t" name "\t" fp
+      }
+    }
+    next
+  }
+  if (index(line, "\"type\":\"USER_INPUT\"") && !index(line, "\"source\":\"SYSTEM")) {
+    i = index(line, "<USER_REQUEST>")
+    if (i > 0) {
+      s = substr(line, i + 14)
+      if (substr(s, 1, 2) == "\\n") s = substr(s, 3)
+      j = index(s, "</USER_REQUEST>")
+      if (j > 0) s = substr(s, 1, j - 1)
+      if (length(s) >= 2 && substr(s, length(s) - 1) == "\\n") s = substr(s, 1, length(s) - 2)
+      if (s != "") print "U\t" ts "\t" substr(s, 1, 400)
+    } else if (match(line, /"content":"([^"\\]|\\.)*"/)) {
+      s = substr(line, RSTART + 11, (RLENGTH - 12 > 400 ? 400 : RLENGTH - 12))
+      if (s != "") print "U\t" ts "\t" s
+    }
+  }
+}`
+
 const BUCKET_MS = 10 * 60_000
 const BUCKETS = 36
 
@@ -115,7 +179,10 @@ const num = (s, key) => {
   return m ? Number(m[1]) : 0
 }
 
-const OPS = { Read: 'R', Edit: 'E', MultiEdit: 'E', NotebookEdit: 'E', Write: 'W' }
+const OPS = {
+  Read: 'R', Edit: 'E', MultiEdit: 'E', NotebookEdit: 'E', Write: 'W',
+  read_file: 'R', view_file: 'R', edit_file: 'E', replace_file_content: 'E', multi_replace_file_content: 'E', write_file: 'W', write_to_file: 'W',
+}
 const RANK = { R: 0, E: 1, W: 2 }
 
 function countTools(names) {
@@ -245,6 +312,74 @@ export function parseCodexSummary(out, now = Date.now()) {
   return { model, requests, tokens, context, contextWindow, rateLimits, tools: countTools(tools), files: [], prompts: prompts.slice(-8), activity: bucketize(activity, now), firstAt, lastAt }
 }
 
+export function parseAntigravitySummary(out, now = Date.now()) {
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const activity = []
+  const tools = []
+  const files = new Map()
+  const prompts = []
+  let model = ''
+  let requests = 0
+  let context = 0
+  let base = 0
+  let lastAt = 0
+  let firstAt = 0
+  const seen = (t) => {
+    if (t && (!firstAt || t < firstAt)) firstAt = t
+  }
+  for (const line of String(out).split('\n')) {
+    if (!line) continue
+    const parts = line.split('\t')
+    const kind = parts[0]
+    if (kind === 'A') {
+      const [, ts, m, inpS, crS, cwS, outS] = parts
+      const t = Date.parse(ts) || 0
+      seen(t)
+      const inp = Number(inpS) || 0
+      const cr = Number(crS) || 0
+      const cw = Number(cwS) || 0
+      const output = Number(outS) || 0
+      tokens.input += inp
+      tokens.output += output
+      tokens.cacheRead += cr
+      tokens.cacheWrite += cw
+      context = inp + cw + cr
+      if (context && (!base || context < base)) base = context
+      requests++
+      if (m) model = m
+      if (t) activity.push([t, inp + cw + output])
+      lastAt = Math.max(lastAt, t)
+    } else if (kind === 'T') {
+      const [, name, fp] = parts
+      tools.push(name)
+      const op = OPS[name]
+      if (op && fp) {
+        const prev = files.get(fp)
+        if (!prev || RANK[op] > RANK[prev]) files.set(fp, op)
+      }
+    } else if (kind === 'U') {
+      const [, ts, ...rest] = parts
+      const t = Date.parse(ts) || 0
+      seen(t)
+      const p = prompt(rest.join('\t'), t)
+      if (p) prompts.push(p)
+    }
+  }
+  return {
+    model,
+    requests,
+    tokens,
+    context,
+    base,
+    tools: countTools(tools),
+    files: [...files].map(([path, op]) => ({ path, op })),
+    prompts: prompts.slice(-8),
+    activity: bucketize(activity, now),
+    firstAt,
+    lastAt,
+  }
+}
+
 function windowLabel(minutes) {
   if (minutes === 300) return '5h session'
   if (minutes === 10080) return 'Weekly'
@@ -284,4 +419,128 @@ export function parseHeartbeat(text) {
     cost: typeof s.cost?.total_cost_usd === 'number' ? s.cost.total_cost_usd : null,
     windows,
   }
+}
+
+const AGY_BUCKET_META = {
+  'gemini-5h': { label: 'Gemini · 5h', order: 0 },
+  'gemini-weekly': { label: 'Gemini · Weekly', order: 1 },
+  '3p-5h': { label: 'Claude & GPT · 5h', order: 2 },
+  '3p-weekly': { label: 'Claude & GPT · Weekly', order: 3 },
+}
+
+function agyBucketLabel(id, groupName, win) {
+  if (AGY_BUCKET_META[id]) return AGY_BUCKET_META[id].label
+  const g = /gemini/i.test(groupName || id) ? 'Gemini' : /claude|gpt|3p/i.test(groupName || id) ? 'Claude & GPT' : (groupName || id)
+  const w = win === '5h' || /5h/i.test(id) ? '5h' : win === 'weekly' || /week/i.test(id) ? 'Weekly' : (win || id)
+  return g === w ? g : `${g} · ${w}`
+}
+
+function agyBucketOrder(id) {
+  return id in AGY_BUCKET_META ? AGY_BUCKET_META[id].order : 99
+}
+
+function agyResetMs(resetTime, resetInSeconds, at = 0) {
+  const parsed = resetTime ? Date.parse(resetTime) : NaN
+  if (Number.isFinite(parsed) && parsed > 0) return parsed
+  if (typeof resetInSeconds === 'number' && resetInSeconds > 0 && at > 0) return at + resetInSeconds * 1000
+  return 0
+}
+
+function agyUsedPct(remainingFraction) {
+  return Math.max(0, Math.min(100, Math.round((1 - remainingFraction) * 100)))
+}
+
+/** Antigravity statusLine `quota` map → usage windows (used %). */
+export function antigravityQuotaWindows(quota, at = 0) {
+  if (!quota || typeof quota !== 'object') return []
+  return Object.entries(quota)
+    .filter(([, b]) => b && !b.disabled && typeof b.remaining_fraction === 'number')
+    .map(([id, b]) => ({
+      id,
+      label: agyBucketLabel(id, '', ''),
+      pct: agyUsedPct(b.remaining_fraction),
+      resetsAt: agyResetMs(b.reset_time, b.reset_in_seconds, at),
+    }))
+    .sort((a, b) => agyBucketOrder(a.id) - agyBucketOrder(b.id) || a.label.localeCompare(b.label))
+}
+
+/** `agy usage --json` output → { at, windows } covering all groups (Gemini + Claude & GPT). */
+export function parseAntigravityUsage(text, at = Date.now()) {
+  let d
+  try {
+    d = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const groups = d?.command?.data?.groups
+  if (!Array.isArray(groups)) return null
+  const windows = []
+  for (const g of groups) {
+    for (const b of g?.buckets ?? []) {
+      if (!b || b.disabled || typeof b.remaining_fraction !== 'number') continue
+      const id = b.id || `${g.name}:${b.window || b.name}`
+      windows.push({
+        id,
+        label: agyBucketLabel(id, g.name, b.window),
+        pct: agyUsedPct(b.remaining_fraction),
+        resetsAt: agyResetMs(b.reset_time, b.reset_in_seconds, at),
+      })
+    }
+  }
+  windows.sort((a, b) => agyBucketOrder(a.id) - agyBucketOrder(b.id) || a.label.localeCompare(b.label))
+  return { at, windows }
+}
+
+/** Antigravity CLI statusLine JSON payload (deck-heartbeat.json / deck-heartbeats/<cid>.json). */
+export function parseAntigravityHeartbeat(text, at = 0) {
+  let d
+  try {
+    d = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!d || typeof d !== 'object') return null
+  const cw = d.context_window ?? {}
+  const cu = cw.current_usage ?? null
+  const contextWindow = typeof cw.context_window_size === 'number' && cw.context_window_size > 0 ? cw.context_window_size : null
+  let usedTokens = 0
+  if (cu && typeof cu === 'object') {
+    usedTokens = (Number(cu.input_tokens) || 0) + (Number(cu.cache_creation_input_tokens) || 0) + (Number(cu.cache_read_input_tokens) || 0)
+  }
+  if (!usedTokens && contextWindow && typeof cw.used_percentage === 'number' && cw.used_percentage > 0) {
+    usedTokens = Math.round((contextWindow * cw.used_percentage) / 100)
+  }
+  const ts = Number(d.at) || at || 0
+  return {
+    at: ts,
+    sessionId: d.conversation_id || d.session_id || null,
+    title: d.conversation_title || null,
+    transcriptPath: d.transcript_path || null,
+    model: d.model?.id || d.model?.display_name || null,
+    modelDisplay: d.model?.display_name || d.model?.id || null,
+    effort: d.model?.effort || null,
+    contextWindow,
+    usedTokens,
+    cost: typeof d.cost?.total_usd === 'number' ? d.cost.total_usd : null,
+    email: d.email || null,
+    planTier: d.plan_tier || null,
+    windows: antigravityQuotaWindows(d.quota, ts),
+  }
+}
+
+/** Merges multiple Antigravity window lists (e.g. live heartbeat + agy usage --json), newest source per bucket wins. */
+export function mergeAntigravityWindows(sources) {
+  const byId = new Map()
+  for (const src of sources) {
+    if (!src?.windows?.length) continue
+    const at = Number(src.at) || 0
+    for (const w of src.windows) {
+      const id = w.id || w.label
+      const prev = byId.get(id)
+      if (!prev || at >= prev.at) byId.set(id, { at, w })
+    }
+  }
+  return [...byId.values()]
+    .map((x) => x.w)
+    .sort((a, b) => agyBucketOrder(a.id || a.label) - agyBucketOrder(b.id || b.label) || a.label.localeCompare(b.label))
 }

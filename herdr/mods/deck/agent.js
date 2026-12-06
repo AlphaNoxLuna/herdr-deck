@@ -4,8 +4,8 @@
 import { div, PathBuilder, Background } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, focused, shared, checking, window as win } from 'herdr'
-import { palette, MONO, label, mono, dot, pill, tile, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
-import { agentList, usageOf, usageEntry, contextOf, claudeLogin, accounts, pump, rev } from './data.js'
+import { palette, MONO, label, mono, dot, pill, tile, programForAgent, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
+import { agentList, usageOf, usageEntry, contextOf, claudeLogin, antigravityHeartbeat, accounts, pump, rev } from './data.js'
 import { pickAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
 import { ContinueCard, handoffOf } from './continue.js'
@@ -79,23 +79,27 @@ export class Agent {
     const space = spaces().find((x) => x.id === a.space)
     const parent = a.parent ? agentList().find((x) => x.address === a.parent) : null
     const login = a.kind === 'claude' ? claudeLogin(a) : null
+    const agHb = a.kind === 'antigravity' ? antigravityHeartbeat(a) : null
     const acc = accounts().find((x) => x.agents.some((y) => y.address === a.address))
     const link = handoffOf(a.address)
     const sid = entry?.file ? basename(entry.file).replace(/\.jsonl$/, '') : null
-    const cost = login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null
+    const cost = a.kind === 'antigravity'
+      ? (agHb?.cost ?? null)
+      : (login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null)
     const total = s ? s.tokens.input + s.tokens.output : 0
     const cacheHit = s ? s.tokens.cacheRead / Math.max(1, s.tokens.cacheRead + s.tokens.input + s.tokens.cacheWrite) : 0
     const since = a.since ?? now
+    const prog = programForAgent(a)
     const jump = (id, address, text) => div().id(id).text_color(t.accent).cursor_pointer().truncate()
       .on_click(() => { const x = agentList().find((y) => y.address === address); if (x) pickAgent(x) }).child(text)
     return v_flex().flex_none().rounded(10).border_1().border_color(t.border).bg(t.panel2).overflow_hidden()
       .child(v_flex().p(14).gap(10)
         .child(h_flex().gap(8).items_center()
-          .child(tile(t, a.program, 22))
-          .child(div().text_color(t.muted).child(a.program?.name ?? a.kind ?? tr('Agent')))
+          .child(tile(t, prog, 22))
+          .child(div().text_color(t.muted).child(prog?.name ?? a.kind ?? tr('Agent')))
           .child(div().flex_1())
           .child(pill(t, a.status, `${statusLabel(a.status)} · ${a.status === 'working' ? duration(now - since) : ago(since, now)}`)))
-        .child(div().text_size(16).font_medium().text_color(t.foreground).child(entry?.name || a.title || a.tab_name || a.address))
+        .child(div().text_size(16).font_medium().text_color(t.foreground).child(entry?.name || agHb?.title || a.title || a.tab_name || a.address))
         .child(v_flex().gap(4)
           .child(kv(t, tr('terminal'), div().id('ag-addr').text_color(t.accent).cursor_pointer().tooltip(tr('Copy address'))
             .on_click((_e, cx) => cx.write_to_clipboard(a.address)).child(a.address)))
@@ -103,7 +107,7 @@ export class Agent {
           .child(kv(t, tr('account'), div().truncate().child(acc ? [acc.provider, acc.plan, acc.identity].filter(Boolean).join(' · ') : '—')))
           .when(Boolean(space), (el) => el.child(kv(t, tr('space'), h_flex().gap(6).items_center().child(spaceMark(space, 12)).child(div().truncate().child([space.name, a.branch].filter(Boolean).join(' · '))))))
           .child(kv(t, tr('folder'), div().truncate().child(a.cwd ?? '—')))
-          .when(Boolean(s), (el) => el.child(kv(t, tr('session'), div().child(`${s.firstAt ? duration(now - s.firstAt) : '—'} · ${tr('{n} requests', { n: s.requests })} · ${s.model || '—'}`))))
+          .when(Boolean(s), (el) => el.child(kv(t, tr('session'), div().child(`${s.firstAt ? duration(now - s.firstAt) : '—'} · ${tr('{n} requests', { n: s.requests })} · ${s.model || agHb?.modelDisplay || '—'}`))))
           .when(Boolean(entry?.fresh), (el) => el.child(kv(t, tr('session'), div().child(tr('new: no messages yet')))))
           .when(Boolean(entry), (el) => el.child(kv(t, tr('log'), div().id('ag-log').truncate().text_color(entry.error ? t.del : t.dim)
             .tooltip(entry.error ?? entry.file ?? '')
@@ -134,6 +138,7 @@ export class Agent {
     ].filter((p) => p.tokens > 0)
     const left = Math.max(0, ctx.window * AUTO_COMPACT - ctx.used)
     const free = Math.max(0, ctx.window - ctx.used)
+    const denom = Math.max(ctx.window, ctx.used)
     const legend = (sw, name, tokens, p, on) => h_flex().gap(8).items_center().font_family(MONO).text_size(11.5)
       .child(sw).child(div().flex_1().text_color(on ? t.foreground : t.muted).child(name))
       .child(div().text_color(t.fg2).child(kfmt(tokens))).child(div().w(42).text_right().text_color(t.dim).child(`${(p * 100).toFixed(1)}%`))
@@ -145,12 +150,15 @@ export class Agent {
         .child(div().font_family(MONO).text_size(18).text_color(pct > AUTO_COMPACT ? t.warn : t.foreground).child(`${(pct * 100).toFixed(1)}%`)))
       .child(div().relative().mt(24).mb(12)
         .child(h_flex().h(12).gap(2).rounded(4).overflow_hidden()
-          .children(parts.map((p) => div().id(`ctx-${p.key}`).h_full().w(`${(p.tokens / ctx.window) * 100}%`).bg(p.color)
+          .children(parts.map((p, i) => div().id(`ctx-${p.key}`).h_full().w(`${(p.tokens / denom) * 100}%`).bg(p.color)
+            .when(i === 0, (el) => el.rounded_l(4))
+            .when(free <= 0 && i === parts.length - 1, (el) => el.rounded_r(4))
             .opacity(this.hover && this.hover !== p.key ? 0.35 : 1)
             .tooltip(tr('{label}: {n} tokens ({tip})', { label: p.label, n: num(p.tokens), tip: p.tip }))
             .on_hover((over, cx) => { this.hover = over ? p.key : null; cx.notify() })))
-          .child(div().flex_1().h_full().relative().bg(t.surface)
-            .child(layer(PathBuilder.fill().move_to('0%', '0%').line_to('100%', '0%').line_to('100%', '100%').line_to('0%', '100%').close().build(), Background.pattern_slash(t.line2, 1.5, 6)))))
+          .when(free > 0, (el) => el.child(div().flex_1().h_full().relative().rounded_r(4).when(!parts.length, (d) => d.rounded_l(4)).bg(t.surface)
+            .child(div().absolute().top(1).bottom(1).right(2).left(parts.length ? 0 : 2)
+              .child(layer(PathBuilder.fill().move_to('0%', '0%').line_to('100%', '0%').line_to('100%', '100%').line_to('0%', '100%').close().build(), Background.pattern_slash(t.line2, 1.5, 6)))))))
         .child(div().absolute().top(-4).bottom(-4).w(1).left(`${AUTO_COMPACT * 100}%`).bg(t.fg2))
         .child(div().absolute().top(-18).left(`${AUTO_COMPACT * 100 - 9}%`).font_family(MONO).text_size(10).text_color(t.muted).child(tr('auto-compact'))))
       .child(v_flex().gap(6)
@@ -177,7 +185,15 @@ export class Agent {
     // Past its reset the reported use is gone; the next report gives the new figure.
     const reset = w.resetsAt > 0 && w.resetsAt <= now
     const pct = reset ? 0 : w.pct
-    const name = /week/i.test(w.label) ? tr('Weekly') : /5h|session/i.test(w.label) ? tr('5h session') : w.label
+    const LABELS = {
+      Weekly: tr('Weekly'),
+      '5h session': tr('5h session'),
+      'Gemini · 5h': tr('Gemini · 5h'),
+      'Gemini · Weekly': tr('Gemini · Weekly'),
+      'Claude & GPT · 5h': tr('Claude & GPT · 5h'),
+      'Claude & GPT · Weekly': tr('Claude & GPT · Weekly'),
+    }
+    const name = LABELS[w.label] ?? (/week/i.test(w.label) ? tr('Weekly') : /5h|session/i.test(w.label) ? tr('5h session') : w.label)
     return v_flex().gap(4)
       .child(h_flex().font_family(MONO).text_size(11)
         .child(div().flex_1().text_color(t.muted).child(name))
@@ -185,7 +201,10 @@ export class Agent {
         .child(div().ml(4).text_color(t.dim).child(reset ? `· ${tr('reset, updates on the next request')}` : w.resetsAt > now ? `· ${tr('resets {time}', { time: duration(w.resetsAt - now) })}` : '')))
       .child(h_flex().id(`mbar-${acc.id}-${w.label}`).h(6).gap(2).rounded(3).bg(t.line2).overflow_hidden()
         .tooltip(`${parts.map((p) => `${p.machine ?? tr('local')} ≈${Math.round(p.share * pct)}%`).join(' · ')} ${tr('(split estimated from session logs)')}`)
-        .children(parts.map((p) => div().h_full().w(`${p.share * pct}%`).bg(acc.machines.length > 1 ? machineColor(p.machine) : pct >= 90 ? t.blocked : pct >= 80 ? t.warn : t.accent))))
+        .children(parts.map((p, i) => div().h_full().w(`${p.share * Math.min(100, Math.max(0, pct))}%`)
+          .when(i === 0, (el) => el.rounded_l(3))
+          .when(i === parts.length - 1, (el) => el.rounded_r(3))
+          .bg(acc.machines.length > 1 ? machineColor(p.machine) : pct >= 90 ? t.blocked : pct >= 80 ? t.warn : t.accent))))
       .when(pct >= 80, (el) => el.child(mono(t, `▲ ${tr('near the limit')}`, 10.5, t.warn)))
   }
 
@@ -206,7 +225,9 @@ export class Agent {
       .when(acc.kind === 'subscription' && acc.windows.length > 0, (el) => el.children(acc.windows.map((w) => this.windowMeter(t, acc, w, now))))
       .when(acc.kind === 'subscription' && !acc.windows.length, (el) => el.child(note(t, acc.program?.key === 'codex'
         ? tr('Limits appear after the next Codex request on this login.')
-        : tr('Limits appear once Claude Code’s status line reports them (claude-hud on this machine).'))))
+        : acc.program?.key === 'antigravity'
+          ? tr('Fetching Antigravity quota (or configure statusLine for live updates).')
+          : tr('Limits appear once Claude Code’s status line reports them (claude-hud on this machine).'))))
       .when(multi && acc.windows.length > 0, (el) => el.child(h_flex().gap(12).font_family(MONO).text_size(10.5).text_color(t.muted)
         .children(acc.machines.map((m) => h_flex().gap(5).items_center().child(div().size(6).rounded(2).bg(machineColor(m))).child(m ?? tr('local'))))))
       .when(acc.kind === 'api', (el) => el
@@ -229,7 +250,7 @@ export class Agent {
     const first = next()
     const ctxCard = this.contextCard(t, first, a, s)
     if (ctxCard) blocks.push(ctxCard)
-    else if (!a.kind) blocks.push(card(t, first, tr('Usage'), null, note(t, tr('{program} keeps no log Deck reads (Claude Code and Codex do).', { program: a.program?.name ?? tr('This agent') }))))
+    else if (!a.kind) blocks.push(card(t, first, tr('Usage'), null, note(t, tr('{program} keeps no log Deck reads (Claude Code, Codex and Antigravity do).', { program: a.program?.name ?? tr('This agent') }))))
     else blocks.push(card(t, first, tr('Usage'), null, note(t, entry?.error ? tr("Can't read its log: {error}", { error: entry.error }) : entry ? tr('No session log found for this folder.') : tr('Reading the session log…'))))
     if (!a.helper) {
       const c = this.handoff.render(t, next(), a, cx)

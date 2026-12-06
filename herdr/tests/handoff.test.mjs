@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { claudeItems, codexItems, pickRecent, handoffText, agentArgv, modelChoices, est, BUDGET } from '../mods/deck/lib/handoff.js'
+import {
+  claudeItems, codexItems, antigravityItems, terminalFallbackItems, parseAntigravityModels,
+  pickRecent, handoffText, handoffSpillText, agentArgv, agentLaunch, modelChoices, est, BUDGET,
+} from '../mods/deck/lib/handoff.js'
 import { translate } from '../mods/deck/lib/i18n.js'
 
 const lines = (...xs) => xs.map((x) => JSON.stringify(x)).join('\n') + '\n'
@@ -92,8 +95,88 @@ test('the new agent starts from its own command, with a model when one is picked
   assert.deepEqual(agentArgv(['claude'], 'claude', ''), ['claude'])
   assert.deepEqual(agentArgv(['claude'], 'claude', 'sonnet'), ['claude', '--model', 'sonnet'])
   assert.deepEqual(agentArgv(['codex'], 'codex', 'gpt-5.5-codex'), ['codex', '-m', 'gpt-5.5-codex'])
+  assert.deepEqual(agentArgv(['agy'], 'antigravity', 'gemini-4-neon-xhigh'), ['agy', '--model', 'gemini-4-neon-xhigh'])
   assert.deepEqual(agentArgv(['pi'], 'pi', 'x'), ['pi'])
   assert.deepEqual(modelChoices('claude', 'claude-opus-5-5'), ['', 'opus', 'sonnet', 'haiku'])
   assert.deepEqual(modelChoices('codex', 'gpt-5.5-codex'), ['', 'gpt-5.5-codex'])
+  assert.equal(modelChoices('antigravity', 'gemini-4-neon-xhigh')[0], '')
+  assert.ok(modelChoices('antigravity', 'gemini-4-neon-xhigh').includes('gemini-4-neon-xhigh'))
+  assert.deepEqual(modelChoices('antigravity', null, ['m1', 'm2']), ['', 'm1', 'm2'])
   assert.deepEqual(modelChoices('pi', null), [''])
+})
+
+test('agentLaunch passes -i for Antigravity instead of a rejected positional task', () => {
+  assert.deepEqual(agentLaunch(['agy'], 'antigravity', 'gemini-4-neon-high', 'continue'), {
+    argv: ['agy', '--model', 'gemini-4-neon-high', '-i', 'continue'],
+    task: null,
+  })
+  assert.deepEqual(agentLaunch(['claude'], 'claude', 'opus', 'continue'), {
+    argv: ['claude', '--model', 'opus'],
+    task: 'continue',
+  })
+  assert.deepEqual(agentLaunch(['opencode'], 'opencode', '', 'continue'), {
+    argv: ['opencode', '--prompt', 'continue'],
+    task: null,
+  })
+})
+
+test('Antigravity transcript extracts USER_REQUEST, planner replies, edits, commands and pending status', () => {
+  const log = lines(
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\nFix agent handoff\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>' },
+    { type: 'SYSTEM_MESSAGE', source: 'SYSTEM_SDK', content: 'hook' },
+    {
+      type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Checking files first.',
+      tool_calls: [
+        { name: 'read_file', args: { Path: '"/r/a.js"' } },
+        { name: 'edit_file', args: { Path: '"/r/a.js"' } },
+        { name: 'run_command', args: { CommandLine: '"npm test"' } },
+      ],
+    },
+    { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'file contents' },
+    { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'edited ok' },
+    { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'x'.repeat(5000) },
+    {
+      type: 'PLANNER_RESPONSE', source: 'MODEL',
+      tool_calls: [{ name: 'run_command', args: { CommandLine: '"rm -rf build"' } }],
+    },
+  )
+  const items = antigravityItems(log)
+  assert.deepEqual(items.map(strip), [
+    { kind: 'you', text: 'Fix agent handoff' },
+    { kind: 'agent', text: 'Checking files first.' },
+    { kind: 'edit', text: '/r/a.js' },
+    { kind: 'command', text: 'npm test' },
+    { kind: 'command', text: 'rm -rf build', pending: true },
+  ])
+  assert.equal(items[3].tokens, est('npm test') + est('x'.repeat(2000)))
+})
+
+test('parseAntigravityModels, terminalFallbackItems and handoffSpillText handle real CLI output', () => {
+  const models = parseAntigravityModels('\r⠋ Fetching...\ngemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\nclaude-opus-5-5-high           Claude Opus 5.5 (High)\n')
+  assert.deepEqual(models, [
+    { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
+    { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+  ])
+  const fb = terminalFallbackItems('\x1b[32mPASS\x1b[0m src/a.test.js\n')
+  assert.deepEqual(fb.map(strip), [{ kind: 'screen', text: 'PASS src/a.test.js' }])
+  const tr = (en, vars) => translate('en', en, vars)
+  const spill = handoffSpillText('/tmp/h.md', { from: 't1', program: 'Antigravity', model: 'gemini-4-neon-xhigh', folder: '/r', branch: 'main', message: 'Go on' }, tr)
+  assert.match(spill, /\/tmp\/h\.md/)
+  assert.match(spill, /Go on$/)
+})
+
+test('agentLaunch and modelChoices support overridden commands and protocol aliases', () => {
+  assert.deepEqual(
+    agentLaunch(['tclaude', '--profile', 'work'], 'claude', 'opus', 'Continue'),
+    { argv: ['tclaude', '--profile', 'work', '--model', 'opus'], task: 'Continue' },
+  )
+  assert.deepEqual(
+    agentLaunch(['my-agy'], 'agy', 'gemini-4', 'Continue'),
+    { argv: ['my-agy', '--model', 'gemini-4', '-i', 'Continue'], task: null },
+  )
+  assert.deepEqual(
+    agentLaunch(['aider', '--architect'], 'generic', '', 'Continue'),
+    { argv: ['aider', '--architect'], task: 'Continue' },
+  )
+  assert.ok(modelChoices('agy', null, ['gemini-4']).includes('gemini-4'))
 })
