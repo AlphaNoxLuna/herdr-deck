@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -12,6 +12,7 @@ import {
   parseTunnelOutput,
   parseSshTarget,
   buildLaunchScript,
+  buildSweepScript,
   FrameSlots,
   stripHeadlessUa,
   cdpModifiers,
@@ -131,34 +132,79 @@ test('formatTabLabel prefers non-blank title, else URL host, else fallback', () 
   assert.equal(formatTabLabel('about:blank', 'about:blank', 'Browser'), 'Browser')
 })
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// A stand-in for Chrome: takes --user-data-dir and keeps it on its command line, writes
+// DevToolsActivePort, and (like Chrome) writes into its profile while it shuts down.
+function fakeBrowser(dir) {
+  const path = join(dir, 'fake-chrome')
+  writeFileSync(path, [
+    '#!/bin/sh',
+    'for a in "$@"; do case "$a" in --user-data-dir=*) d="${a#--user-data-dir=}";; esac; done',
+    'trap \'sleep 0.3; mkdir -p "$d/Default"; echo x > "$d/Default/Preferences"; exit 0\' TERM',
+    'printf "45678\\n/devtools/browser/fake\\n" > "$d/DevToolsActivePort"',
+    'while :; do sleep 0.05; done',
+  ].join('\n'), { mode: 0o755 })
+  return path
+}
+
+async function launch(fake, tmp, previous = ['', ''], tag = 'tab1') {
+  const child = spawn('sh', ['-c', buildLaunchScript(), `deck-launch:${tag}`, 'about:blank', 'en-US', '800,600', ...previous, tag], {
+    detached: true,
+    env: { ...process.env, HERDR_BROWSER_BIN: fake, TMPDIR: tmp },
+  })
+  let out = ''
+  child.stdout.on('data', (d) => { out += d })
+  const code = await new Promise((resolve) => child.on('close', resolve))
+  assert.equal(code, 0)
+  const info = parseLaunchOutput(out)
+  assert.ok(info, `launcher printed no browser: ${out}`)
+  return { child, info }
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
+
 test('launch script keeps the browser alive when its process group is killed', async () => {
   // herdr-core's `exec --on <machine>` kills the command's whole process group once it returns,
   // nohup or not; a remote browser that stays in that group dies before DevTools is reached.
   const dir = mkdtempSync(join(tmpdir(), 'deck-launch-'))
-  const fake = join(dir, 'fake-chrome')
-  writeFileSync(fake, [
-    '#!/bin/sh',
-    'for a in "$@"; do case "$a" in --user-data-dir=*) d="${a#--user-data-dir=}";; esac; done',
-    'printf "45678\\n/devtools/browser/fake\\n" > "$d/DevToolsActivePort"',
-    'exec sleep 30',
-  ].join('\n'), { mode: 0o755 })
   let pid = null
   try {
-    const child = spawn('sh', ['-c', buildLaunchScript(), 'deck-browser', 'about:blank', 'en-US', '800,600'], {
-      detached: true,
-      env: { ...process.env, HERDR_BROWSER_BIN: fake, TMPDIR: dir },
-    })
-    let out = ''
-    child.stdout.on('data', (d) => { out += d })
-    const code = await new Promise((resolve) => child.on('close', resolve))
-    assert.equal(code, 0)
-    pid = parseLaunchOutput(out)?.pid
-    assert.ok(pid, `launcher printed no PID: ${out}`)
+    const { child, info } = await launch(fakeBrowser(dir), dir)
+    pid = info.pid
     try { process.kill(-child.pid, 'SIGKILL') } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    assert.doesNotThrow(() => process.kill(pid, 0), 'browser died with the launcher process group')
+    await wait(200)
+    assert.ok(alive(pid), 'browser died with the launcher process group')
   } finally {
     if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('launch script reattaches to its live browser and replaces a dead one', async () => {
+  // Reconnecting (Retry, a dropped tunnel, a reloaded mod or app) must find the same browser, or
+  // its pages and history are gone and the old one keeps running with no tab.
+  const dir = mkdtempSync(join(tmpdir(), 'deck-launch-'))
+  const fake = fakeBrowser(dir)
+  const pids = []
+  try {
+    const { info: first } = await launch(fake, dir)
+    pids.push(first.pid)
+    const { info: again } = await launch(fake, dir, [String(first.pid), first.dir])
+    assert.deepEqual(
+      { pid: again.pid, port: again.port, wsPath: again.wsPath, dir: again.dir },
+      { pid: first.pid, port: first.port, wsPath: first.wsPath, dir: first.dir },
+    )
+
+    process.kill(first.pid, 'SIGKILL')
+    while (alive(first.pid)) await wait(20)
+    const { info: fresh } = await launch(fake, dir, [String(first.pid), first.dir])
+    pids.push(fresh.pid)
+    assert.notEqual(fresh.pid, first.pid)
+    assert.notEqual(fresh.dir, first.dir)
+    assert.equal(existsSync(first.dir), false, 'the dead browser\'s profile was left behind')
+  } finally {
+    for (const pid of pids) try { process.kill(pid, 'SIGKILL') } catch {}
     rmSync(dir, { recursive: true, force: true })
   }
 })
@@ -188,4 +234,65 @@ test('FrameSlots shows a frame only after it settled in the hidden slot', () => 
   assert.deepEqual(f.load(), ['f-1'])
   assert.equal(f.shown, 'f-3')
   assert.equal(f.load(), null)
+})
+
+const sweep = (tag, tmp) => new Promise((resolve) => {
+  spawn('sh', ['-c', buildSweepScript(), 'deck-sweep', tag], { stdio: 'ignore', env: { ...process.env, TMPDIR: tmp } })
+    .on('close', resolve)
+})
+
+test('sweep stops a tab\'s browser and tunnel, removes its files, and leaves other tabs alone', async () => {
+  // Closing a tab stops what it started by name (its tab id), since a tab closed while starting
+  // never learns its browser's PID. Chrome writes into its profile while shutting down, so the
+  // profile goes only once the browser has exited.
+  const dir = mkdtempSync(join(tmpdir(), 'deck-sweep-'))
+  const fake = fakeBrowser(dir)
+  const sshFake = join(dir, 'ssh')
+  writeFileSync(sshFake, '#!/bin/sh\nwhile :; do sleep 0.05; done\n', { mode: 0o755 })
+  const mine = join(dir, 'herdr-deck-browser.tabA.abc123')
+  const other = join(dir, 'herdr-deck-browser.tabB.def456')
+  const log = join(dir, 'herdr-deck-ssh.tabA.ghi789')
+  for (const d of [mine, other]) mkdirSync(d)
+  writeFileSync(log, '')
+  const procs = [
+    spawn(fake, [`--user-data-dir=${mine}`], { stdio: 'ignore' }),
+    spawn(fake, [`--user-data-dir=${other}`], { stdio: 'ignore' }),
+    spawn(sshFake, ['-N', '-T', '-E', log, 'host'], { stdio: 'ignore' }),
+    spawn('sleep', ['30'], { stdio: 'ignore' }),
+  ]
+  try {
+    for (const d of [mine, other]) while (!existsSync(join(d, 'DevToolsActivePort'))) await wait(20)
+    assert.equal(await sweep('tabA', dir), 0)
+    await wait(500)
+    assert.ok(!alive(procs[0].pid), 'tab browser still running')
+    assert.ok(!alive(procs[2].pid), 'tab tunnel still running')
+    assert.equal(existsSync(mine), false, 'profile left behind (or recreated by the exiting browser)')
+    assert.equal(existsSync(log), false)
+    assert.ok(alive(procs[1].pid), 'another tab\'s browser was stopped')
+    assert.ok(existsSync(other))
+    assert.ok(alive(procs[3].pid), 'an unrelated process was stopped')
+  } finally {
+    for (const pr of procs) try { pr.kill('SIGKILL') } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sweep waits for the tab\'s launch still running and stops the browser it starts', async () => {
+  // A tab closed while its browser is starting: the launch finishes after the sweep began.
+  const dir = mkdtempSync(join(tmpdir(), 'deck-sweep-'))
+  const slow = join(dir, 'slow-chrome')
+  writeFileSync(slow, `#!/bin/sh\nsleep 0.8\nexec ${fakeBrowser(dir)} "$@"\n`, { mode: 0o755 })
+  let pid = null
+  try {
+    const launching = launch(slow, dir, ['', ''], 'tabA')
+    await wait(300)
+    const swept = sweep('tabA', dir)
+    pid = (await launching).info.pid
+    assert.equal(await swept, 0)
+    assert.ok(!alive(pid), 'browser started by the in-flight launch kept running')
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('herdr-deck-browser.')), [])
+  } finally {
+    if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
