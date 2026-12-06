@@ -26,13 +26,15 @@ export class Board {
     const bg = a.status === 'blocked' ? mix(t.panel2, t.blocked, 0.06) : t.panel2
     const border = current ? mix(t.line2, color, 0.48) : t.border
     const title = agentTitle(a)
-    return h_flex().id(`board-card-${a.address}`).w_full().flex_none().rounded(8).overflow_hidden()
+    const stripe = color + (a.status === 'idle' ? '99' : 'e6')
+    return div().id(`board-card-${a.address}`).w_full().flex_none().rounded(8).overflow_hidden()
       .bg(bg).border_1().border_color(border).cursor_pointer()
       .hover((s) => s.border_color(color).bg(t.raised))
       .tooltip(`${a.title || title}\n${a.space_name || ''}${a.tab_name ? ` / ${a.tab_name}` : ''} · ${a.address}`)
       .on_click(() => pickAgent(a))
-      .child(div().w(3).h_full().flex_none().bg(color).opacity(a.status === 'idle' ? 0.6 : 0.9))
-      .child(v_flex().flex_1().min_w(0).px(11).py(10).gap(8)
+      .child(v_flex().w_full().min_w(0).rounded(7).border_l(3).border_color(stripe)
+        .hover((s) => s.border_color(color))
+        .px(11).py(10).gap(8)
         .child(h_flex().gap(6).items_center().min_w(0)
           .child(tile(t, a.program, 16))
           .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(a.program?.name ?? a.address))
@@ -111,7 +113,7 @@ export class Board {
         const logical = Math.round(width / (Number(settings()?.zoom) || 1))
         if (logical !== this.width) { this.width = logical; cx.notify() }
       })
-      .child(v_flex().flex_none().bg(t.surface).border_b(1).border_color(t.border)
+      .child(v_flex().flex_none().rounded_t(7).bg(t.surface).border_b(1).border_color(t.border)
         .child(h_flex().h(52).px(18).gap(9).items_center().min_w(0)
           .child(h_flex().gap(2.5).items_center().flex_none()
             .children([12, 8, 15].map((h) => div().w(3.5).h(h).rounded(1.5).bg(t.accent))))

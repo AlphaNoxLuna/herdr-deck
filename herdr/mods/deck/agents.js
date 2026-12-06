@@ -57,7 +57,7 @@ export class Agents {
           .child(div().flex_1().min_w(0).truncate().child(where))
           .when(pct !== null, (el) => el.child(div().id(`ctx-${a.address}`).w(38).h(3).flex_none().rounded(2).bg(t.line2).overflow_hidden()
             .tooltip(tr('context {pct}%', { pct: Math.round(pct) }))
-            .child(div().h_full().w(`${pct}%`).bg(pct > 75 ? t.warn : t.muted)))))
+            .child(div().h_full().w(`${pct}%`).rounded(2).bg(pct > 75 ? t.warn : t.muted)))))
         .when(a.status === 'blocked', (el) => el.child(blockedNote(t, a.helper ? tr('A helper needs you') : tr('Waiting for your answer')).mt(3))))
   }
 

@@ -1,10 +1,11 @@
 // A pane's header: program, machine, folder, branch, the agent's context and status, pane controls.
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { panes, props, run, home, spaces, window } from 'herdr'
+import { panes, props, run, home, spaces, window, shared } from 'herdr'
 import { palette, MONO, icon, iconButton, tile, machineTag, pill, statusLabel, tr } from './ui.js'
 import { agentList, contextOf, rev } from './data.js'
 import { kfmt, machineOf, tildify, duration, num } from './lib/format.js'
+import { BROWSER_TABS, browserTabKey } from './browser.js'
 
 export class PaneHead {
   constructor(cx) {
@@ -26,8 +27,11 @@ export class PaneHead {
     const machine = machineOf(p.terminal ?? p.pane)
     const agent = p.program?.agent ? agentList().find((a) => a.pane === p.pane) : null
     const ctx = agent ? contextOf(agent) : null
-    // A mod pane (a file opened in a tab): its tab's name, which is the file's.
-    const modTab = p.mod ? spaces().flatMap((s) => s.tabs ?? []).find((tb) => tb.id === p.tab) : null
+    // A mod pane (a file or browser opened in a tab): its tab's name and owning space.
+    const modOwner = p.mod ? spaces().find((s) => (s.tabs ?? []).some((tb) => tb.id === p.tab)) : null
+    const modTab = modOwner?.tabs?.find((tb) => tb.id === p.tab) ?? null
+    const browserMeta = modTab ? shared(BROWSER_TABS)?.[browserTabKey(modOwner.id, modTab.name)] : null
+    const shownMachine = machine ?? browserMeta?.on ?? null
     const name = p.name || modTab?.name || (p.program?.agent || p.program?.shell ? p.program.name : null) || p.title || p.program?.name || tr('terminal')
     const where = p.cwd ? (machine ? p.cwd : tildify(p.cwd, home())) : ''
     const st = p.status
@@ -36,9 +40,9 @@ export class PaneHead {
       .font_family(MONO).text_size(11.5).text_color(t.muted).overflow_hidden()
       .on_hover((over, cx) => { this.hovered = over; cx.notify() })
       .on_click(() => run('pane.focus', { pane: id }))
-      .child(p.mod ? icon('file', 14).text_color(t.muted) : tile(t, p.program, 16))
+      .child(p.mod ? icon(browserMeta ? 'globe' : 'file', 14).text_color(t.muted) : tile(t, p.program, 16))
       .child(div().flex_none().max_w(200).truncate().font_medium().text_color(ink).child(name))
-      .when(Boolean(machine), (el) => el.child(machineTag(t, machine)))
+      .when(Boolean(shownMachine), (el) => el.child(machineTag(t, shownMachine)))
       .child(div().min_w(0).truncate().text_color(t.dim).child(where))
       .when(Boolean(p.branch), (el) => el.child(h_flex().flex_none().gap(5).items_center()
         .child(icon('branch', 12).text_color(t.accent)).child(div().max_w(160).truncate().text_color(t.fg2).child(p.branch))))

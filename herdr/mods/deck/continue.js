@@ -2,18 +2,37 @@
 // its conversation (read from the session log, newest first within a budget) as context.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
-import { exec, hc, run, knownAgents, notify, shared, setShared, checking } from 'herdr'
+import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeTextFile } from 'herdr'
 import { MONO, label, mono, note, seg, tile, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
-import { BUDGET, claudeItems, codexItems, pickRecent, handoffText, agentArgv, modelChoices, est } from './lib/handoff.js'
+import {
+  BUDGET, SPILL_BYTES, claudeItems, codexItems, antigravityItems, terminalFallbackItems,
+  parseAntigravityModels, pickRecent, handoffText, handoffSpillText, utf8Bytes, agentLaunch, modelChoices, est,
+} from './lib/handoff.js'
 import { kfmt } from './lib/format.js'
 
 const SHOWN = 40
 const LOG_TAIL = 3_000_000
+const CHUNK_CHARS = 16_000
 export const HANDOFFS = 'deck.handoffs'
 
-const kindLabel = (k) => ({ you: tr('You'), agent: tr('Agent'), edit: tr('Edit'), command: tr('Command'), waiting: tr('Waiting') })[k] ?? k
+const kindLabel = (k) => ({ you: tr('You'), agent: tr('Agent'), edit: tr('Edit'), command: tr('Command'), waiting: tr('Waiting'), screen: tr('Screen') })[k] ?? k
 const busy = (a) => a.status === 'working' || a.status === 'blocked'
+
+async function writeHandoffFile(text, machine) {
+  const file = `/tmp/herdr-handoff-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`
+  if (!machine) {
+    await writeTextFile(file, text, null)
+    return file
+  }
+  const init = await exec('sh', ['-c', ': > "$1"', 'deck', file], { on: machine, timeout: 10_000 })
+  if (init.code !== 0) throw new Error(init.stderr.trim() || 'init failed')
+  for (let i = 0; i < text.length; i += CHUNK_CHARS) {
+    const r = await exec('sh', ['-c', 'printf "%s" "$2" >> "$1"', 'deck', file, text.slice(i, i + CHUNK_CHARS)], { on: machine, timeout: 10_000 })
+    if (r.code !== 0) throw new Error(r.stderr.trim() || 'write failed')
+  }
+  return file
+}
 
 function checkbox(t, on) {
   return div().size(13).flex_none().rounded(3).border_1().border_color(on ? t.accent : t.line2).bg(on ? t.accent : '#00000000')
@@ -26,7 +45,8 @@ export const handoffOf = (address) => (shared(HANDOFFS) ?? {})[address] ?? null
 export class ContinueCard {
   constructor() {
     this.known = {} // machine key → installed agents (knownAgents), or 'loading'
-    this.s = null // the open setup: { address, target, model, items, on, message, stop, preview, loading, error }
+    this.agModels = {} // machine key → { ids, labels } or 'loading'
+    this.s = null // the open setup: { address, target, model, modelOpen, items, on, message, stop, preview, loading, error, fallback }
   }
 
   close() {
@@ -53,6 +73,22 @@ export class ContinueCard {
     return Array.isArray(this.known[k]) ? this.known[k] : []
   }
 
+  /** Models available in Antigravity on that machine (`agy models`), asked once. */
+  agModelsOn(machine, cx) {
+    const k = machine ?? ''
+    if (!(k in this.agModels) && !checking()) {
+      this.agModels[k] = 'loading'
+      cx.spawn(async (cx) => {
+        const r = await exec('agy', ['models'], { on: machine, timeout: 25_000 }).catch(() => null)
+        const parsed = r?.code === 0 ? parseAntigravityModels(r.stdout) : []
+        this.agModels[k] = { ids: parsed.map((m) => m.id), labels: new Map(parsed.map((m) => [m.id, m.label])) }
+        cx.notify()
+      })
+    }
+    const v = this.agModels[k]
+    return v && v !== 'loading' ? v : { ids: [], labels: new Map() }
+  }
+
   defaultMessage(a) {
     return a.status === 'blocked'
       ? tr('The previous agent was waiting for approval to run the last command. Decide whether it is still needed, then continue the task.')
@@ -68,22 +104,33 @@ export class ContinueCard {
     const message = new Field(null, { area: true, rows: 3 })
     message.set_value(this.defaultMessage(a))
     const current = usageEntry(a)?.summary?.model ?? null
+    const agList = target.key === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
     this.s = {
-      address: a.address, target, model: target.key === a.kind && current && modelChoices(target.key, current).includes(current) ? current : '',
-      items: [], on: new Set(), message, stop: busy(a), preview: false, loading: true, error: null,
+      address: a.address, target,
+      model: target.key === a.kind && current && modelChoices(target.key, current, agList.ids).includes(current) ? current : '',
+      modelOpen: false,
+      items: [], on: new Set(), message, stop: busy(a), preview: false, loading: true, error: null, fallback: false,
     }
     const s = this.s
     const entry = usageEntry(a)
     cx.spawn(async (cx) => {
       try {
-        if (entry?.file && (a.kind === 'claude' || a.kind === 'codex')) {
+        if (entry?.file && (a.kind === 'claude' || a.kind === 'codex' || a.kind === 'antigravity')) {
           const r = await exec('tail', ['-c', String(LOG_TAIL), entry.file], { on: a.machine, timeout: 20_000 })
           if (r.code !== 0) throw new Error(r.stderr.trim() || tr("Can't read its log"))
-          s.items = a.kind === 'claude' ? claudeItems(r.stdout) : codexItems(r.stdout)
+          s.items = a.kind === 'claude' ? claudeItems(r.stdout) : a.kind === 'codex' ? codexItems(r.stdout) : antigravityItems(r.stdout)
           const last = s.items[s.items.length - 1]
           if (a.status === 'blocked' && last?.pending) last.kind = 'waiting'
           // Picked from the items the list shows, so everything carried can be unticked there.
           s.on = pickRecent(s.items.slice(-SHOWN), BUDGET)
+        } else {
+          // Fallback for agents without a readable session log: capture recent terminal screen lines.
+          const r = await hc(['read', '--lines', '120', a.address]).catch(() => null)
+          if (r?.code === 0 && r.stdout.trim()) {
+            s.items = terminalFallbackItems(r.stdout)
+            s.on = pickRecent(s.items, BUDGET)
+            s.fallback = s.items.length > 0
+          }
         }
       } catch (e) {
         s.error = String(e?.message ?? e)
@@ -116,15 +163,28 @@ export class ContinueCard {
     const message = s.message.value().trim()
     if (!message) return
     const text = this.text(a)
-    const argv = agentArgv(s.target.run, s.target.key, s.model)
+    const model = s.model
+    const sourceModel = usageEntry(a)?.summary?.model ?? ''
     const name = a.tab_name && !/^\d+$/.test(a.tab_name) ? `${a.tab_name} · ${s.target.name}` : s.target.name
     const n = s.on.size
     const stop = s.stop && busy(a)
     const target = s.target
     this.reset()
     cx.spawn(async (cx) => {
+      let launchText = text
+      if (utf8Bytes(text) > SPILL_BYTES) {
+        const file = await writeHandoffFile(text, a.machine).catch(() => null)
+        if (file) {
+          launchText = handoffSpillText(file, {
+            from: a.address, program: a.program?.name ?? a.kind ?? tr('Agent'), model: sourceModel,
+            folder: a.cwd ?? '', branch: a.branch, message,
+          }, tr)
+        }
+      }
+      const launch = agentLaunch(target.run, target.key, model, launchText)
       // `herdr-app do` answers with the new terminal, so the two agents can link to each other.
-      const args = ['do', 'tab.new', '--name', name, '--argv', JSON.stringify(argv), '--task', text]
+      const args = ['do', 'tab.new', '--name', name, '--argv', JSON.stringify(launch.argv)]
+      if (launch.task) args.push('--task', launch.task)
       if (a.space) args.push('--space', a.space)
       if (a.cwd) args.push('--folder', a.cwd)
       const r = await exec('herdr-app', args, { timeout: 20_000 }).catch(() => null)
@@ -134,7 +194,14 @@ export class ContinueCard {
       } catch {
         made = null
       }
-      if (!made) run('tab.new', { name, argv, task: text, ...(a.space ? { space: a.space } : {}), ...(a.cwd ? { folder: a.cwd } : {}) })
+      if (!made) {
+        run('tab.new', {
+          name, argv: launch.argv,
+          ...(launch.task ? { task: launch.task } : {}),
+          ...(a.space ? { space: a.space } : {}),
+          ...(a.cwd ? { folder: a.cwd } : {}),
+        })
+      }
       if (stop) await hc(['interrupt', a.address]).catch(() => null)
       if (made) {
         const links = { ...(shared(HANDOFFS) ?? {}) }
@@ -173,7 +240,9 @@ export class ContinueCard {
     const tokens = picked.reduce((n, i) => n + i.tokens, 0) + est(s.message.value())
     const over = tokens > BUDGET
     const sec = () => v_flex().gap(8).pt(12).border_t(1).border_color(t.border)
-    const models = modelChoices(s.target.key, s.model || null)
+    const agList = s.target.key === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
+    const models = modelChoices(s.target.key, s.model || null, agList.ids)
+    const modelLabel = (m) => (!m ? tr('default') : (agList.labels.get(m) ?? m))
     const shown = s.items.slice(-SHOWN).reverse()
     const active = busy(a)
     return [
@@ -182,16 +251,32 @@ export class ContinueCard {
           .child(tile(t, a.program, 14)).child(a.address).child(div().text_color(t.dim).child('→'))
           .child(tile(t, s.target, 14)).child(s.target.key === a.kind ? tr('fresh session') : tr('new tab'))
           .child(div().flex_1())
-          .when(models.length > 1, (el) => el.child(seg(t, 'hand-model', models.map((m) => ({ value: m, label: m || tr('default') })), s.model,
-            (v, cx) => { s.model = v; cx.notify() }, { h: 22, size: 10 }))))
+          .when(models.length > 1 && models.length <= 4, (el) => el.child(seg(t, 'hand-model', models.map((m) => ({ value: m, label: modelLabel(m) })), s.model,
+            (v, cx) => { s.model = v; cx.notify() }, { h: 22, size: 10 })))
+          .when(models.length > 4, (el) => el.child(h_flex().id('hand-model-pick').h(22).px(8).gap(6).max_w(180).items_center().rounded(6).border_1()
+            .border_color(s.modelOpen ? t.accent : t.line2).bg(s.modelOpen ? t.accent + '1c' : '#00000000')
+            .font_family(MONO).text_size(10).text_color(s.model ? t.foreground : t.muted).cursor_pointer().hover((st) => st.bg(t.hover))
+            .on_click((_e, cx) => { s.modelOpen = !s.modelOpen; cx.notify() })
+            .child(div().flex_1().min_w(0).truncate().child(modelLabel(s.model)))
+            .child(icon(s.modelOpen ? 'chevron-down' : 'chevron', 10).text_color(t.dim)))))
+        .when(s.modelOpen && models.length > 4, (el) => el.child(v_flex().id('hand-model-list').max_h(176).overflow_y_scrollbar().rounded(7).border_1().border_color(t.line2).bg(t.canvas).p(4).gap(1)
+          .children(models.map((m) => {
+            const on = m === s.model
+            return h_flex().id(`hand-m-${m || 'default'}`).h(24).px(8).gap(8).items_center().rounded(5).cursor_pointer()
+              .bg(on ? t.selected : '#00000000').hover((st) => st.bg(on ? t.selected : t.hover))
+              .on_click((_e, cx) => { s.model = m; s.modelOpen = false; cx.notify() })
+              .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(on ? t.accent : t.fg2).child(modelLabel(m)))
+              .when(Boolean(m) && agList.labels.has(m), (row) => row.child(mono(t, m, 10)))
+          }))))
         .child(note(t, tr('Beside this tab in {folder}, same branch and files. Nothing is copied: both agents work on the same checkout.', { folder: a.cwd ?? '—' }))),
       sec()
         .child(h_flex().items_center().child(label(t, tr('Context'))).child(div().flex_1())
           .child(mono(t, `≈${kfmt(tokens)} / ${kfmt(BUDGET)} ${tr('tokens')}`, 10.5, over ? t.warn : t.muted)))
-        .child(div().h(4).rounded(2).bg(t.line2).overflow_hidden().child(div().h_full().w(`${Math.min(100, (tokens / BUDGET) * 100)}%`).bg(over ? t.warn : t.accent)))
+        .child(div().h(4).rounded(2).bg(t.line2).overflow_hidden().child(div().h_full().w(`${Math.min(100, (tokens / BUDGET) * 100)}%`).rounded(2).bg(over ? t.warn : t.accent)))
         .when(a.status === 'working', (el) => el.child(this.warn(t, tr('{address} is still working. The handoff covers what it has done so far.', { address: a.address }))))
         .when(a.status === 'blocked', (el) => el.child(this.warn(t, tr('{address} is waiting for you. What it was about to do goes along as the last item.', { address: a.address }))))
-        .when(!a.kind, (el) => el.child(this.warn(t, tr('Herdr can’t read {program}’s session log, so only your message goes along.', { program: a.program?.name ?? tr('this agent') }))))
+        .when(!a.kind && !s.fallback, (el) => el.child(this.warn(t, tr('Herdr can’t read {program}’s session log, so only your message goes along.', { program: a.program?.name ?? tr('this agent') }))))
+        .when(s.fallback, (el) => el.child(this.warn(t, tr('No readable session log for {program}; using recent terminal output as context.', { program: a.program?.name ?? tr('this agent') }))))
         .when(s.loading, (el) => el.child(mono(t, tr('Reading the session log…'), 11)))
         .when(Boolean(s.error), (el) => el.child(mono(t, s.error, 11, t.del)))
         .child(v_flex().id('hand-items').max_h(232).overflow_y_scrollbar().gap(1)

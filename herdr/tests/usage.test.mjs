@@ -5,7 +5,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  CLAUDE_AWK, CODEX_AWK, parseClaudeSummary, parseCodexSummary, parseHeartbeat, codexWindows, bucketize,
+  CLAUDE_AWK, CODEX_AWK, ANTIGRAVITY_AWK,
+  parseClaudeSummary, parseCodexSummary, parseAntigravitySummary,
+  parseHeartbeat, parseAntigravityHeartbeat, parseAntigravityUsage, mergeAntigravityWindows,
+  codexWindows, bucketize,
 } from '../mods/deck/lib/usage.js'
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
@@ -134,4 +137,104 @@ test('bucketize sums values into ten-minute buckets ending now', () => {
   assert.equal(b[35], 5)
   assert.equal(b[34], 7)
   assert.equal(b.reduce((a, x) => a + x, 0), 12)
+})
+
+test('antigravity transcripts summarize tokens, context, tools, prompts and files', () => {
+  const out = awk(ANTIGRAVITY_AWK, [
+    {
+      step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: iso(30),
+      content: '<USER_REQUEST>\nFix Antigravity panel\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>',
+    },
+    { step_index: 1, source: 'SYSTEM_SDK', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: iso(30), content: 'hook' },
+    {
+      step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: iso(25),
+      model: 'gemini-4-neon-xhigh', input_tokens: 3000, cache_read_tokens: 8000, output_tokens: 500,
+      thinking: 'checking "input_tokens":99999 inside thought',
+      tool_calls: [
+        { name: 'read_file', args: { Path: '"/r/a.js"' } },
+        { name: 'run_command', args: { CommandLine: '"npm test"' } },
+      ],
+    },
+    {
+      step_index: 5, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: iso(4),
+      model: 'gemini-4-neon-xhigh', input_tokens: 5000, cache_read_tokens: 11001, output_tokens: 200,
+      tool_calls: [{ name: 'edit_file', args: { Path: '"/r/a.js"' } }],
+    },
+  ])
+  const s = parseAntigravitySummary(out, NOW)
+  assert.equal(s.model, 'gemini-4-neon-xhigh')
+  assert.equal(s.requests, 2)
+  assert.deepEqual(s.tokens, { input: 8000, output: 700, cacheRead: 19001, cacheWrite: 0 })
+  assert.equal(s.context, 16001)
+  assert.equal(s.base, 11000)
+  assert.deepEqual(s.tools, [{ name: 'edit_file', count: 1 }, { name: 'read_file', count: 1 }, { name: 'run_command', count: 1 }])
+  assert.deepEqual(s.files, [{ path: '/r/a.js', op: 'E' }])
+  assert.deepEqual(s.prompts.map((p) => p.text), ['Fix Antigravity panel'])
+  assert.equal(s.activity.at(-1), 5000 + 200)
+  assert.equal(s.firstAt, Date.parse(iso(30)))
+  assert.equal(s.lastAt, Date.parse(iso(4)))
+})
+
+test('antigravity usage JSON and statusLine heartbeat parse both Gemini and Claude & GPT quotas', () => {
+  const usage = parseAntigravityUsage(JSON.stringify({
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.825, reset_time: '2026-12-13T03:07:40Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.453, reset_time: '2026-12-06T13:07:40Z' },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+              { id: '3p-5h', window: '5h', remaining_fraction: 0.7, reset_time: '2026-12-06T15:00:00Z' },
+            ],
+          },
+        ],
+      },
+    },
+  }), NOW - 60_000)
+  assert.deepEqual(usage.windows.map(({ label, pct, resetsAt }) => ({ label, pct, resetsAt })), [
+    { label: 'Gemini · 5h', pct: 55, resetsAt: Date.parse('2026-12-06T13:07:40Z') },
+    { label: 'Gemini · Weekly', pct: 18, resetsAt: Date.parse('2026-12-13T03:07:40Z') },
+    { label: 'Claude & GPT · 5h', pct: 30, resetsAt: Date.parse('2026-12-06T15:00:00Z') },
+    { label: 'Claude & GPT · Weekly', pct: 0, resetsAt: 0 },
+  ])
+
+  const hb = parseAntigravityHeartbeat(JSON.stringify({
+    conversation_id: 'c1',
+    conversation_title: 'Fix deck',
+    model: { id: 'Gemini 4 Neon (XHigh)', display_name: 'Gemini 4 Neon (XHigh)', effort: 'xhigh' },
+    context_window: {
+      context_window_size: 1048576,
+      used_percentage: 14.2,
+      current_usage: { input_tokens: 10000, cache_creation_input_tokens: 0, cache_read_input_tokens: 50000 },
+    },
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.4, reset_time: '2026-12-06T14:00:00Z' },
+      'gemini-weekly': { remaining_fraction: 0.8, reset_time: '2026-12-13T03:07:40Z' },
+    },
+    email: 'dev@example.com',
+    plan_tier: 'Google AI Pro',
+    cost: { total_usd: 0.42 },
+  }), NOW)
+  assert.equal(hb.sessionId, 'c1')
+  assert.equal(hb.contextWindow, 1048576)
+  assert.equal(hb.usedTokens, 60000)
+  assert.equal(hb.cost, 0.42)
+  assert.equal(hb.email, 'dev@example.com')
+  assert.equal(hb.planTier, 'Google AI Pro')
+
+  const merged = mergeAntigravityWindows([usage, { at: hb.at, windows: hb.windows }])
+  assert.deepEqual(merged.map((w) => [w.label, w.pct]), [
+    ['Gemini · 5h', 60],
+    ['Gemini · Weekly', 20],
+    ['Claude & GPT · 5h', 30],
+    ['Claude & GPT · Weekly', 0],
+  ])
 })

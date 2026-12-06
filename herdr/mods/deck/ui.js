@@ -135,6 +135,8 @@ export function seg(t, id, items, value, onPick, { h = 24, size = 10.5, px = 8 }
   return h_flex().flex_none().rounded(6).border_1().border_color(t.line2).overflow_hidden()
     .children(items.map((it, i) => h_flex().id(`${id}-${it.value}`).h(h - 2).px(px).items_center()
       .font_family(MONO).text_size(size).font_medium().cursor_pointer()
+      .when(i === 0, (el) => el.rounded_l(5))
+      .when(i === items.length - 1, (el) => el.rounded_r(5))
       .when(i > 0, (el) => el.border_l(1).border_color(t.line2))
       .bg(it.value === value ? t.accent : '#00000000').text_color(it.value === value ? t.accent_foreground : t.muted)
       .when(it.value !== value, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))

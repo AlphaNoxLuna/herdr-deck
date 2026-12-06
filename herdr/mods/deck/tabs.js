@@ -4,6 +4,8 @@ import { h_flex } from 'gpui-base'
 import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
 import { boardActive, boardOpen, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, toggle } from './nav.js'
+import { newMenuSpec } from './newmenu.js'
+import { BROWSER_TABS, browserTabKey, openBrowserTab } from './browser.js'
 
 // Strong colors per sheet-side swatch, readable under a white letter.
 const STRONG = { ansi6: '#1b8a7e', ansi3: '#c8653a', ansi4: '#3f74d9', ansi5: '#7461e0', ansi2: '#2f8f55', ansi1: '#c24f84' }
@@ -45,6 +47,7 @@ export class Tabs {
       for (;;) {
         const c = await nextCommand()
         if (c === 'files' || c === 'git' || c === 'agent') showPanel(c)
+        else if (c === 'browser') openBrowserTab()
         else if (c === 'left') toggle('deck-left')
         else if (c === 'right') toggle('deck-right')
         cx.notify()
@@ -102,6 +105,7 @@ export class Tabs {
       .when(hasBlocked, (el) => el.child(dot(t, 'blocked', 6)))
     const item = (tab, i) => {
       const lead = all.find((p) => p.tab === tab.id && p.program?.agent) ?? all.find((p) => p.tab === tab.id)
+      const isBrowser = Boolean(space && shared(BROWSER_TABS)?.[browserTabKey(space.id, tab.name)])
       const on = !isBoardActive && tab.active
       return h_flex().id(`tab-${tab.id}`).relative().h_full().px(14).gap(8).flex_none().items_center().border_r(1).border_color(t.border)
         .font_family(MONO).text_size(11.5).font_medium().text_color(on ? t.foreground : t.muted)
@@ -119,7 +123,7 @@ export class Tabs {
         })
         .when(on, (el) => el.child(div().absolute().top(0).left(0).right(0).h(2).bg(t.accent)))
         .child(div().text_color(t.dim).child(String(i + 1).padStart(2, '0')))
-        .child(tab.status ? dot(t, tab.status, 6) : div().text_color(t.dim).child('$'))
+        .child(tab.status ? dot(t, tab.status, 6) : isBrowser ? icon('globe', 11).text_color(on ? t.accent : t.dim) : div().text_color(t.dim).child('$'))
         .child(div().max_w(200).truncate().child(tabTitle(tab, lead)))
         .when(tab.zoomed, (el) => el.child(div().text_color(t.accent).child('◱')))
         .when(tab.panes > 1, (el) => el.child(div().text_color(t.dim).text_size(10.5).child(`${tab.panes}`)))
@@ -135,7 +139,7 @@ export class Tabs {
       .child(h_flex().id('tab-new').h_full().px(12).flex_none().items_center().border_r(1).border_color(t.border)
         .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tr('New tab'))
         .on_mouse_down('left', stop)
-        .on_click(() => openOverlay({ mod: 'new-menu', kind: 'popup', width: 250, height: 512 }))
+        .on_click(() => openOverlay(newMenuSpec()))
         .child(icon('plus', 13)))
       .child(div().flex_1().h_full())
       .when(showRight, (el) => el.child(sideButton('tabs-show-right', 'panel-right', tr('Show panel'), () => toggle('deck-right')).border_l(1))
