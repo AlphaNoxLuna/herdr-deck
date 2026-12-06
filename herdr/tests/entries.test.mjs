@@ -4,10 +4,13 @@ import {
   BUILTIN_ENTRIES,
   parseCommand,
   formatCommand,
+  hasValidCommand,
   contrastFg,
+  isHexColor,
   resolveMachineEntries,
   enabledMenuAgents,
   resolveRunningProgram,
+  resolveEntryProtocol,
   setBuiltinOverride,
   resetBuiltinOverride,
   upsertCustomEntry,
@@ -23,6 +26,11 @@ test('parseCommand splits shell-like commands respecting quotes and escapes', ()
   assert.deepEqual(parseCommand('cc --prompt "hello world"'), ['cc', '--prompt', 'hello world'])
   assert.deepEqual(parseCommand("my-agent --tag 'a b' --path /tmp/a\\ b"), ['my-agent', '--tag', 'a b', '--path', '/tmp/a b'])
   assert.deepEqual(parseCommand('   '), [])
+  assert.equal(hasValidCommand('""'), false)
+  assert.equal(hasValidCommand("''"), false)
+  assert.equal(hasValidCommand('cc'), true)
+  assert.equal(isHexColor('#7c6cf2'), true)
+  assert.equal(isHexColor('#fff'), false)
 })
 
 test('formatCommand quotes tokens with whitespace and round-trips parseCommand', () => {
@@ -124,6 +132,58 @@ test('resolveRunningProgram applies customized icon and name to matching live ag
   const onLocal = resolveRunningProgram(null, baseProg, 'claude-code', cfg)
   assert.equal(onLocal.name, 'Claude Code')
   assert.equal(onLocal.iconSpec, undefined)
+})
+
+test('resolveRunningProgram and resolveEntryProtocol match custom entries by argv before built-in overrides', () => {
+  const cfg = {
+    '': {
+      builtins: {
+        claude: { command: 'cc', name: 'Local CC', icon: { kind: 'text', text: 'CC', color: '#d97757' } },
+      },
+      custom: [
+        {
+          id: 'c-work',
+          name: 'Work Claude',
+          command: 'wclaude --profile work',
+          protocol: 'claude',
+          icon: { kind: 'text', text: 'WC', color: '#5ab0ff' },
+          enabled: true,
+        },
+        {
+          id: 'c-oc',
+          name: 'OpenCode',
+          command: 'opencode',
+          protocol: 'generic',
+          icon: { kind: 'preset', preset: 'terminal', color: '#7c6cf2' },
+          enabled: true,
+        },
+      ],
+    },
+  }
+  const claudeProg = { key: 'claude', name: 'Claude Code', icon: 'icons/claude.svg', tint: false, tile: '#1c1d21', color: '#ffffff' }
+  const work = resolveRunningProgram(null, claudeProg, 'claude-code', cfg, ['wclaude', '--profile', 'work'])
+  assert.equal(work.name, 'Work Claude')
+  assert.deepEqual(work.iconSpec, { kind: 'text', text: 'WC', color: '#5ab0ff' })
+
+  const plain = resolveRunningProgram(null, claudeProg, 'claude-code', cfg, ['cc'])
+  assert.equal(plain.name, 'Local CC')
+
+  const ocProg = { key: 'program', name: 'opencode', icon: null, tint: false, tile: null, color: null }
+  const oc = resolveRunningProgram(null, ocProg, null, cfg, ['opencode'])
+  assert.equal(oc.name, 'OpenCode')
+  assert.deepEqual(oc.iconSpec, { kind: 'preset', preset: 'terminal', color: '#7c6cf2' })
+
+  assert.equal(resolveEntryProtocol(null, ['wclaude', '--profile', 'work'], cfg), 'claude')
+  assert.equal(resolveEntryProtocol(null, ['opencode'], cfg), null)
+})
+
+test('setBuiltinOverride strips null/undefined fields and clears empty override entries', () => {
+  const s1 = setBuiltinOverride({}, null, 'codex', { command: undefined, name: 'My Codex', icon: null })
+  assert.equal('command' in s1[''].builtins.codex, false)
+  assert.equal(s1[''].builtins.codex.name, 'My Codex')
+
+  const s2 = setBuiltinOverride(s1, null, 'codex', { name: undefined })
+  assert.equal(s2[''].builtins.codex, undefined)
 })
 
 test('setBuiltinOverride and resetBuiltinOverride isolate machines and clear overrides cleanly', () => {

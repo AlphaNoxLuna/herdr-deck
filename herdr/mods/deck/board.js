@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, settings, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, dot, tile, programFor, machineTag, blockedNote, statusLabel, STATUS_ORDER, mix, tr } from './ui.js'
+import { palette, MONO, dot, tile, programForAgent, machineTag, blockedNote, statusLabel, STATUS_ORDER, mix, tr } from './ui.js'
 import { agentList } from './data.js'
 import { boardActive, pickAgent, selectedAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
@@ -25,7 +25,7 @@ export class Board {
     const timeColor = a.status === 'idle' ? t.dim : color
     const bg = a.status === 'blocked' ? mix(t.panel2, t.blocked, 0.06) : t.panel2
     const border = current ? mix(t.line2, color, 0.48) : t.border
-    const prog = programFor(a.machine, a.program, a.app)
+    const prog = programForAgent(a)
     const title = agentTitle(a)
     const stripe = color + (a.status === 'idle' ? '99' : 'e6')
     return div().id(`board-card-${a.address}`).w_full().flex_none().rounded(8).overflow_hidden()

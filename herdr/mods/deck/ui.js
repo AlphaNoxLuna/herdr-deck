@@ -17,8 +17,10 @@ export const agentEntriesConfig = () => {
   const v = shared(AGENT_ENTRIES_KEY)
   return v && typeof v === 'object' ? v : {}
 }
-/** Live program enriched with any per-machine display name / icon override. */
-export const programFor = (machine, program, app) => resolveRunningProgram(machine, program, app, agentEntriesConfig())
+/** Live program enriched with any per-machine custom entry or built-in display name / icon override. */
+export const programFor = (machine, program, app, argv = null) => resolveRunningProgram(machine, program, app, agentEntriesConfig(), argv)
+/** Shortcut for an agent object from agentList(). */
+export const programForAgent = (a) => programFor(a?.machine, a?.program, a?.app, a?.argv)
 /** English text in the deck's language; `{name}` takes `vars.name`. */
 export const tr = (en, vars) => translate(lang(), en, vars)
 export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
@@ -199,13 +201,7 @@ export function iconSpecTile(t, spec, size = 18, tip = '') {
     .child(glyph)
 }
 
-/** Draws a configured agent entry's tile (custom iconSpec when set, else Herdr's shipped program icon). */
-export function entryTile(t, entry, size = 18) {
-  if (entry?.iconSpec) return iconSpecTile(t, entry.iconSpec, size, entry.name)
-  return tile(t, entry, size)
-}
-
-/** The program's tile (programs.json), its glyph on top. */
+/** The program's tile (custom iconSpec when set, else programs.json glyph on top). */
 export function tile(t, program, size = 18) {
   if (program?.iconSpec) return iconSpecTile(t, program.iconSpec, size, program.name)
   const bg = program?.tile ?? t.raised

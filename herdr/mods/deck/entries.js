@@ -3,16 +3,21 @@
 import { div, svg } from 'gpui-kit'
 import { h_flex, v_flex, Input } from 'gpui-base'
 import { machines, spaces, knownAgents, shared, setShared, pickFiles, exec, appHome, notify, window, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, label, mono, seg, entryTile, iconSpecTile, machineColor, machineOnline, load, save, tr, Field, agentEntriesConfig } from './ui.js'
+import { MONO, icon, iconButton, label, mono, seg, tile, iconSpecTile, machineColor, machineOnline, load, save, tr, Field, agentEntriesConfig } from './ui.js'
 import { osKind, extname } from './lib/format.js'
 import {
   AGENT_ENTRIES_KEY,
   ICON_COLORS,
   ICON_PRESETS,
+  builtinDef,
   contrastFg,
+  hasValidCommand,
+  isHexColor,
   machineKey,
+  makeCustomEntryId,
   parseCommand,
   resolveMachineEntries,
+  shortHash,
   machineCustomSummary,
   setBuiltinOverride,
   resetBuiltinOverride,
@@ -26,16 +31,6 @@ const KNOWN_CACHE = 'new-menu.agents'
 const TEXT_CHIPS = ['CC', 'TC', 'AG', '⚡', 'π', 'AI']
 const ALLOWED_ICON_EXT = new Set(['svg', 'png', 'jpg', 'jpeg', 'webp', 'ico'])
 
-function shortHash(s) {
-  let h = 5381
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0
-  return h.toString(16)
-}
-
-function isHexColor(s) {
-  return /^#[0-9a-f]{6}$/i.test(String(s ?? '').trim())
-}
-
 function machineList() {
   const remotes = machines().map((m) => m.name).filter(Boolean)
   for (const s of spaces()) if (s.machine && !remotes.includes(s.machine)) remotes.push(s.machine)
@@ -47,7 +42,7 @@ export class AgentEntriesSection {
     this.machine = initialMachine || null
     this.os = load('spaces.os', {})
     this.askedOs = new Set()
-    this.loading = {}
+    this.askedKnown = new Set()
     this.scanning = false
     this.editor = null
     this.closed = false
@@ -86,8 +81,8 @@ export class AgentEntriesSection {
     const mk = machineKey(m)
     const cached = shared(KNOWN_CACHE)?.[mk]
     if (Array.isArray(cached)) return cached
-    if (!this.loading[mk] && machineOnline(m) && !checking()) {
-      this.loading[mk] = true
+    if (!this.askedKnown.has(mk) && machineOnline(m) && !checking()) {
+      this.askedKnown.add(mk)
       cx.spawn(async (cx) => {
         try {
           const list = await knownAgents({ on: m })
@@ -95,9 +90,8 @@ export class AgentEntriesSection {
           const prev = shared(KNOWN_CACHE)
           setShared(KNOWN_CACHE, { ...(prev && typeof prev === 'object' ? prev : {}), [mk]: list })
         } catch {
-          // Leave cache empty; user can retry with Re-detect.
+          // Leave askedKnown marked so failed probes don't spin; Re-detect retries explicitly.
         } finally {
-          this.loading[mk] = false
           if (!this.closed) cx.notify()
         }
       })
@@ -109,6 +103,7 @@ export class AgentEntriesSection {
     if (this.scanning || !machineOnline(this.machine) || checking()) return
     const m = this.machine
     const mk = machineKey(m)
+    this.askedKnown.add(mk)
     const labelName = m ?? tr('This computer')
     this.scanning = true
     cx.notify()
@@ -157,6 +152,20 @@ export class AgentEntriesSection {
     cx.notify()
   }
 
+  resetBuiltin(entry, cx) {
+    this.updateConfig(resetBuiltinOverride(agentEntriesConfig(), this.machine, entry.builtinKey))
+    notify({ title: tr('Reset {name} to default', { name: entry.defaultName }), level: 'info', timeout: 2000 })
+    if (this.editor?.id === entry.id) this.closeEditor()
+    cx.notify()
+  }
+
+  removeCustom(entry, cx) {
+    this.updateConfig(deleteCustomEntry(agentEntriesConfig(), this.machine, entry.id))
+    notify({ title: tr('Removed {name}', { name: entry.name }), level: 'info', timeout: 2000 })
+    if (this.editor?.id === entry.id) this.closeEditor()
+    cx.notify()
+  }
+
   openEditor(mode, entry, cx) {
     if (mode !== 'custom-new' && this.editor?.id === entry?.id) {
       this.closeEditor()
@@ -169,13 +178,12 @@ export class AgentEntriesSection {
     this.closeEditor()
 
     const isBuiltin = mode === 'builtin'
+    const def = isBuiltin ? builtinDef(entry.builtinKey) : null
     const spec = entry?.iconSpec ?? null
-    const defaultColor = isBuiltin
-      ? (entry.builtinKey === 'claude' ? '#d97757' : entry.builtinKey === 'codex' ? '#e8eaed' : '#5ab0ff')
-      : '#7c6cf2'
+    const defaultColor = def?.defaultColor ?? '#7c6cf2'
     const iconMode = isBuiltin && !spec ? 'default' : (spec?.kind ?? 'preset')
     const color = spec?.color ?? defaultColor
-    const preset = spec?.kind === 'preset' ? spec.preset : (isBuiltin ? (entry.builtinKey === 'antigravity' ? 'agy' : entry.builtinKey) : 'sparkles')
+    const preset = spec?.kind === 'preset' ? spec.preset : (def?.defaultPreset ?? 'sparkles')
     const text = spec?.kind === 'text' ? spec.text : ((entry?.name || 'AI').slice(0, 2).toUpperCase())
     const imagePath = spec?.kind === 'image' ? spec.path : ''
 
@@ -263,18 +271,20 @@ export class AgentEntriesSection {
     if (!ed) return
     const cmd = ed.cmdField.value().trim()
     const name = ed.nameField.value().trim() || ed.entry?.defaultName || ''
-    if (!cmd || !name) return
+    if (!hasValidCommand(cmd) || !name) return
     const cfg = agentEntriesConfig()
     const iconSpec = this.editorIconSpec(ed)
 
     if (ed.mode === 'builtin') {
       const e = ed.entry
-      const enabled = e.enabled || cmd !== e.defaultCommand
+      const cmdChanged = cmd !== e.defaultCommand
+      const nextEnabled = !e.detected && cmdChanged ? true : e.enabled
+      const defaultEnabled = e.detected || cmdChanged
       this.updateConfig(setBuiltinOverride(cfg, this.machine, e.builtinKey, {
-        command: cmd,
-        name,
-        icon: iconSpec,
-        enabled,
+        command: cmdChanged ? cmd : undefined,
+        name: name !== e.defaultName ? name : undefined,
+        icon: iconSpec ?? undefined,
+        enabled: nextEnabled !== defaultEnabled ? nextEnabled : undefined,
       }))
       notify({ title: tr('Saved {name}', { name }), level: 'success', timeout: 2000 })
     } else if (ed.mode === 'custom-edit') {
@@ -289,7 +299,7 @@ export class AgentEntriesSection {
       notify({ title: tr('Saved {name}', { name }), level: 'success', timeout: 2000 })
     } else {
       this.updateConfig(upsertCustomEntry(cfg, this.machine, {
-        id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        id: makeCustomEntryId(),
         name,
         command: cmd,
         protocol: ed.protocol,
@@ -348,12 +358,12 @@ export class AgentEntriesSection {
     const isBuiltin = ed.mode === 'builtin'
     const cmd = ed.cmdField.value().trim()
     const name = ed.nameField.value().trim() || ed.entry?.defaultName || ''
-    const canSave = Boolean(cmd) && Boolean(name)
+    const canSave = hasValidCommand(cmd) && Boolean(name)
     const argv = parseCommand(cmd)
     const previewSpec = this.editorIconSpec(ed)
     const previewTile = previewSpec
       ? iconSpecTile(t, previewSpec, 18, name)
-      : entryTile(t, { ...ed.entry, iconSpec: null }, 18)
+      : tile(t, { ...ed.entry, iconSpec: null }, 18)
 
     const iconModes = [
       ...(isBuiltin ? [{ value: 'default', label: tr('Default') }] : []),
@@ -454,7 +464,7 @@ export class AgentEntriesSection {
             .children(ICON_COLORS.map((c) => {
               const on = ed.color.toLowerCase() === c.hex.toLowerCase()
               return h_flex().id(`ae-clr-${c.hex.slice(1)}`).size(20).flex_none().items_center().justify_center().rounded(6)
-                .bg(c.hex).border_1().border_color(on ? t.accent : '#ffffff29').cursor_pointer()
+                .bg(c.hex).border_1().border_color(on ? t.accent : t.line2).cursor_pointer()
                 .tooltip(`${c.label} · ${c.hex}`)
                 .on_click((_e, cx) => { ed.color = c.hex; ed.colorField.set_value(c.hex); cx.notify() })
                 .when(on, (s) => s.child(icon('check', 10).text_color(contrastFg(c.hex))))
@@ -487,22 +497,12 @@ export class AgentEntriesSection {
         .child(h_flex().gap(8).items_center()
           .when(isBuiltin && ed.entry.overridden, (el) => el.child(h_flex().id('ae-ed-reset').gap(5).items_center()
             .font_family(MONO).text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.del))
-            .on_click((_e, cx) => {
-              this.updateConfig(resetBuiltinOverride(agentEntriesConfig(), this.machine, ed.entry.builtinKey))
-              notify({ title: tr('Reset {name} to default', { name: ed.entry.defaultName }), level: 'info', timeout: 2000 })
-              this.closeEditor()
-              cx.notify()
-            })
+            .on_click((_e, cx) => this.resetBuiltin(ed.entry, cx))
             .child(icon('rotate-ccw', 12))
             .child(tr('Reset to default'))))
           .when(ed.mode === 'custom-edit', (el) => el.child(h_flex().id('ae-ed-del').gap(5).items_center()
             .font_family(MONO).text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.del))
-            .on_click((_e, cx) => {
-              this.updateConfig(deleteCustomEntry(agentEntriesConfig(), this.machine, ed.entry.id))
-              notify({ title: tr('Removed {name}', { name: ed.entry.name }), level: 'info', timeout: 2000 })
-              this.closeEditor()
-              cx.notify()
-            })
+            .on_click((_e, cx) => this.removeCustom(ed.entry, cx))
             .child(icon('trash', 12))
             .child(tr('Delete')))))
         .child(h_flex().gap(6).items_center()
@@ -537,7 +537,7 @@ export class AgentEntriesSection {
       .child(h_flex().px(14).py(10).gap(12).items_center().min_h(54)
         .child(div().id(`ae-tile-${entry.id}`).flex_none().cursor_pointer().when(!entry.enabled, (el) => el.opacity(0.45))
           .on_click((_e, cx) => this.openEditor(mode, entry, cx))
-          .child(entryTile(t, entry, 28)))
+          .child(tile(t, entry, 28)))
         .child(v_flex().flex_1().min_w(0).gap(3).when(!entry.enabled, (el) => el.opacity(0.45))
           .child(h_flex().gap(7).items_center().min_w(0)
             .child(div().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(entry.name))
@@ -556,17 +556,9 @@ export class AgentEntriesSection {
               .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(tr('not in PATH'))))))
         .child(h_flex().gap(6).items_center().flex_none()
           .when(isBuiltin && entry.overridden && !isEditing, (el) => el.child(iconButton(t, `ae-rst-${entry.id}`, 'rotate-ccw', tr('Reset to default'),
-            (_e, cx) => {
-              this.updateConfig(resetBuiltinOverride(agentEntriesConfig(), this.machine, entry.builtinKey))
-              notify({ title: tr('Reset {name} to default', { name: entry.defaultName }), level: 'info', timeout: 2000 })
-              cx.notify()
-            }, { size: 22, glyph: 12 })))
+            (_e, cx) => this.resetBuiltin(entry, cx), { size: 22, glyph: 12 })))
           .when(!isBuiltin && !isEditing, (el) => el.child(iconButton(t, `ae-del-${entry.id}`, 'trash', tr('Delete'),
-            (_e, cx) => {
-              this.updateConfig(deleteCustomEntry(agentEntriesConfig(), this.machine, entry.id))
-              notify({ title: tr('Removed {name}', { name: entry.name }), level: 'info', timeout: 2000 })
-              cx.notify()
-            }, { size: 22, glyph: 12 })))
+            (_e, cx) => this.removeCustom(entry, cx), { size: 22, glyph: 12 })))
           .child(h_flex().id(`ae-ed-${entry.id}`).h(24).px(8).gap(5).items_center().rounded(6).border_1()
             .border_color(isEditing ? t.accent : t.line2).bg(isEditing ? t.accent + '22' : t.surface)
             .font_family(MONO).text_size(11).font_medium().text_color(isEditing ? t.accent : t.muted).cursor_pointer()

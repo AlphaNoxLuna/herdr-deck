@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from 'herdr'
-import { palette, MONO, icon, entryTile, agentEntriesConfig, tr } from './ui.js'
+import { palette, MONO, icon, tile, agentEntriesConfig, tr } from './ui.js'
 import { showMain } from './nav.js'
 import { openBrowserTab } from './browser.js'
 import { deckSettingsSpec } from './settings.js'
@@ -68,7 +68,7 @@ export class NewMenu {
     action()
   }
 
-  row(t, { id, glyph, label, cmd = '', cmdHi = false, hint = '', enabled = true, active = false, tip = '', action }) {
+  row(t, { id, glyph, label, cmd = '', hint = '', enabled = true, active = false, tip = '', action }) {
     return h_flex().id(`nm-${id}`).h(ROW_H).px(9).gap(9).items_center().rounded(6).flex_none()
       .text_color(enabled ? (active ? t.foreground : t.fg2) : t.dim)
       .when(Boolean(tip), (el) => el.tooltip(tip))
@@ -80,8 +80,8 @@ export class NewMenu {
       .child(glyph)
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(label))
       .when(Boolean(cmd), (el) => el.child(div().max_w(96).truncate().px(5).py(2).rounded(4)
-        .bg(cmdHi ? t.accent + '22' : t.raised)
-        .font_family(MONO).text_size(10).text_color(cmdHi ? t.accent : t.dim).child(cmd)))
+        .bg(t.accent + '22')
+        .font_family(MONO).text_size(10).text_color(t.accent).child(cmd)))
       .when(Boolean(hint), (el) => el.child(div().flex_none().font_family(MONO).text_size(10.5).text_color(t.dim).child(hint)))
   }
 
@@ -106,10 +106,9 @@ export class NewMenu {
     const browserItem = { id: 'browser', glyph: icon('globe', 14).text_color(t.muted), label: tr('Browser'), hint: space?.machine ?? '', enabled: true, action: startBrowser }
     const agentItems = entries.map((a, i) => ({
       id: `agent-${a.id}`,
-      glyph: entryTile(t, a, 16),
+      glyph: tile(t, a, 16),
       label: a.name,
       cmd: a.commandOverridden || a.source === 'custom' ? a.command : '',
-      cmdHi: a.commandOverridden || a.source === 'custom',
       tip: `${a.name} · $ ${a.command}`,
       hint: i < 9 ? String(i + 1) : '',
       enabled: true,

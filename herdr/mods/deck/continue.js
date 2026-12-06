@@ -3,7 +3,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeTextFile } from 'herdr'
-import { MONO, label, mono, note, seg, tile, entryTile, programFor, agentEntriesConfig, icon, tr, Field } from './ui.js'
+import { MONO, label, mono, note, seg, tile, programForAgent, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
 import { enabledMenuAgents } from './lib/entries.js'
 import {
@@ -80,13 +80,14 @@ export class ContinueCard {
     return enabledMenuAgents(machine, raw, agentEntriesConfig())
   }
 
-  /** Models available in Antigravity on that machine (`agy models`), asked once. */
-  agModelsOn(machine, cx) {
-    const k = machine ?? ''
+  /** Models available in Antigravity on that machine (`<bin> models`), asked once per machine+binary. */
+  agModelsOn(machine, bin, cx) {
+    const cmd = bin || 'agy'
+    const k = `${machine ?? ''}\0${cmd}`
     if (!(k in this.agModels) && !checking()) {
       this.agModels[k] = 'loading'
       cx.spawn(async (cx) => {
-        const r = await exec('agy', ['models'], { on: machine, timeout: 25_000 }).catch(() => null)
+        const r = await exec(cmd, ['models'], { on: machine, timeout: 25_000 }).catch(() => null)
         const parsed = r?.code === 0 ? parseAntigravityModels(r.stdout) : []
         this.agModels[k] = { ids: parsed.map((m) => m.id), labels: new Map(parsed.map((m) => [m.id, m.label])) }
         cx.notify()
@@ -112,7 +113,7 @@ export class ContinueCard {
     message.set_value(this.defaultMessage(a))
     const current = usageEntry(a)?.summary?.model ?? null
     const proto = target.protocol ?? target.key
-    const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
+    const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, target.run?.[0], cx) : { ids: [], labels: new Map() }
     this.s = {
       address: a.address, target,
       model: proto === a.kind && current && modelChoices(proto, current, agList.ids).includes(current) ? current : '',
@@ -238,7 +239,7 @@ export class ContinueCard {
           .text_size(12.5).text_color(s?.target.id === p.id ? t.foreground : t.fg2).cursor_pointer().hover((st) => st.bg(t.hover))
           .tooltip(`${p.name} · $ ${p.command}`)
           .on_click((_e, cx) => this.pick(a, p, cx))
-          .child(entryTile(t, p, 16))
+          .child(tile(t, p, 16))
           .child(div().flex_1().min_w(0).truncate().child(p.name))
           .when(p.commandOverridden || p.source === 'custom', (el) => el.child(mono(t, p.command, 10)))))
         .when(!targets.length, (el) => el.child(mono(t, this.known[a.machine ?? ''] === 'loading' ? tr('Looking for agents on this machine…') : tr('No agent program found on this machine.'), 11))))
@@ -252,7 +253,7 @@ export class ContinueCard {
     const over = tokens > BUDGET
     const sec = () => v_flex().gap(8).pt(12).border_t(1).border_color(t.border)
     const proto = s.target.protocol ?? s.target.key
-    const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, cx) : { ids: [], labels: new Map() }
+    const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, s.target.run?.[0], cx) : { ids: [], labels: new Map() }
     const models = modelChoices(proto, s.model || null, agList.ids)
     const modelLabel = (m) => (!m ? tr('default') : (agList.labels.get(m) ?? m))
     const shown = s.items.slice(-SHOWN).reverse()
@@ -260,8 +261,8 @@ export class ContinueCard {
     return [
       sec()
         .child(h_flex().gap(7).items_center().font_family(MONO).text_size(11.5).text_color(t.fg2)
-          .child(tile(t, programFor(a.machine, a.program, a.app), 14)).child(a.address).child(div().text_color(t.dim).child('→'))
-          .child(entryTile(t, s.target, 14)).child(proto === a.kind ? tr('fresh session') : tr('new tab'))
+          .child(tile(t, programForAgent(a), 14)).child(a.address).child(div().text_color(t.dim).child('→'))
+          .child(tile(t, s.target, 14)).child(proto === a.kind ? tr('fresh session') : tr('new tab'))
           .child(div().flex_1())
           .when(models.length > 1 && models.length <= 4, (el) => el.child(seg(t, 'hand-model', models.map((m) => ({ value: m, label: modelLabel(m) })), s.model,
             (v, cx) => { s.model = v; cx.notify() }, { h: 22, size: 10 })))

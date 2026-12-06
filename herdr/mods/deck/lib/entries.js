@@ -13,6 +13,8 @@ export const BUILTIN_ENTRIES = [
     tint: false,
     tile: '#1c1d21',
     color: '#ffffff',
+    defaultPreset: 'claude',
+    defaultColor: '#d97757',
   },
   {
     key: 'codex',
@@ -23,6 +25,8 @@ export const BUILTIN_ENTRIES = [
     tint: false,
     tile: '#1c1d21',
     color: '#ffffff',
+    defaultPreset: 'codex',
+    defaultColor: '#e8eaed',
   },
   {
     key: 'antigravity',
@@ -33,6 +37,8 @@ export const BUILTIN_ENTRIES = [
     tint: false,
     tile: '#1c1d21',
     color: '#ffffff',
+    defaultPreset: 'agy',
+    defaultColor: '#5ab0ff',
   },
 ]
 
@@ -69,6 +75,19 @@ export const ICON_COLORS = [
 ]
 
 export const machineKey = (machine) => (machine ? String(machine) : '')
+
+export const makeCustomEntryId = () => `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+
+export function shortHash(s) {
+  let h = 5381
+  const str = String(s ?? '')
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0
+  return h.toString(16)
+}
+
+export function isHexColor(s) {
+  return /^#[0-9a-f]{6}$/i.test(String(s ?? '').trim())
+}
 
 /** Splits a shell-like command string into argv, respecting single/double quotes and escapes. */
 export function parseCommand(input) {
@@ -108,6 +127,8 @@ export function parseCommand(input) {
   return out
 }
 
+export const hasValidCommand = (input) => parseCommand(input).length > 0
+
 /** Formats an argv array back into an editable single-line command string. */
 export function formatCommand(argv) {
   if (!Array.isArray(argv)) return ''
@@ -126,14 +147,8 @@ export function contrastFg(hex) {
   return lum > 0.56 ? '#0a0b0d' : '#ffffff'
 }
 
-export function iconsEqual(a, b) {
-  if (!a && !b) return true
-  if (!a || !b) return false
-  if (a.kind !== b.kind || String(a.color ?? '').toLowerCase() !== String(b.color ?? '').toLowerCase()) return false
-  if (a.kind === 'preset') return a.preset === b.preset
-  if (a.kind === 'text') return a.text === b.text
-  if (a.kind === 'image') return a.path === b.path
-  return false
+export function builtinDef(key) {
+  return BUILTIN_ENTRIES.find((b) => b.key === key) ?? null
 }
 
 function machineConfig(allConfig, machine) {
@@ -156,7 +171,7 @@ export function resolveMachineEntries(machine, knownList, allConfig) {
     const defaultCommand = formatCommand(defaultRun)
     const defaultName = known?.name || def.defaultName
     const ov = cfg.builtins[def.key] ?? null
-    const ovCommand = typeof ov?.command === 'string' && ov.command.trim() ? ov.command.trim() : ''
+    const ovCommand = typeof ov?.command === 'string' && hasValidCommand(ov.command) ? ov.command.trim() : ''
     const command = ovCommand || defaultCommand
     const run = ovCommand ? parseCommand(ovCommand) : [...defaultRun]
     const name = typeof ov?.name === 'string' && ov.name.trim() ? ov.name.trim() : defaultName
@@ -237,9 +252,48 @@ function builtinKeyFromProgram(program, app) {
   return null
 }
 
-/** Applies a machine's customized built-in display name / icon onto a live agent's program object. */
-export function resolveRunningProgram(machine, program, app, allConfig) {
+function argvMatches(entryRun, launchedArgv) {
+  if (!entryRun.length || !Array.isArray(launchedArgv) || launchedArgv.length < entryRun.length) return false
+  for (let i = 0; i < entryRun.length; i++) {
+    if (entryRun[i] !== launchedArgv[i]) return false
+  }
+  return true
+}
+
+function findMatchingCustomEntry(machine, argv, allConfig) {
+  if (!Array.isArray(argv) || !argv.length) return null
+  const custom = machineConfig(allConfig, machine).custom
+  let best = null
+  let bestLen = 0
+  for (const c of custom) {
+    if (!c || typeof c.command !== 'string') continue
+    const run = parseCommand(c.command)
+    if (run.length > bestLen && argvMatches(run, argv)) {
+      best = c
+      bestLen = run.length
+    }
+  }
+  return best
+}
+
+/** Returns the configured log protocol ('claude' | 'codex' | 'antigravity') for a custom entry's argv, else null. */
+export function resolveEntryProtocol(machine, argv, allConfig) {
+  const match = findMatchingCustomEntry(machine, argv, allConfig)
+  const p = match?.protocol
+  return p === 'claude' || p === 'codex' || p === 'antigravity' ? p : null
+}
+
+/** Applies a machine's matching custom entry or built-in override onto a live agent's program object. */
+export function resolveRunningProgram(machine, program, app, allConfig, argv = null) {
   if (!program) return program
+  const custom = findMatchingCustomEntry(machine, argv, allConfig)
+  if (custom) {
+    return {
+      ...program,
+      name: (custom.name || '').trim() || program.name,
+      ...(custom.icon ? { iconSpec: custom.icon } : {}),
+    }
+  }
   const bkey = builtinKeyFromProgram(program, app)
   if (!bkey) return program
   const ov = machineConfig(allConfig, machine).builtins[bkey]
@@ -250,17 +304,21 @@ export function resolveRunningProgram(machine, program, app, allConfig) {
   return { ...program, name, ...(iconSpec ? { iconSpec } : {}) }
 }
 
-/** Updates a built-in override for one machine without mutating input. */
+/** Updates a built-in override for one machine, stripping empty fields and removing empty overrides. */
 export function setBuiltinOverride(allConfig, machine, key, patch) {
   const mk = machineKey(machine)
   const cur = machineConfig(allConfig, machine)
-  const prev = cur.builtins[key] ?? {}
+  const merged = { ...(cur.builtins[key] ?? {}), ...patch }
+  const cleaned = {}
+  for (const [k, v] of Object.entries(merged)) {
+    if (v !== undefined && v !== null) cleaned[k] = v
+  }
+  const builtins = { ...cur.builtins }
+  if (Object.keys(cleaned).length) builtins[key] = cleaned
+  else delete builtins[key]
   return {
     ...(allConfig && typeof allConfig === 'object' ? allConfig : {}),
-    [mk]: {
-      ...cur,
-      builtins: { ...cur.builtins, [key]: { ...prev, ...patch } },
-    },
+    [mk]: { ...cur, builtins },
   }
 }
 
@@ -299,7 +357,7 @@ export function deleteCustomEntry(allConfig, machine, id) {
 }
 
 /** Copies a custom entry to another machine with a fresh unique id. */
-export function copyCustomEntry(allConfig, entry, toMachine, makeId = () => `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`) {
+export function copyCustomEntry(allConfig, entry, toMachine, makeId = makeCustomEntryId) {
   return upsertCustomEntry(allConfig, toMachine, { ...entry, id: makeId() })
 }
 

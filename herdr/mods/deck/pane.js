@@ -32,7 +32,7 @@ export class PaneHead {
     const modTab = modOwner?.tabs?.find((tb) => tb.id === p.tab) ?? null
     const browserMeta = modTab ? shared(BROWSER_TABS)?.[browserTabKey(modOwner.id, modTab.name)] : null
     const shownMachine = machine ?? browserMeta?.on ?? null
-    const prog = programFor(shownMachine, p.program, p.app)
+    const prog = programFor(shownMachine, p.program, p.app, agent?.argv ?? null)
     const name = p.name || modTab?.name || (prog?.agent || prog?.shell ? prog.name : null) || p.title || prog?.name || tr('terminal')
     const where = p.cwd ? (machine ? p.cwd : tildify(p.cwd, home())) : ''
     const st = p.status

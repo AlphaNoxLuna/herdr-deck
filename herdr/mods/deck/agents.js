@@ -2,7 +2,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { machines, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, icon, label, chip, seg, dot, tile, programFor, machineTag, machineColor, blockedNote, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
+import { palette, MONO, icon, label, chip, seg, dot, tile, programForAgent, machineTag, machineColor, blockedNote, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
 import { boardOpen, pickAgent, selectedAgent, toggleBoard } from './nav.js'
 import { agentTitle, agentElapsed, groupHelpers } from './lib/board.js'
@@ -47,7 +47,7 @@ export class Agents {
         .when(Boolean(l), (el) => el.border_l(1).border_color(t.line2))
         .when(l === '└' || l === '├', (el) => el.border_b(1).rounded_bl(5))))
       .child(div().pt(5).child(dot(t, a.status, 8)))
-      .child(tile(t, programFor(a.machine, a.program, a.app), 18))
+      .child(tile(t, programForAgent(a), 18))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(a.status === 'idle' && !selected ? t.fg2 : t.foreground).child(agentTitle(a)))

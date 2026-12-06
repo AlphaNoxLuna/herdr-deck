@@ -4,7 +4,7 @@
 import { div, PathBuilder, Background } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, focused, shared, checking, window as win } from 'herdr'
-import { palette, MONO, label, mono, dot, pill, tile, programFor, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
+import { palette, MONO, label, mono, dot, pill, tile, programForAgent, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
 import { agentList, usageOf, usageEntry, contextOf, claudeLogin, antigravityHeartbeat, accounts, pump, rev } from './data.js'
 import { pickAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
@@ -89,7 +89,7 @@ export class Agent {
     const total = s ? s.tokens.input + s.tokens.output : 0
     const cacheHit = s ? s.tokens.cacheRead / Math.max(1, s.tokens.cacheRead + s.tokens.input + s.tokens.cacheWrite) : 0
     const since = a.since ?? now
-    const prog = programFor(a.machine, a.program, a.app)
+    const prog = programForAgent(a)
     const jump = (id, address, text) => div().id(id).text_color(t.accent).cursor_pointer().truncate()
       .on_click(() => { const x = agentList().find((y) => y.address === address); if (x) pickAgent(x) }).child(text)
     return v_flex().flex_none().rounded(10).border_1().border_color(t.border).bg(t.panel2).overflow_hidden()

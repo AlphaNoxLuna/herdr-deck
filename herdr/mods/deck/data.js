@@ -9,7 +9,8 @@ import {
 } from './lib/usage.js'
 import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
 import { machineOf } from './lib/format.js'
-import { tr } from './ui.js'
+import { resolveEntryProtocol } from './lib/entries.js'
+import { agentEntriesConfig, tr } from './ui.js'
 
 // Kept on globalThis so it outlives a reload of this module, and set up on first use rather than
 // at the top level: a broken save runs its top-level code but keeps the old build (AGENTS.md).
@@ -30,14 +31,14 @@ const bump = () => store().rev++
 const key = (machine) => machine ?? ''
 const normModel = (m) => String(m ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '')
 
-/** claude | codex | antigravity | null, from the agent's report or its program. */
-export function kindOf(a) {
+/** claude | codex | antigravity | null, from the agent's report, program, or configured custom protocol. */
+export function kindOf(a, machine = null, argv = null) {
   const app = a?.app
   const k = a?.program?.key
   if (app === 'claude-code' || k === 'claude') return 'claude'
   if (app === 'codex' || k === 'codex') return 'codex'
   if (app === 'antigravity' || k === 'antigravity' || k === 'agy') return 'antigravity'
-  return null
+  return resolveEntryProtocol(machine, argv, agentEntriesConfig())
 }
 
 /** Every agent, with the facts the panels need: machine, folder, branch, parent, helpers. */
@@ -49,14 +50,17 @@ export function agentList() {
   const out = listed.map((a) => {
     const rec = byAddress.get(a.address)
     const pane = paneOf.get(a.pane)
+    const machine = machineOf(a.address)
+    const argv = Array.isArray(rec?.argv) ? rec.argv : null
     return {
       ...a,
-      machine: machineOf(a.address),
+      machine,
+      argv,
       cwd: rec?.foreground?.cwd ?? pane?.cwd ?? rec?.cwd ?? null,
       branch: pane?.branch ?? null,
       pid: rec?.foreground?.pid ?? null,
       parent: rec?.parent ?? null,
-      kind: kindOf(a),
+      kind: kindOf(a, machine, argv),
       helper: false,
     }
   })
@@ -64,13 +68,15 @@ export function agentList() {
   // Helpers that don't report a status still belong under their parent.
   for (const k of all) {
     if (!k.parent || k.state !== 'live' || known.has(k.address)) continue
+    const machine = machineOf(k.address)
+    const argv = Array.isArray(k.argv) ? k.argv : null
     out.push({
       address: k.address, pane: null, space: null, space_name: '', tab: null, tab_name: '',
       status: k.status === 'error' ? 'blocked' : k.status === 'done' ? 'idle' : (k.status ?? 'idle'),
       since: k.status_ms ?? null, app: k.report?.app ?? null, program: k.program, title: k.name || k.template || k.program?.name || k.address,
       pane_name: null, seq: 0, pinned: false, focused: false,
-      machine: machineOf(k.address), cwd: k.foreground?.cwd ?? k.cwd ?? null, branch: null, pid: k.foreground?.pid ?? null,
-      parent: k.parent, kind: kindOf(k), helper: true,
+      machine, argv, cwd: k.foreground?.cwd ?? k.cwd ?? null, branch: null, pid: k.foreground?.pid ?? null,
+      parent: k.parent, kind: kindOf(k, machine, argv), helper: true,
     })
   }
   for (const a of out) if (a.parent) a.helper = true
