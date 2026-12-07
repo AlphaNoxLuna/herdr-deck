@@ -5,7 +5,10 @@ import { mkdirSync, mkdtempSync, writeFileSync, utimesSync, realpathSync, chmodS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { USAGE_SH, ACCOUNT_SH, GIT_SNAPSHOT_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
-import { CLAUDE_STATUSLINE_SH, INSTALL_CLAUDE_STATUSLINE_SH, claudeInstallArgs, patchClaudeSettings } from '../mods/deck/lib/statusline.js'
+import {
+  CLAUDE_STATUSLINE_SH, INSTALL_CLAUDE_STATUSLINE_SH, claudeInstallArgs, patchClaudeSettings,
+  ANTIGRAVITY_STATUSLINE_SH, INSTALL_ANTIGRAVITY_STATUSLINE_SH, antigravityInstallArgs, patchAntigravitySettings,
+} from '../mods/deck/lib/statusline.js'
 import { PRUNE_ARCHIVE_SH } from '../mods/deck/lib/handoff.js'
 
 function home() {
@@ -482,6 +485,75 @@ test('INSTALL_CLAUDE_STATUSLINE_SH python3 fallback works identically when node 
   const acc = parseAccountOutput(run(h, ACCOUNT_SH, [''])).claude['']
   assert.equal(acc.statusLineInstalled, true)
   assert.equal(acc.heartbeat.windows[0].pct, 12)
+})
+
+test('patchAntigravitySettings keeps default statusLine stacked when fresh, wraps prior command, and re-enables disabled hook', () => {
+  const script = '/Users/me/.gemini/antigravity-cli/deck-statusline.sh'
+
+  const fresh = patchAntigravitySettings('', script)
+  assert.equal(fresh.error, null)
+  assert.equal(fresh.prevMode, 'clear')
+  assert.deepEqual(JSON.parse(fresh.settingsJson), {
+    statusLine: { type: 'command', command: script, enabled: true, stack_with_default: true },
+  })
+
+  const wrapped = patchAntigravitySettings(JSON.stringify({
+    model: 'Gemini 4 Neon',
+    statusLine: { type: 'command', command: 'my-agy-bar', enabled: false, stack_with_default: false, padding: 1 },
+  }), script)
+  assert.equal(wrapped.error, null)
+  assert.equal(wrapped.prevCommand, 'my-agy-bar')
+  assert.equal(wrapped.prevMode, 'set')
+  assert.deepEqual(JSON.parse(wrapped.settingsJson), {
+    model: 'Gemini 4 Neon',
+    statusLine: { type: 'command', command: script, enabled: true, stack_with_default: false, padding: 1 },
+  })
+
+  const again = patchAntigravitySettings(wrapped.settingsJson, script)
+  assert.equal(again.alreadyInstalled, true)
+  assert.equal(again.prevMode, 'keep')
+})
+
+test('installing and running Antigravity deck-statusline.sh writes global and per-conversation heartbeats and detects disabled state', () => {
+  const h = home()
+  const ag = join(h, '.gemini/antigravity-cli')
+  const cid = '22222222-3333-4444-5555-666666666666'
+  const payload = JSON.stringify({
+    conversation_id: cid,
+    conversation_title: 'Ship statusLine',
+    model: { id: 'Gemini 4 Neon (XHigh)', display_name: 'Gemini 4 Neon (XHigh)' },
+    context_window: { context_window_size: 1048576, current_usage: { input_tokens: 12000, cache_read_input_tokens: 40000 } },
+    cost: { total_usd: 0.25 },
+    email: 'me@example.com',
+    plan_tier: 'Google AI Ultra',
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.7, reset_time: '2026-12-07T23:00:00Z' },
+      'gemini-weekly': { remaining_fraction: 0.9, reset_time: '2026-12-13T00:00:00Z' },
+    },
+  })
+
+  // Fresh install into ~/.gemini/antigravity-cli.
+  run(h, INSTALL_ANTIGRAVITY_STATUSLINE_SH, antigravityInstallArgs())
+  assert.equal(statSync(join(ag, 'settings.json')).mode & 0o777, 0o600)
+  const out = execFileSync(join(ag, 'deck-statusline.sh'), [], { input: payload, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+  assert.equal(out, '')
+  assert.equal(statSync(join(ag, 'deck-heartbeat.json')).mode & 0o777, 0o600)
+  assert.equal(statSync(join(ag, `deck-heartbeats/${cid}.json`)).mode & 0o777, 0o600)
+
+  const acc = parseAccountOutput(run(h, ACCOUNT_SH, [''])).antigravity
+  assert.equal(acc.statusLineInstalled, true)
+  assert.equal(acc.heartbeat.email, 'me@example.com')
+  assert.equal(acc.heartbeat.windows[0].pct, 30)
+
+  // A follow-up payload without quota updates per-conversation heartbeat without wiping global quota.
+  const noQuota = JSON.stringify({ conversation_id: cid, conversation_title: 'Updated title', context_window: { context_window_size: 1048576 } })
+  execFileSync(join(ag, 'deck-statusline.sh'), [], { input: noQuota, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+  const accAfter = parseAccountOutput(run(h, ACCOUNT_SH, [''])).antigravity
+  assert.equal(accAfter.heartbeat.windows[0].pct, 30)
+
+  // Disabled statusLine in settings.json must report statusLineInstalled: false.
+  put(join(ag, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: join(ag, 'deck-statusline.sh'), enabled: false } }))
+  assert.equal(parseAccountOutput(run(h, ACCOUNT_SH, [''])).antigravity.statusLineInstalled, false)
 })
 
 test('PRUNE_ARCHIVE_SH keeps the archive folder private and refuses a symlinked one', () => {

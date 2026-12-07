@@ -7,7 +7,7 @@ import { spaces, focused, shared, checking, window as win } from 'herdr'
 import { palette, MONO, label, mono, dot, pill, tile, programForAgent, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
 import {
   agentList, usageOf, usageEntry, contextOf, claudeLogin, claudeConfigResolved, claudeConfigOf, claudeSetupState, enableClaudeStatusLine,
-  antigravityHeartbeat, accounts, pump, rev,
+  antigravityLogin, antigravityHeartbeat, antigravitySetupState, enableAntigravityStatusLine, accounts, pump, rev,
 } from './data.js'
 import { pickAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
@@ -214,33 +214,51 @@ export class Agent {
       .when(pct >= 80, (el) => el.child(mono(t, `▲ ${tr('near the limit')}`, 10.5, t.warn)))
   }
 
-  claudeEmptyLimits(t, a) {
-    if (!claudeConfigResolved(a)) {
-      return note(t, tr('Checking Claude configuration…'))
-    }
-    const login = claudeLogin(a)
-    const cfg = claudeConfigOf(a)
-    if (login?.statusLineInstalled) {
-      return note(t, tr('Limits appear after the next Claude Code reply.'))
-    }
-    const setup = claudeSetupState(a.machine, cfg)
+  statusLineEmptyLimits(t, { id, machine, installed, setup, pendingText, enableText, onEnable }) {
+    if (installed) return note(t, pendingText)
     const busy = Boolean(setup?.inflight)
     const btnText = busy
       ? tr('Enabling…')
-      : a.machine
-        ? tr('Enable on {machine}', { machine: a.machine })
+      : machine
+        ? tr('Enable on {machine}', { machine })
         : tr('Enable on this computer')
     return v_flex().gap(8)
-      .child(note(t, tr('Enable Deck’s status line hook to read Claude Code limits (keeps any existing status line).')))
+      .child(note(t, enableText))
       .child(h_flex()
-        .child(h_flex().id(`claude-sl-enable-${a.machine ?? 'local'}`).h(26).px(10).items_center().rounded(6).border_1()
+        .child(h_flex().id(id).h(26).px(10).items_center().rounded(6).border_1()
           .font_family(MONO).text_size(11).font_medium()
           .border_color(t.line2).bg(t.surface).text_color(t.fg2)
           .when(busy, (el) => el.opacity(0.5))
           .when(!busy, (el) => el.cursor_pointer().hover((st) => st.border_color(t.accent).bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => enableClaudeStatusLine(cx, a.machine, cfg)))
+            .on_click((_e, cx) => onEnable(cx)))
           .child(btnText)))
       .when(Boolean(setup?.error), (el) => el.child(mono(t, setup.error, 10.5, t.del)))
+  }
+
+  claudeEmptyLimits(t, a) {
+    if (!claudeConfigResolved(a)) return note(t, tr('Checking Claude configuration…'))
+    const cfg = claudeConfigOf(a)
+    return this.statusLineEmptyLimits(t, {
+      id: `claude-sl-enable-${a.machine ?? 'local'}`,
+      machine: a.machine,
+      installed: Boolean(claudeLogin(a)?.statusLineInstalled),
+      setup: claudeSetupState(a.machine, cfg),
+      pendingText: tr('Limits appear after the next Claude Code reply.'),
+      enableText: tr('Enable Deck’s status line hook to read Claude Code limits (keeps any existing status line).'),
+      onEnable: (cx) => enableClaudeStatusLine(cx, a.machine, cfg),
+    })
+  }
+
+  antigravityEmptyLimits(t, a) {
+    return this.statusLineEmptyLimits(t, {
+      id: `agy-sl-enable-${a.machine ?? 'local'}`,
+      machine: a.machine,
+      installed: Boolean(antigravityLogin(a)?.statusLineInstalled),
+      setup: antigravitySetupState(a.machine),
+      pendingText: tr('Limits appear after the next Antigravity reply.'),
+      enableText: tr('Enable Deck’s status line hook to read Antigravity limits in real time (keeps the default or existing status line).'),
+      onEnable: (cx) => enableAntigravityStatusLine(cx, a.machine),
+    })
   }
 
   /** The limits of the login this agent runs under: the login's, so they count its other agents too. */
@@ -262,7 +280,7 @@ export class Agent {
         a.kind === 'codex'
           ? note(t, tr('Limits appear after the next Codex request on this login.'))
           : a.kind === 'antigravity'
-            ? note(t, tr('Fetching Antigravity quota (or configure statusLine for live updates).'))
+            ? this.antigravityEmptyLimits(t, a)
             : this.claudeEmptyLimits(t, a),
       ))
       .when(multi && acc.windows.length > 0, (el) => el.child(h_flex().gap(12).font_family(MONO).text_size(10.5).text_color(t.muted)
