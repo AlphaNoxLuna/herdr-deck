@@ -6,13 +6,14 @@ import { h_flex, v_flex } from 'gpui-base'
 import { spaces, focused, shared, checking, window as win } from 'herdr'
 import { palette, MONO, label, mono, dot, pill, tile, programForAgent, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
 import {
-  agentList, usageOf, usageEntry, contextOf, claudeLogin, claudeConfigOf, claudeSetupState, enableClaudeStatusLine,
+  agentList, usageOf, usageEntry, contextOf, claudeLogin, claudeConfigResolved, claudeConfigOf, claudeSetupState, enableClaudeStatusLine,
   antigravityHeartbeat, accounts, pump, rev,
 } from './data.js'
 import { pickAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
 import { ContinueCard, handoffOf } from './continue.js'
 import { ago, duration, kfmt, num, basename } from './lib/format.js'
+import { sessionIdFromPath } from './lib/usage.js'
 
 const AUTO_COMPACT = 0.8
 const SEG = { base: '#338ced', conversation: '#00a888' }
@@ -85,7 +86,7 @@ export class Agent {
     const agHb = a.kind === 'antigravity' ? antigravityHeartbeat(a) : null
     const acc = accounts().find((x) => x.agents.some((y) => y.address === a.address))
     const link = handoffOf(a.address)
-    const sid = entry?.file ? basename(entry.file).replace(/\.jsonl$/, '') : null
+    const sid = sessionIdFromPath(entry?.file)
     const cost = a.kind === 'antigravity'
       ? (agHb?.cost ?? null)
       : (s?.cost ?? (login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null))
@@ -214,6 +215,9 @@ export class Agent {
   }
 
   claudeEmptyLimits(t, a) {
+    if (!claudeConfigResolved(a)) {
+      return note(t, tr('Checking Claude configuration…'))
+    }
     const login = claudeLogin(a)
     const cfg = claudeConfigOf(a)
     if (login?.statusLineInstalled) {

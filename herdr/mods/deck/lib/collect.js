@@ -177,111 +177,81 @@ export function parseUsageOutput(out) {
  * own statusLine heartbeat). args: Claude config folders ("" for the default ~/.claude). Reads
  * named fields only: tokens and keys never leave their files.
  */
-export const ACCOUNT_SH = String.raw`for d in "$@"; do
+const CLAUDE_JSON_AWK = String.raw`{ s = s " " $0 }
+END {
+  n = length(s); d = 0; ev = 0; lk = ""; im = 0; mid = ""; mmax = ""
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") continue
+    if (ch == "{") {
+      d++; ctx[d] = ev ? lk : ""; is_obj[d] = 1; ev = 0; lk = ""
+      if (mode == "catalog" && im && d == im + 1) { mid = ""; mmax = "" }
+    } else if (ch == "}") {
+      if (mode == "catalog" && im && d == im + 1 && mid != "" && mmax != "") print "M\t" mid "\t" mmax
+      d--; ev = 0
+    } else if (ch == "[") {
+      d++; ctx[d] = ev ? lk : ""; is_obj[d] = 0; ev = 0; lk = ""
+      if (mode == "catalog" && !im && ctx[d] == "models") im = d
+    } else if (ch == "]") {
+      if (mode == "catalog" && d == im) im = 0
+      d--; ev = 0
+    } else if (ch == ":") { ev = 1 }
+    else if (ch == ",") { ev = 0; lk = "" }
+    else if (ch == "\"") {
+      v = ""; i++
+      while (i <= n) {
+        c2 = substr(s, i, 1)
+        if (c2 == "\\") { i++; v = v substr(s, i, 1) }
+        else if (c2 == "\"") break
+        else v = v c2
+        i++
+      }
+      if (is_obj[d] && !ev) lk = v
+      else {
+        if (mode == "settings" && has_exec == "1" && d == 2 && ctx[2] == "statusLine" && lk == "command" && index(v, "deck-statusline.sh") > 0) print "S\t1"
+        else if (mode == "catalog" && im && d == im + 1 && lk == "id") mid = v
+        ev = 0
+      }
+    } else {
+      v = ch
+      while (i < n && substr(s, i + 1, 1) ~ /[0-9A-Za-z.+-]/) { i++; v = v substr(s, i, 1) }
+      if (v ~ /^[0-9]+$/) {
+        if (mode == "settings") {
+          if (d == 1 && lk == "autoCompactWindow") print "W\t\t" v
+          else if (d == 3 && ctx[2] == "modelSettings" && lk == "autoCompactWindow" && ctx[3] != "") print "W\t" ctx[3] "\t" v
+        } else if (mode == "catalog" && im && d == im + 2 && ctx[d] == "runtime" && lk == "max_input_tokens") {
+          mmax = v
+        }
+      }
+      ev = 0
+    }
+  }
+}`
+
+export const ACCOUNT_SH = `for d in "$@"; do
   if [ -z "$d" ] || [ "$d" = "$HOME/.claude" ]; then dir="$HOME/.claude" c="$HOME/.claude.json"; else dir=$d c="$d/.claude.json"; fi
-  printf 'D\t%s\n' "$d"
+  printf 'D\\t%s\\n' "$d"
   if [ -f "$c" ]; then
-    printf 'J\n'
+    printf 'J\\n'
     for k in accountUuid emailAddress planDisplayName organizationName billingType; do
-      v=$(grep -o "\"$k\": *\"[^\"]*\"" "$c" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
-      [ -n "$v" ] && printf 'C\t%s\t%s\n' "$k" "$v"
+      v=$(grep -o "\\"$k\\": *\\"[^\\"]*\\"" "$c" | head -n 1 | sed 's/^[^:]*: *"\\(.*\\)"$/\\1/')
+      [ -n "$v" ] && printf 'C\\t%s\\t%s\\n' "$k" "$v"
     done
   fi
   h="$dir/deck-heartbeat.json"
   if [ -f "$h" ]; then
-    mt=$(stat -f %m "$h" 2>/dev/null || stat -c %Y "$h" 2>/dev/null || echo 0)
-    printf 'H\t%s\t%s\n' "$mt" "$(tr -d '\n\r' < "$h")"
+    mt=$(stat -c %Y "$h" 2>/dev/null || stat -f %m "$h" 2>/dev/null || echo 0)
+    printf 'H\\t%s\\t%s\\n' "$mt" "$(tr -d '\\n\\r' < "$h")"
   fi
   st="$dir/settings.json"
   if [ -f "$st" ]; then
-    awk '
-      { s = s " " $0 }
-      END {
-        n = length(s); d = 0; ev = 0; lk = ""
-        for (i = 1; i <= n; i++) {
-          ch = substr(s, i, 1)
-          if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") continue
-          if (ch == "{") { d++; ctx[d] = ev ? lk : ""; is_obj[d] = 1; ev = 0; lk = "" }
-          else if (ch == "}") { d--; ev = 0 }
-          else if (ch == "[") { d++; ctx[d] = ev ? lk : ""; is_obj[d] = 0; ev = 0; lk = "" }
-          else if (ch == "]") { d--; ev = 0 }
-          else if (ch == ":") { ev = 1 }
-          else if (ch == ",") { ev = 0; lk = "" }
-          else if (ch == "\"") {
-            v = ""; i++
-            while (i <= n) {
-              c2 = substr(s, i, 1)
-              if (c2 == "\\") { i++; v = v substr(s, i, 1) }
-              else if (c2 == "\"") break
-              else v = v c2
-              i++
-            }
-            if (is_obj[d] && !ev) lk = v
-            else {
-              if (d == 2 && ctx[2] == "statusLine" && lk == "command" && index(v, "deck-statusline.sh") > 0) print "S\t1"
-              ev = 0
-            }
-          } else {
-            v = ch
-            while (i < n && substr(s, i + 1, 1) ~ /[0-9A-Za-z.+-]/) { i++; v = v substr(s, i, 1) }
-            if (v ~ /^[0-9]+$/) {
-              if (d == 1 && lk == "autoCompactWindow") print "W\t\t" v
-              else if (d == 3 && ctx[2] == "modelSettings" && lk == "autoCompactWindow" && ctx[3] != "") print "W\t" ctx[3] "\t" v
-            }
-            ev = 0
-          }
-        }
-      }
-    ' "$st" 2>/dev/null
+    he=0; [ -x "$dir/deck-statusline.sh" ] && he=1
+    awk -v mode=settings -v has_exec="$he" '${CLAUDE_JSON_AWK}' "$st" 2>/dev/null
   fi
-  mc=$(ls -t "$dir"/cache/model-catalog/*.json 2>/dev/null | head -n 1)
-  if [ -n "$mc" ] && [ -f "$mc" ]; then
-    awk '
-      { s = s " " $0 }
-      END {
-        n = length(s); d = 0; ev = 0; lk = ""; im = 0; mid = ""; mmax = ""
-        for (i = 1; i <= n; i++) {
-          ch = substr(s, i, 1)
-          if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") continue
-          if (ch == "{") {
-            d++; ctx[d] = ev ? lk : ""; is_obj[d] = 1; ev = 0; lk = ""
-            if (im && d == im + 1) { mid = ""; mmax = "" }
-          } else if (ch == "}") {
-            if (im && d == im + 1 && mid != "" && mmax != "") print "M\t" mid "\t" mmax
-            d--; ev = 0
-          } else if (ch == "[") {
-            d++; ctx[d] = ev ? lk : ""; is_obj[d] = 0; ev = 0; lk = ""
-            if (!im && ctx[d] == "models") im = d
-          } else if (ch == "]") {
-            if (d == im) im = 0
-            d--; ev = 0
-          } else if (ch == ":") { ev = 1 }
-          else if (ch == ",") { ev = 0; lk = "" }
-          else if (ch == "\"") {
-            v = ""; i++
-            while (i <= n) {
-              c2 = substr(s, i, 1)
-              if (c2 == "\\") { i++; v = v substr(s, i, 1) }
-              else if (c2 == "\"") break
-              else v = v c2
-              i++
-            }
-            if (is_obj[d] && !ev) lk = v
-            else {
-              if (im && d == im + 1 && lk == "id") mid = v
-              ev = 0
-            }
-          } else {
-            v = ch
-            while (i < n && substr(s, i + 1, 1) ~ /[0-9A-Za-z.+-]/) { i++; v = v substr(s, i, 1) }
-            if (im && d == im + 2 && ctx[d] == "runtime" && lk == "max_input_tokens" && v ~ /^[0-9]+$/) mmax = v
-            ev = 0
-          }
-        }
-      }
-    ' "$mc" 2>/dev/null
-  fi
-done
+  ls -tr "$dir"/cache/model-catalog/*.json 2>/dev/null | while IFS= read -r mc; do
+    [ -f "$mc" ] && awk -v mode=catalog '${CLAUDE_JSON_AWK}' "$mc" 2>/dev/null
+  done
+done` + String.raw`
 a="$HOME/.codex/auth.json"
 if [ -f "$a" ]; then
   m=$(grep -o '"auth_mode": *"[^"]*"' "$a" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
@@ -407,97 +377,3 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
   [ -n "$lg" ] && printf '\nRecent commits:\n%s\n' "$lg"
 } | head -c 4096
 exit 0`
-
-/**
- * Deck's own Claude Code statusLine script: caches raw statusLine stdin JSON atomically to
- * <config>/deck-heartbeat.json and transparently forwards stdin to any prior statusLine command.
- */
-export const CLAUDE_STATUSLINE_SH = String.raw`#!/bin/sh
-# Managed by Herdr Deck: records Claude Code statusLine JSON and forwards to any prior command.
-dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || exit 0
-tmp="$dir/.deck-heartbeat.tmp.$$"
-pub="$dir/.deck-heartbeat.pub.$$"
-trap 'rm -f "$tmp" "$pub"' EXIT HUP INT TERM
-cat > "$tmp" || exit 0
-if [ -s "$tmp" ]; then
-  if [ ! -f "$dir/deck-heartbeat.json" ] || grep -Eq '"(five_hour|seven_day)"[[:space:]]*:[[:space:]]*\{' "$tmp" 2>/dev/null; then
-    cp "$tmp" "$pub" 2>/dev/null && mv -f "$pub" "$dir/deck-heartbeat.json" 2>/dev/null
-  fi
-fi
-if [ -f "$dir/deck-statusline-prev.sh" ]; then
-  sh "$dir/deck-statusline-prev.sh" < "$tmp"
-fi
-`
-
-/** Resolves a Claude config dir ("" for ~/.claude) and prints its settings.json if present. */
-export const READ_CLAUDE_SETTINGS_SH = String.raw`d=$1
-if [ -z "$d" ] || [ "$d" = "$HOME/.claude" ]; then dir="$HOME/.claude"; else dir=$d; fi
-printf 'D\t%s\n' "$dir"
-[ -f "$dir/settings.json" ] && cat "$dir/settings.json"
-exit 0`
-
-/** Installs deck-statusline.sh, updates deck-statusline-prev.sh (set|clear|keep), and atomically writes settings.json. */
-export const INSTALL_CLAUDE_STATUSLINE_SH = String.raw`dir=$1 script=$2 settings=$3 prev_mode=$4 prev_cmd=$5
-mkdir -p "$dir" || exit 1
-tmp="$dir/.deck-install.tmp.$$"
-trap 'rm -f "$tmp"' EXIT HUP INT TERM
-printf '%s' "$script" > "$tmp" && chmod 700 "$tmp" && mv -f "$tmp" "$dir/deck-statusline.sh" || exit 1
-if [ "$prev_mode" = set ]; then
-  printf '#!/bin/sh\n%s\n' "$prev_cmd" > "$tmp" && chmod 700 "$tmp" && mv -f "$tmp" "$dir/deck-statusline-prev.sh" || exit 1
-elif [ "$prev_mode" = clear ]; then
-  rm -f "$dir/deck-statusline-prev.sh"
-fi
-printf '%s' "$settings" > "$tmp" && mv -f "$tmp" "$dir/settings.json" || exit 1
-exit 0`
-
-/** Parses READ_CLAUDE_SETTINGS_SH stdout → { dir, raw }. */
-export function parseClaudeSettingsOutput(out) {
-  const text = String(out ?? '')
-  const nl = text.indexOf('\n')
-  const first = nl < 0 ? text : text.slice(0, nl)
-  if (!first.startsWith('D\t')) return { dir: null, raw: '' }
-  return { dir: first.slice(2), raw: nl < 0 ? '' : text.slice(nl + 1) }
-}
-
-function shellQuotePath(p) {
-  if (/^[A-Za-z0-9_./:-]+$/.test(p)) return p
-  return `'${p.replace(/'/g, "'\\''")}'`
-}
-
-/**
- * Patches Claude Code's settings.json to register Deck's statusLine script without losing any
- * other settings or clobbering an existing statusLine command.
- */
-export function patchClaudeSettings(raw, scriptPath) {
-  let obj = {}
-  const text = String(raw ?? '').trim()
-  if (text) {
-    try {
-      obj = JSON.parse(text)
-    } catch {
-      return { error: 'invalid_json', settingsJson: null, prevCommand: null, alreadyInstalled: false }
-    }
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-      return { error: 'invalid_json', settingsJson: null, prevCommand: null, alreadyInstalled: false }
-    }
-  }
-  const existing = obj.statusLine && typeof obj.statusLine === 'object' && !Array.isArray(obj.statusLine) ? obj.statusLine : null
-  const existingCmd = typeof existing?.command === 'string' ? existing.command.trim() : ''
-  const command = shellQuotePath(scriptPath)
-  const alreadyInstalled = existingCmd === command || existingCmd === scriptPath || /(^|[/\\])deck-statusline\.sh(['"\s]|$)/.test(existingCmd)
-  const prevCommand = !alreadyInstalled && existingCmd ? existingCmd : null
-  const next = {
-    ...obj,
-    statusLine: {
-      ...(existing ?? {}),
-      type: 'command',
-      command,
-    },
-  }
-  return {
-    error: null,
-    settingsJson: JSON.stringify(next, null, 2) + '\n',
-    prevCommand,
-    alreadyInstalled,
-  }
-}

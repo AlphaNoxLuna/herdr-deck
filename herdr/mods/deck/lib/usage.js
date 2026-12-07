@@ -55,9 +55,11 @@ export const CLAUDE_AWK = String.raw`{
     }
     next
   }
-  if (index(line, "\"type\":\"cost-state\"")) {
-    if (match(line, /"totalCostUSD":[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/)) {
-      print "$\t" substr(line, RSTART + 15, RLENGTH - 15)
+  if (match(line, /"type"[[:space:]]*:[[:space:]]*"cost-state"/)) {
+    if (match(line, /"totalCostUSD"[[:space:]]*:[[:space:]]*[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/)) {
+      s = substr(line, RSTART, RLENGTH)
+      sub(/^"totalCostUSD"[[:space:]]*:[[:space:]]*/, "", s)
+      print "$\t" s
     }
     next
   }
@@ -432,6 +434,40 @@ export function parseHeartbeat(text, at = 0) {
     cost: typeof d.cost?.total_cost_usd === 'number' ? d.cost.total_cost_usd : null,
     windows,
   }
+}
+
+/** Extracts the session id from a transcript path (`.../s1.jsonl` → `s1`). */
+export function sessionIdFromPath(file) {
+  if (!file) return null
+  const base = String(file).replace(/^.*\//, '')
+  return base.endsWith('.jsonl') ? base.slice(0, -6) || null : null
+}
+
+/** Fallback context window when neither logs, heartbeat nor model-catalog supply one. */
+export function guessContextWindow(model, kind = null) {
+  if (!model) return kind === 'antigravity' ? 1_048_576 : 200_000
+  if (/gemini-[34]|gemini-pro-orchestrator/i.test(model)) return 1_048_576
+  if (/\[1m\]|opus-[45]|sonnet-[45]|claude-(?:opus|sonnet)-5/i.test(model)) return 1_000_000
+  return kind === 'antigravity' ? 1_048_576 : 200_000
+}
+
+/** Resolves { used, window, base, compactAt } for a Claude Code agent from log, heartbeat, catalog and settings. */
+export function resolveClaudeContext({ summary, login, sessionId = null, fresh = false }) {
+  const hb = login?.heartbeat ?? null
+  const compactFor = (model, window) => {
+    const raw = (model && login?.autoCompact?.models?.[model]) ?? login?.autoCompact?.default ?? null
+    return raw && raw > 0 ? Math.min(window, raw) : null
+  }
+  if (!summary) {
+    if (!fresh) return null
+    const model = hb?.model ?? null
+    const window = hb?.contextWindow || (model && login?.modelWindows?.[model]) || guessContextWindow(model, 'claude')
+    return { used: 0, window, base: 0, compactAt: compactFor(model, window) }
+  }
+  const hbWindow = hb?.contextWindow && ((sessionId && hb.sessionId === sessionId) || hb.model === summary.model) ? hb.contextWindow : null
+  const catalogWindow = login?.modelWindows?.[summary.model] ?? null
+  const window = hbWindow || catalogWindow || guessContextWindow(summary.model, 'claude')
+  return { used: summary.context, window, base: summary.base ?? 0, compactAt: compactFor(summary.model, window) }
 }
 
 const AGY_BUCKET_META = {

@@ -8,7 +8,7 @@ import {
   CLAUDE_AWK, CODEX_AWK, ANTIGRAVITY_AWK,
   parseClaudeSummary, parseCodexSummary, parseAntigravitySummary,
   parseHeartbeat, parseAntigravityHeartbeat, parseAntigravityUsage, mergeAntigravityWindows,
-  codexWindows, bucketize,
+  codexWindows, bucketize, sessionIdFromPath, guessContextWindow, resolveClaudeContext,
 } from '../mods/deck/lib/usage.js'
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
@@ -83,12 +83,44 @@ test('after a compaction the context baseline is the smallest request, not the f
 
 test('claude transcripts extract latest session cost from cost-state entries', () => {
   const u = { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 50 }
-  const s = parseClaudeSummary(awk(CLAUDE_AWK, [
-    assistant('msg_1', 10, u),
-    { type: 'cost-state', sessionId: 's1', totalCostUSD: 0.42 },
-    { type: 'cost-state', sessionId: 's1', totalCostUSD: 1.875 },
-  ]), NOW)
+  const dir = mkdtempSync(join(tmpdir(), 'deck-'))
+  const file = join(dir, 'log.jsonl')
+  writeFileSync(file, [
+    JSON.stringify(assistant('msg_1', 10, u)),
+    JSON.stringify({ type: 'cost-state', sessionId: 's1', totalCostUSD: 0.42 }),
+    '{ "type": "cost-state", "sessionId": "s1", "totalCostUSD": 1.875 }',
+  ].join('\n') + '\n')
+  const s = parseClaudeSummary(execFileSync('awk', [CLAUDE_AWK, file], { encoding: 'utf8' }), NOW)
   assert.equal(s.cost, 1.875)
+})
+
+test('resolveClaudeContext prioritizes heartbeat, model-catalog, fallback window and applies autoCompact', () => {
+  assert.equal(sessionIdFromPath('/a/b/sess-1.jsonl'), 'sess-1')
+  assert.equal(sessionIdFromPath('/a/b/not-log.txt'), null)
+  assert.equal(guessContextWindow('claude-opus-5-5', 'claude'), 1_000_000)
+  assert.equal(guessContextWindow('claude-haiku-4-5', 'claude'), 200_000)
+
+  const login = {
+    heartbeat: { sessionId: 's1', model: 'claude-opus-5-5', contextWindow: 200_000 },
+    modelWindows: { 'claude-fable-5-2': 1_000_000, 'claude-opus-5-5': 1_000_000 },
+    autoCompact: { default: 400_000, models: { 'claude-fable-5-2': 600_000 } },
+  }
+  // Session s2 uses model-catalog (not s1's mismatched heartbeat) and per-model autoCompact.
+  assert.deepEqual(
+    resolveClaudeContext({ summary: { model: 'claude-fable-5-2', context: 50_000, base: 10_000 }, login, sessionId: 's2' }),
+    { used: 50_000, window: 1_000_000, base: 10_000, compactAt: 600_000 },
+  )
+  // Matching sessionId prefers live heartbeat window and clamps autoCompact to window.
+  assert.deepEqual(
+    resolveClaudeContext({ summary: { model: 'claude-opus-5-5', context: 30_000, base: 10_000 }, login, sessionId: 's1' }),
+    { used: 30_000, window: 200_000, base: 10_000, compactAt: 200_000 },
+  )
+  // Fresh session still applies default/model autoCompact threshold.
+  assert.deepEqual(
+    resolveClaudeContext({ summary: null, login: { heartbeat: null, modelWindows: {}, autoCompact: { default: 150_000, models: {} } }, fresh: true }),
+    { used: 0, window: 200_000, base: 0, compactAt: 150_000 },
+  )
+  assert.equal(resolveClaudeContext({ summary: null, login, fresh: false }), null)
 })
 
 test('codex rollouts give context, totals, limits and tools', () => {
