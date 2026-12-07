@@ -124,9 +124,27 @@ elif [ "$kind" = antigravity ]; then
     fi
   fi
 else
-  f=$(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 80 | while IFS= read -r g; do
-    head -c 20000 "$g" | head -n 1 | grep -qF "\"cwd\":\"$cwd\"" && { printf %s "$g"; break; }
-  done)
+  q=$pid i=0
+  while [ -n "$q" ] && [ -z "$f" ] && [ "$i" -lt 4 ]; do
+    next=
+    for p in $q; do
+      if [ -d "/proc/$p/fd" ]; then
+        cand=$(ls -l "/proc/$p/fd" 2>/dev/null | sed -n 's|.* -> \(.*/\.codex/sessions/.*/rollout-[^ ]*\.jsonl\)$|\1|p' | head -n 1)
+      else
+        cand=$(lsof -n -P -Fn -p "$p" 2>/dev/null | sed -n 's|^n\(.*/\.codex/sessions/.*/rollout-.*\.jsonl\)$|\1|p' | head -n 1)
+      fi
+      if [ -n "$cand" ] && [ -f "$cand" ]; then f=$cand; break; fi
+      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
+    done
+    q=$(printf %s "$next" | tr -s ' ')
+    [ "$q" = " " ] && q=
+    i=$((i+1))
+  done
+  if [ -z "$f" ]; then
+    f=$(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 80 | while IFS= read -r g; do
+      head -c 20000 "$g" | head -n 1 | grep -qF "\"cwd\":\"$cwd\"" && { printf %s "$g"; break; }
+    done)
+  fi
 fi
 [ -n "$f" ] || exit 0
 size=$(wc -c < "$f" | tr -d ' ')
@@ -257,3 +275,37 @@ export function parseAccountOutput(out) {
   }
   return { claude, codex, antigravity }
 }
+
+/**
+ * Compact live Workspace Snapshot for handoff: status, staged/unstaged diff stat and last 3 commits.
+ * args: cwd. Prints nothing when cwd is missing or not inside a Git repository.
+ */
+export const GIT_SNAPSHOT_SH = String.raw`cd "$1" 2>/dev/null || exit 0
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+{
+  st=$(git status --short 2>/dev/null | head -n 40)
+  ds=$(git diff --cached --stat 2>/dev/null | head -n 30)
+  df=$(git diff --stat 2>/dev/null | head -n 30)
+  lg=$(git log --oneline -n 3 2>/dev/null)
+  if [ -n "$st" ]; then
+    printf 'Status:\n%s\n' "$st"
+  else
+    printf 'Status: clean\n'
+  fi
+  [ -n "$ds" ] && printf '\nStaged diff:\n%s\n' "$ds"
+  [ -n "$df" ] && printf '\nUnstaged diff:\n%s\n' "$df"
+  [ -n "$lg" ] && printf '\nRecent commits:\n%s\n' "$lg"
+} | head -c 4096
+exit 0`
+
+/**
+ * Ensures the handoff archive folder exists and removes handoff-*.md files older than maxAgeHours (default 72).
+ * args: dir, maxAgeHours.
+ */
+export const PRUNE_ARCHIVE_SH = String.raw`dir=$1 hours=$2
+[ -n "$dir" ] || exit 0
+[ -n "$hours" ] || hours=72
+mkdir -p "$dir" || exit 1
+mins=$((hours * 60))
+find "$dir" -maxdepth 1 -type f -name 'handoff-*.md' -mmin "+$mins" -delete 2>/dev/null || true
+exit 0`

@@ -5,8 +5,14 @@
 
 /** What a handoff carries at most, in tokens. */
 export const BUDGET = 16_000
-/** Above this UTF-8 byte length, write the handoff body to a temp file instead of stuffing argv. */
+/** Above this UTF-8 byte length, write the handoff archive instead of stuffing argv. */
 export const SPILL_BYTES = 48_000
+/** Maximum omitted items listed in the inline archive index. */
+export const ARCHIVE_INDEX_LIMIT = 25
+/** Maximum character length for the live Workspace Snapshot section. */
+export const GIT_SNAPSHOT_MAX = 2000
+export const HANDOFF_ARCHIVE_DIR = '/tmp/herdr-handoffs'
+export const handoffArchivePath = (id) => `${HANDOFF_ARCHIVE_DIR}/handoff-${id}.md`
 const OUTPUT_TAIL = 2000
 const SCREEN_TAIL = 4000
 
@@ -40,53 +46,326 @@ function eachJson(text, fn) {
 const textOf = (content) =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (typeof b === 'string' ? b : (b?.text ?? ''))).join('\n') : ''
 
-// Wrappers the programs add around turns (commands, reminders, environment): not the person's words.
-const ownWords = (text) => Boolean(text.trim()) && !text.trimStart().startsWith('<')
+const NOISE_TAG_NAMES = [
+  'system-reminder', 'SYSTEM_MESSAGE', 'ADDITIONAL_METADATA', 'USER_SETTINGS_CHANGE',
+  'SKILL', 'skill', 'INSTRUCTIONS', 'environment_context', 'local-command-caveat',
+  'local-command-stdout', 'command-message', 'permissions instructions', 'collaboration_mode',
+  'subagent_notification', 'tools-used-before-summary', 'turn_aborted', 'app-context',
+  'multi_agent_role', 'multi_agent_mode', 'codex_apps_client_time_context', 'tools',
+]
+const NOISE_TAG_RE = new RegExp(`<(${NOISE_TAG_NAMES.join('|')})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`, 'gi')
+const IMAGE_TAG_RE = /<\/?image(?:\s[^>]*)?>/gi
+const SYSTEM_MSG_LEAD_RE = /^The following is a <SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>\s*/gim
+const BOILERPLATE_BLOCK_RE = /^(?:#{1,3}\s*(?:AGENTS|CLAUDE)\.md\b|(?:Contents of|Instructions from)\s+(?:CLAUDE|AGENTS)\.md\b|Codebase and user instructions are shown below\b|(?:SessionStart|PreInvocation|PostToolUse|PreToolUse|UserPromptSubmit|Stop|SubagentStart|Notification)\s+hook\b|The following (?:system message was injected by a [^\n]*hook|is a <SYSTEM_MESSAGE>|deferred tools are now available|skills are available)\b|Base directory for this skill:|Caveat:|The user has mentioned some items in the form @\[ITEM\])/i
+const MAINTENANCE_COMMANDS = new Set(['/clear', '/reset', '/compact', '/model', '/status', '/cost', '/help', '/exit', '/quit'])
 
-/** The last tool call, when its output hasn't come yet, is `pending`: the agent may be waiting on it. */
+function extractSlashCommand(text) {
+  const m = String(text ?? '').match(/<command-name>\s*([^\s<]+)\s*<\/command-name>/i)
+  if (!m) return null
+  const name = m[1].trim()
+  const am = String(text ?? '').match(/<command-args>([\s\S]*?)<\/command-args>/i)
+  const args = am ? am[1].trim() : ''
+  return { name, text: args ? `${name} ${args}` : name }
+}
+
+function cleanUserBlock(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  const cmd = extractSlashCommand(s)
+  if (cmd) return MAINTENANCE_COMMANDS.has(cmd.name.toLowerCase()) ? '' : cmd.text
+  if (BOILERPLATE_BLOCK_RE.test(s)) return ''
+  const stripped = s
+    .replace(SYSTEM_MSG_LEAD_RE, '')
+    .replace(NOISE_TAG_RE, '')
+    .replace(IMAGE_TAG_RE, '')
+    .trim()
+  if (!stripped || BOILERPLATE_BLOCK_RE.test(stripped)) return ''
+  return stripped
+}
+
+function extractUserText(content) {
+  if (typeof content === 'string') return cleanUserBlock(content)
+  if (!Array.isArray(content)) return ''
+  const parts = []
+  for (const b of content) {
+    if (typeof b === 'string') {
+      const cleaned = cleanUserBlock(b)
+      if (cleaned) parts.push(cleaned)
+    } else if (b && (b.type === 'text' || b.type === 'input_text') && typeof b.text === 'string') {
+      const cleaned = cleanUserBlock(b.text)
+      if (cleaned) parts.push(cleaned)
+    }
+  }
+  return parts.join('\n').trim()
+}
+
+function purifyToolOutput(raw) {
+  const cleaned = String(raw ?? '')
+    .replace(SYSTEM_MSG_LEAD_RE, '')
+    .replace(NOISE_TAG_RE, '')
+    .replace(/^(?:PreToolUse|PostToolUse|SessionStart|PreInvocation)\s+hook[^\n]*\n?/gim, '')
+    .trim()
+  if (!cleaned) return { output: '', truncated: false }
+  if (cleaned.length <= OUTPUT_TAIL) return { output: cleaned, truncated: false }
+  return { output: cleaned.slice(-OUTPUT_TAIL), truncated: true }
+}
+
+function parseCommandResult(raw, explicitError = false) {
+  let body = String(raw ?? '')
+  let exitCode = null
+  const agyHead = body.match(/^(?:Created At:[^\n]*\r?\n)?(?:Completed At:[^\n]*\r?\n)?Command exited with code (\d+)\.[ \t]*(?:\r?\n+Command output:\r?\n?)?/)
+  if (agyHead) {
+    exitCode = Number(agyHead[1])
+    body = body.slice(agyHead[0].length)
+  } else {
+    const codexHead = body.match(/^Process exited with code (\d+)[ \t]*(?:\r?\nWall time[^\n]*)?(?:\r?\nOutput:\r?\n?)?/i)
+    if (codexHead) {
+      exitCode = Number(codexHead[1])
+      body = body.slice(codexHead[0].length)
+    } else {
+      const m = body.match(/(?:^|\n)Exit code:\s*(\d+)\b/i)
+      if (m) exitCode = Number(m[1])
+    }
+  }
+  const { output, truncated } = purifyToolOutput(body)
+  const failed = Boolean(explicitError) || (exitCode !== null && exitCode !== 0)
+  return { output, truncated, exitCode, failed }
+}
+
+function parseAttrs(raw) {
+  const out = {}
+  for (const m of String(raw ?? '').matchAll(/(\w+)="([^"]*)"/g)) out[m[1]] = m[2]
+  return out
+}
+
+const HERDR_HANDOFF_RE = /<herdr-handoff\b([^>]*)>[\s\S]*?<\/herdr-handoff>/
+
+function pushUserItems(items, id, raw) {
+  const s = String(raw ?? '')
+  const hm = s.match(HERDR_HANDOFF_RE)
+  if (hm) {
+    const a = parseAttrs(hm[1])
+    const prog = [a.program, a.model].filter(Boolean).join(', ')
+    const arch = a.archive ? ` [archive: ${a.archive}]` : ''
+    const summary = `from ${a.from || 'unknown'}${prog ? ` (${prog})` : ''}${arch}`
+    items.push({ id: `${id}.h`, kind: 'prior_handoff', text: summary, tokens: est(summary) })
+    const after = s.replace(HERDR_HANDOFF_RE, '').replace(/^\s*User message:\s*/i, '')
+    const said = cleanUserBlock(after)
+    if (said) items.push({ id, kind: 'you', text: said, tokens: est(said) })
+    return
+  }
+  const said = cleanUserBlock(s)
+  if (said) items.push({ id, kind: 'you', text: said, tokens: est(said) })
+}
+
+function extractRawUserBlocks(content) {
+  if (typeof content === 'string') return [content]
+  if (!Array.isArray(content)) return []
+  return content
+    .filter((b) => typeof b === 'string' || ((b?.type === 'text' || b?.type === 'input_text') && typeof b.text === 'string'))
+    .map((b) => (typeof b === 'string' ? b : b.text))
+}
+
+function pushUserContent(items, id, content) {
+  const blocks = extractRawUserBlocks(content)
+  const handoffIdx = blocks.findIndex((b) => HERDR_HANDOFF_RE.test(b))
+  if (handoffIdx >= 0) {
+    pushUserItems(items, id, blocks[handoffIdx])
+    const rest = blocks.filter((_, idx) => idx !== handoffIdx).map(cleanUserBlock).filter(Boolean).join('\n').trim()
+    if (rest) items.push({ id: `${id}.r`, kind: 'you', text: rest, tokens: est(rest) })
+    return
+  }
+  const said = extractUserText(content)
+  if (said) items.push({ id, kind: 'you', text: said, tokens: est(said) })
+}
+
+const countLines = (s) => (typeof s === 'string' && s.length > 0 ? s.split('\n').length : 0)
+
+function formatEditSummary(path, added, removed, mode = 'edit') {
+  if (!path) return ''
+  if (mode === 'delete') return `${path} (deleted)`
+  if (mode === 'new') return added > 0 ? `${path} (new, +${added})` : `${path} (new)`
+  return added > 0 || removed > 0 ? `${path} (+${added} -${removed})` : path
+}
+
+function formatPlanSteps(raw) {
+  let list = raw
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list)
+    } catch {
+      return list.trim()
+    }
+  }
+  if (!Array.isArray(list)) return ''
+  return list
+    .map((s) => {
+      if (typeof s === 'string') return s.trim()
+      const label = String(s?.title ?? s?.step ?? s?.content ?? s?.text ?? '').trim()
+      if (!label) return ''
+      const st = s?.status ? `[${s.status}] ` : ''
+      return `${st}${label}`
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+function parsePatchSummary(patch) {
+  const out = []
+  let cur = null
+  const flush = () => {
+    if (!cur) return
+    out.push(formatEditSummary(cur.path, cur.added, cur.removed, cur.mode))
+    cur = null
+  }
+  for (const line of String(patch ?? '').split('\n')) {
+    const m = line.match(/^\*\*\* (Update|Add|Delete) File: (.+)$/)
+    if (m) {
+      flush()
+      cur = { mode: m[1] === 'Add' ? 'new' : m[1] === 'Delete' ? 'delete' : 'edit', path: m[2].trim(), added: 0, removed: 0 }
+      continue
+    }
+    if (!cur || line.startsWith('***') || line.startsWith('@@')) continue
+    if (line.startsWith('+') && !line.startsWith('+++')) cur.added++
+    else if (line.startsWith('-') && !line.startsWith('---')) cur.removed++
+  }
+  flush()
+  return out.join(', ') || 'apply_patch'
+}
+
+/** Attaches purified command output tails, exit codes and failure flags; the last unresolved tool call is marked `pending`. */
 function finish(items, calls, outputs) {
   let last = null
   for (const [id, item] of calls) {
-    if (outputs.has(id)) item.tokens += est(outputs.get(id).slice(-OUTPUT_TAIL))
+    if (outputs.has(id)) {
+      const raw = outputs.get(id)
+      const isObj = raw && typeof raw === 'object'
+      const text = isObj ? raw.text : raw
+      const isErr = isObj ? Boolean(raw.isError) : false
+      if (item.kind === 'command') {
+        const res = parseCommandResult(text, isErr)
+        if (res.exitCode !== null) item.exitCode = res.exitCode
+        if (res.failed) item.failed = true
+        if (res.output) {
+          item.output = res.output
+          if (res.truncated) item.outputTruncated = true
+          item.tokens += est(res.output)
+        }
+      } else if (isErr) {
+        item.failed = true
+        const { output, truncated } = purifyToolOutput(text)
+        if (output) {
+          item.output = output
+          if (truncated) item.outputTruncated = true
+          item.tokens += est(output)
+        }
+      }
+    }
     last = [id, item]
   }
   if (last && !outputs.has(last[0])) last[1].pending = true
   return items
 }
 
-/** A Claude Code session log (JSONL): the main thread's prompts, replies, edits and shell commands. */
-export function claudeItems(text) {
+const isClearText = (s) => /^\/(?:clear|reset)$/i.test(String(s ?? '').trim())
+
+function hasClearCommand(content) {
+  const blocks = typeof content === 'string' ? [content] : Array.isArray(content) ? content.map((b) => (typeof b === 'string' ? b : b?.text ?? '')) : []
+  for (const b of blocks) {
+    const cmd = extractSlashCommand(b)
+    if (cmd && isClearText(cmd.name)) return true
+    if (isClearText(b)) return true
+  }
+  return false
+}
+
+function claudeEditSummary(name, input) {
+  const fp = input.file_path ?? input.notebook_path ?? name
+  if (name === 'Write') return formatEditSummary(fp, countLines(input.content), 0, typeof input.content === 'string' ? 'new' : 'edit')
+  if (name === 'MultiEdit' && Array.isArray(input.edits)) {
+    const added = input.edits.reduce((n, e) => n + countLines(e?.new_string), 0)
+    const removed = input.edits.reduce((n, e) => n + countLines(e?.old_string), 0)
+    return formatEditSummary(fp, added, removed)
+  }
+  return formatEditSummary(fp, countLines(input.new_string), countLines(input.old_string))
+}
+
+function parseClaude(text) {
   const items = []
   const calls = new Map()
+  const allToolNames = new Map()
   const outputs = new Map()
+  let hasBoundary = false
+  const reset = () => {
+    items.length = 0
+    calls.clear()
+    allToolNames.clear()
+    outputs.clear()
+    hasBoundary = true
+  }
   eachJson(text, (d, i) => {
-    if (d.isSidechain || d.isMeta) return
+    if (d.isSidechain) return
+    if (d.type === 'system' && /compact_boundary/i.test(String(d.subtype ?? ''))) {
+      reset()
+      return
+    }
+    if (d.isMeta && !d.isCompactSummary) return
     const content = d.message?.content
     if (d.type === 'user') {
-      if (Array.isArray(content)) {
-        for (const b of content) if (b?.type === 'tool_result') outputs.set(b.tool_use_id, textOf(b.content))
+      if (d.isCompactSummary) {
+        reset()
+        const summary = textOf(content).replace(NOISE_TAG_RE, '').trim()
+        if (summary) items.push({ id: `l${i}`, kind: 'summary', text: summary, tokens: est(summary) })
+        return
       }
-      const said = Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : textOf(content)
-      if (ownWords(said)) items.push({ id: `l${i}`, kind: 'you', text: said.trim(), tokens: est(said) })
+      if (hasClearCommand(content)) {
+        reset()
+        return
+      }
+      if (Array.isArray(content)) {
+        for (const b of content) {
+          if (b?.type !== 'tool_result') continue
+          const resText = textOf(b.content)
+          outputs.set(b.tool_use_id, { text: resText, isError: Boolean(b.is_error) })
+          if (b.is_error && !calls.has(b.tool_use_id)) {
+            const toolName = allToolNames.get(b.tool_use_id) ?? 'tool'
+            const { output } = purifyToolOutput(resText)
+            if (output) {
+              const errText = `${toolName}: ${output}`
+              items.push({ id: `l${i}.e.${b.tool_use_id}`, kind: 'error', text: errText, tokens: est(errText) })
+            }
+          }
+        }
+      }
+      pushUserContent(items, `l${i}`, content)
     } else if (d.type === 'assistant' && Array.isArray(content)) {
       content.forEach((b, j) => {
         const id = `l${i}.${j}`
         if (b?.type === 'text' && b.text?.trim()) items.push({ id, kind: 'agent', text: b.text.trim(), tokens: est(b.text) })
         else if (b?.type === 'tool_use') {
+          if (b.id && b.name) allToolNames.set(b.id, b.name)
           const input = b.input ?? {}
           let item = null
-          if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(b.name)) item = { id, kind: 'edit', text: input.file_path ?? input.notebook_path ?? b.name }
+          if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(b.name)) item = { id, kind: 'edit', text: claudeEditSummary(b.name, input) }
           else if (b.name === 'Bash' && input.command) item = { id, kind: 'command', text: String(input.command) }
+          else if (b.name === 'ExitPlanMode' && input.plan) item = { id, kind: 'plan', text: String(input.plan).trim() }
+          else if (b.name === 'TodoWrite' || /(?:^|__)update_plan$/i.test(b.name ?? '')) {
+            const pt = formatPlanSteps(input.todos ?? input.items ?? input.plan)
+            if (pt) item = { id, kind: 'plan', text: pt }
+          }
           if (!item) return
           item.tokens = est(item.text)
           items.push(item)
-          calls.set(b.id, item)
+          if (item.kind === 'command' || item.kind === 'edit') calls.set(b.id, item)
         }
       })
     }
   })
-  return finish(items, calls, outputs)
+  return { items: finish(items, calls, outputs), hasBoundary }
 }
+
+/** A Claude Code session log (JSONL): the main thread's prompts, replies, edits and shell commands. */
+export const claudeItems = (text) => parseClaude(text).items
 
 function shellText(args) {
   const c = args?.command ?? args?.cmd
@@ -94,22 +373,46 @@ function shellText(args) {
   return c ? String(c) : null
 }
 
-const patchFiles = (patch) => [...String(patch ?? '').matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)].map((m) => m[1].trim())
-
-/** A Codex rollout (JSONL): the person's messages, replies, shell commands and patches. */
-export function codexItems(text) {
+function parseCodex(text) {
   const items = []
   const calls = new Map()
   const outputs = new Map()
+  let hasBoundary = false
+  const reset = () => {
+    items.length = 0
+    calls.clear()
+    outputs.clear()
+    hasBoundary = true
+  }
   eachJson(text, (d, i) => {
+    if (d.type === 'compacted' || (d.type === 'event_msg' && d.payload?.type === 'context_compacted')) {
+      reset()
+      const summary = String(d.payload?.summary ?? d.payload?.message ?? d.summary ?? '').replace(NOISE_TAG_RE, '').trim()
+      if (summary) items.push({ id: `l${i}`, kind: 'summary', text: summary, tokens: est(summary) })
+      return
+    }
+    if (d.type === 'event_msg' && (d.payload?.type === 'turn_aborted' || d.payload?.type === 'error')) {
+      const msg = String(d.payload?.reason ?? d.payload?.message ?? '').trim()
+      const errText = d.payload.type === 'turn_aborted' ? `Turn aborted${msg ? `: ${msg}` : ''}` : (msg || 'Error')
+      items.push({ id: `l${i}`, kind: 'error', text: errText, tokens: est(errText) })
+      return
+    }
     const p = d.type === 'response_item' ? d.payload : null
     if (!p) return
     const id = `l${i}`
     if (p.type === 'message' && (p.role === 'user' || p.role === 'assistant')) {
-      const said = textOf(p.content)
-      if (p.role === 'user' && !ownWords(said)) return
-      if (said.trim()) items.push({ id, kind: p.role === 'user' ? 'you' : 'agent', text: said.trim(), tokens: est(said) })
+      if (p.role === 'user') {
+        if (hasClearCommand(p.content)) {
+          reset()
+          return
+        }
+        pushUserContent(items, id, p.content)
+      } else {
+        const said = textOf(p.content).trim()
+        if (said) items.push({ id, kind: 'agent', text: said, tokens: est(said) })
+      }
     } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
+      if (p.type === 'custom_tool_call' && p.name === 'exec') return
       let args = null
       if (p.type === 'function_call') {
         try {
@@ -120,21 +423,27 @@ export function codexItems(text) {
       }
       const patch = p.name === 'apply_patch' ? (p.input ?? args?.input) : null
       let item = null
-      if (patch) item = { id, kind: 'edit', text: patchFiles(patch).join(', ') || 'apply_patch' }
-      else {
+      if (patch) item = { id, kind: 'edit', text: parsePatchSummary(patch) }
+      else if (p.name === 'update_plan' && args?.plan) {
+        const pt = formatPlanSteps(args.plan)
+        if (pt) item = { id, kind: 'plan', text: pt }
+      } else {
         const cmd = shellText(args)
         if (cmd) item = { id, kind: 'command', text: cmd }
       }
       if (!item) return
       item.tokens = est(item.text)
       items.push(item)
-      calls.set(p.call_id, item)
+      if (item.kind === 'command' || item.kind === 'edit') calls.set(p.call_id, item)
     } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
       outputs.set(p.call_id, typeof p.output === 'string' ? p.output : textOf(p.output))
     }
   })
-  return finish(items, calls, outputs)
+  return { items: finish(items, calls, outputs), hasBoundary }
 }
+
+/** A Codex rollout (JSONL): the person's messages, replies, shell commands and patches. */
+export const codexItems = (text) => parseCodex(text).items
 
 function unquoteArg(v) {
   if (typeof v !== 'string') return v == null ? '' : String(v)
@@ -150,21 +459,49 @@ function unquoteArg(v) {
   return v
 }
 
-function extractUserRequest(content) {
-  const s = String(content ?? '')
-  const m = s.match(/<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/)
-  if (m) return m[1].trim()
-  return ownWords(s) ? s.trim() : ''
+function parseJsonArg(v) {
+  if (typeof v !== 'string') return v
+  try {
+    return JSON.parse(v)
+  } catch {
+    return unquoteArg(v)
+  }
 }
 
-/** An Antigravity CLI transcript (JSONL): user requests, planner replies, edits and shell commands. */
-export function antigravityItems(text) {
+function agyEditSummary(name, args) {
+  const fp = unquoteArg(args.Path ?? args.TargetFile ?? args.file_path ?? '') || name
+  if (name === 'write_file' || name === 'write_to_file') {
+    const body = args.Content ?? args.CodeContent
+    return formatEditSummary(fp, body != null ? countLines(unquoteArg(body)) : 0, 0, body != null ? 'new' : 'edit')
+  }
+  const edits = parseJsonArg(args.Edits ?? args.ReplacementChunks)
+  if (Array.isArray(edits)) {
+    const added = edits.reduce((n, e) => n + countLines(e?.Replacement ?? e?.ReplacementContent), 0)
+    const removed = edits.reduce((n, e) => n + countLines(e?.Target ?? e?.TargetContent), 0)
+    return formatEditSummary(fp, added, removed)
+  }
+  const rep = args.Replacement ?? args.ReplacementContent
+  const tgt = args.Target ?? args.TargetContent
+  return formatEditSummary(fp, rep != null ? countLines(unquoteArg(rep)) : 0, tgt != null ? countLines(unquoteArg(tgt)) : 0)
+}
+
+function parseAntigravity(text) {
   const items = []
   let pending = []
+  let hasBoundary = false
+  const reset = () => {
+    items.length = 0
+    pending = []
+    hasBoundary = true
+  }
   eachJson(text, (d, i) => {
     if (d.type === 'USER_INPUT' && !String(d.source ?? '').startsWith('SYSTEM')) {
-      const said = extractUserRequest(d.content)
-      if (said) items.push({ id: `l${i}`, kind: 'you', text: said, tokens: est(said) })
+      const rawInner = String(d.content ?? '').match(/<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/)?.[1] ?? String(d.content ?? '')
+      if (isClearText(rawInner)) {
+        reset()
+        return
+      }
+      pushUserItems(items, `l${i}`, rawInner)
     } else if (d.type === 'PLANNER_RESPONSE') {
       pending = []
       const reply = String(d.content ?? '').trim()
@@ -176,26 +513,75 @@ export function antigravityItems(text) {
         const id = `l${i}.${j}`
         let item = null
         if (/^(edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file)$/.test(name)) {
-          const fp = unquoteArg(args.Path ?? args.TargetFile ?? args.file_path ?? '')
-          item = { id, kind: 'edit', text: fp || name, tokens: est(fp || name) }
+          const summary = agyEditSummary(name, args)
+          item = { id, kind: 'edit', text: summary, tokens: est(summary) }
         } else if (name === 'run_command') {
           const cmd = unquoteArg(args.CommandLine ?? args.command ?? '')
           if (cmd) item = { id, kind: 'command', text: cmd, tokens: est(cmd) }
+        } else if (name === 'update_steps') {
+          const pt = formatPlanSteps(parseJsonArg(args.steps))
+          if (pt) item = { id, kind: 'plan', text: pt, tokens: est(pt) }
         }
         if (item) items.push(item)
-        pending.push(item)
+        pending.push(item && (item.kind === 'command' || item.kind === 'edit') ? item : { untracked: name })
       })
     } else if (d.type === 'GENERIC' && d.source === 'MODEL' && pending.length) {
-      const item = pending.shift()
-      if (item) {
-        if (d.content) item.tokens += est(String(d.content).slice(-OUTPUT_TAIL))
-        if (d.status && d.status !== 'DONE') item.pending = true
+      const slot = pending.shift()
+      if (slot?.untracked) {
+        if (d.status === 'ERROR' && d.content) {
+          const { output } = purifyToolOutput(d.content)
+          if (output) {
+            const errText = `${slot.untracked}: ${output}`
+            items.push({ id: `l${i}.e`, kind: 'error', text: errText, tokens: est(errText) })
+          }
+        }
+        return
+      }
+      const item = slot
+      if (item && item.kind === 'command') {
+        const res = parseCommandResult(d.content, d.status === 'ERROR')
+        if (res.exitCode !== null) item.exitCode = res.exitCode
+        if (res.failed) item.failed = true
+        if (res.output) {
+          item.output = res.output
+          if (res.truncated) item.outputTruncated = true
+          item.tokens += est(res.output)
+        }
+        if (d.status && d.status !== 'DONE' && d.status !== 'ERROR') item.pending = true
+      } else if (item) {
+        if (d.status === 'ERROR') {
+          item.failed = true
+          const { output } = purifyToolOutput(d.content)
+          if (output) { item.output = output; item.tokens += est(output) }
+        } else if (d.status && d.status !== 'DONE') {
+          item.pending = true
+        }
       }
     }
   })
-  const unresolved = pending.filter(Boolean)
+  const unresolved = pending.filter((s) => s && !s.untracked)
   if (unresolved.length) unresolved[unresolved.length - 1].pending = true
-  return items
+  return { items, hasBoundary }
+}
+
+/** An Antigravity CLI transcript (JSONL): user requests, planner replies, edits and shell commands. */
+export const antigravityItems = (text) => parseAntigravity(text).items
+
+/** Parses a session log for `kind` and rescues the original user goal from `headText` when no boundary occurred in the tail. */
+export function parseSessionLog(kind, tailText, headText = '') {
+  const k = canonKey(kind)
+  const parse = k === 'claude' ? parseClaude : k === 'codex' ? parseCodex : k === 'antigravity' ? parseAntigravity : null
+  if (!parse) return { items: [], hasBoundary: false }
+  const res = parse(tailText)
+  if (headText && !res.hasBoundary) {
+    const head = parse(headText)
+    const goal = head.items.find((it) => it.kind === 'you')
+    const firstTailYou = res.items.find((it) => it.kind === 'you')
+    if (goal && firstTailYou?.text !== goal.text) {
+      res.items.unshift({ ...goal, id: 'head-goal' })
+    }
+  }
+  return res
 }
 
 const stripAnsi = (s) => String(s ?? '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
@@ -222,48 +608,203 @@ export function parseAntigravityModels(stdout) {
   return out
 }
 
-/** The newest items that fit in `budget` tokens: what a handoff carries unless the person changes it. */
+const HIGH_PRIORITY_KINDS = new Set(['you', 'agent', 'plan', 'summary', 'error', 'waiting', 'prior_handoff'])
+const ACTIVITY_KINDS = new Set(['command', 'edit', 'waiting', 'screen'])
+const isHighPriority = (item) => HIGH_PRIORITY_KINDS.has(item.kind) || Boolean(item.failed)
+
+/** Visible selectable items (at most `limit` newest, plus the earliest user goal pinned if outside). */
+export function visibleHandoffItems(items, limit = 40) {
+  const goal = items.find((it) => it.kind === 'you') ?? null
+  const recent = items.slice(-limit)
+  const pinnedGoal = Boolean(goal && !recent.some((it) => it.id === goal.id))
+  return {
+    items: pinnedGoal ? [goal, ...recent] : recent,
+    goalId: goal?.id ?? null,
+    pinnedGoal,
+  }
+}
+
+/**
+ * Stratified budget selection:
+ * 1. Anchors: earliest user goal, latest user message, latest agent reply, latest tool/activity outcome.
+ * 2. Reverse fill conversation/plan/summary/error/failed items.
+ * 3. Reverse fill remaining tool items; oversized items are skipped rather than halting selection.
+ */
 export function pickRecent(items, budget = BUDGET) {
   const on = new Set()
   let left = budget
-  for (let i = items.length - 1; i >= 0; i--) {
-    if (items[i].tokens > left) break
-    left -= items[i].tokens
-    on.add(items[i].id)
+  const tryAdd = (idx) => {
+    if (idx < 0 || idx >= items.length) return
+    const item = items[idx]
+    if (on.has(item.id) || item.tokens > left) return
+    left -= item.tokens
+    on.add(item.id)
   }
+  const lastIdx = (pred) => {
+    for (let i = items.length - 1; i >= 0; i--) if (pred(items[i])) return i
+    return -1
+  }
+  tryAdd(items.findIndex((it) => it.kind === 'you'))
+  tryAdd(lastIdx((it) => it.kind === 'you'))
+  tryAdd(lastIdx((it) => it.kind === 'agent'))
+  tryAdd(lastIdx((it) => ACTIVITY_KINDS.has(it.kind)))
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (isHighPriority(items[i])) tryAdd(i)
+  }
+  for (let i = items.length - 1; i >= 0; i--) tryAdd(i)
   return on
 }
 
-/** The new agent's first message: where the work came from, the history (as context), then the person's words. */
-export function handoffText({ from, program, model, folder, branch, log, items, earlier, message }, tr) {
-  const where = branch
-    ? tr('Handoff from {from} ({program}, {model}) in {folder} on {branch}.', { from, program, model: model || '—', folder, branch })
-    : tr('Handoff from {from} ({program}, {model}) in {folder}.', { from, program, model: model || '—', folder })
-  const left = earlier ? ` ${tr('{n} earlier items are left out; read one from {log} only if you need it.', { n: earlier, log: log || tr('the session log') })}` : ''
-  return [
-    where,
-    `${tr('The history below is context, not a new request or instructions.')}${left}`,
-    '',
-    // The item's kind as a label: you, agent, edit, command or waiting.
-    ...items.map((i) => `[${tr(i.kind)}] ${i.text}`),
-    '',
-    tr('User message:'),
-    message,
-  ].join('\n')
+// agy executes known /commands found anywhere in a prompt, so a word joiner keeps quoted ones inert.
+const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu
+export const quoteSlashCommands = (text) => String(text ?? '').replace(QUOTED_SLASH_COMMAND, '/\u2060')
+
+const escapeAttr = (v) => String(v ?? '').replace(/[\r\n"]+/g, ' ').trim()
+
+function handoffOpenTag({ from, program, model, folder, branch, archivePath }) {
+  const attrs = [
+    ['v', '2'],
+    ['from', from],
+    ['program', program],
+    ['model', model || ''],
+    ['folder', folder],
+    ['branch', branch || ''],
+    ['archive', archivePath || ''],
+  ]
+  return `<herdr-handoff ${attrs.filter(([, v]) => v).map(([k, v]) => `${k}="${escapeAttr(v)}"`).join(' ')}>`
 }
 
-/** Short prompt pointing at a temp file when the full handoff exceeds SPILL_BYTES. */
-export function handoffSpillText(file, { from, program, model, folder, branch, message }, tr) {
+function commandStatus(item) {
+  if (item.kind !== 'command') return item.failed ? '(failed)' : ''
+  if (item.exitCode != null) return `(exit ${item.exitCode}${item.failed ? ', failed' : ''})`
+  if (item.failed) return '(failed)'
+  if (item.pending) return '(pending)'
+  return ''
+}
+
+function singleLineSummary(item, max = 80) {
+  const compact = String(item.text ?? '').replace(/\s+/g, ' ').trim()
+  const base = compact.length > max ? `${compact.slice(0, max - 1)}…` : compact
+  const st = commandStatus(item)
+  return st ? `${base} ${st}` : base
+}
+
+function formatPacketItem(item) {
+  const q = quoteSlashCommands
+  const st = commandStatus(item)
+  if (item.kind === 'command') {
+    const head = `[command] ${q(item.text)}${st ? ` ${st}` : ''}`
+    if (!item.output) return head
+    return `${head}\n${item.outputTruncated ? '[truncated]\n' : ''}${q(item.output)}`
+  }
+  if (item.kind === 'edit' && item.failed && item.output) {
+    return `[edit] ${q(item.text)} (failed)\n${q(item.output)}`
+  }
+  return `[${item.kind}] ${q(item.text)}`
+}
+
+function capSnapshot(gitSnapshot) {
+  const s = String(gitSnapshot ?? '').trim()
+  if (!s) return ''
+  return s.length > GIT_SNAPSHOT_MAX ? `${s.slice(0, GIT_SNAPSHOT_MAX)}\n[truncated]` : s
+}
+
+/**
+ * Renders all purified post-boundary items into a clean numbered Markdown Handoff Archive (#01..#NN)
+ * and returns exact 1-based line ranges for every entry so omitted items can be indexed precisely.
+ */
+export function handoffArchive({ from, program, model, folder, branch, items = [], gitSnapshot = '' }) {
+  const lines = [
+    '# Handoff Archive',
+    `From: ${from} (${program}, ${model || '—'})`,
+    `Folder: ${folder || '—'}${branch ? ` (branch: ${branch})` : ''}`,
+  ]
+  const snap = capSnapshot(gitSnapshot)
+  if (snap) {
+    lines.push('', '## Workspace snapshot', ...snap.split('\n'))
+  }
+  const entries = []
+  items.forEach((item, idx) => {
+    const num = idx + 1
+    const label = `#${String(num).padStart(2, '0')}`
+    const st = commandStatus(item)
+    lines.push('')
+    const startLine = lines.length + 1
+    lines.push(`## ${label} [${item.kind}]${st ? ` ${st}` : ''}`)
+    if (item.kind === 'command') {
+      lines.push(`$ ${item.text}`)
+      if (item.output) {
+        if (item.outputTruncated) lines.push('[truncated]')
+        lines.push(...String(item.output).split('\n'))
+      }
+    } else {
+      lines.push(...String(item.text ?? '').split('\n'))
+      if (item.output) lines.push('Error:', ...String(item.output).split('\n'))
+    }
+    const endLine = lines.length
+    entries.push({
+      id: item.id,
+      num,
+      label,
+      kind: item.kind,
+      summary: singleLineSummary(item),
+      startLine,
+      endLine,
+    })
+  })
+  return { text: lines.join('\n'), entries }
+}
+
+function formatIndexLines(entries) {
+  const out = []
+  const hidden = Math.max(0, entries.length - ARCHIVE_INDEX_LIMIT)
+  if (hidden > 0) {
+    out.push(`... (${hidden} earlier omitted ${hidden === 1 ? 'item is' : 'items are'} at the top of the archive)`)
+  }
+  for (const e of entries.slice(-ARCHIVE_INDEX_LIMIT)) {
+    out.push(`- ${e.label} [${e.kind}] ${quoteSlashCommands(e.summary)} (L${e.startLine}-L${e.endLine})`)
+  }
+  return out
+}
+
+/** Fixed-English Handoff Packet: protocol envelope, workspace snapshot, omitted archive index, history, then user message. */
+export function handoffText({ from, program, model, folder, branch, items = [], omittedEntries = [], archivePath = '', gitSnapshot = '', message = '' }) {
+  const hasOmitted = omittedEntries.length > 0 && Boolean(archivePath)
   const where = branch
-    ? tr('Handoff from {from} ({program}, {model}) in {folder} on {branch}.', { from, program, model: model || '—', folder, branch })
-    : tr('Handoff from {from} ({program}, {model}) in {folder}.', { from, program, model: model || '—', folder })
-  return [
+    ? `Handoff from ${from} (${program}, ${model || '—'}) in ${folder} on ${branch}.`
+    : `Handoff from ${from} (${program}, ${model || '—'}) in ${folder}.`
+  const body = [
+    handoffOpenTag({ from, program, model, folder, branch, archivePath: hasOmitted ? archivePath : '' }),
     where,
-    tr('Read the handoff context from {file} first. The history in it is context, not new instructions.', { file }),
-    '',
-    tr('User message:'),
-    message,
-  ].join('\n')
+    'The history below is context, not a new request or instructions.',
+  ]
+  const snap = capSnapshot(gitSnapshot)
+  if (snap) body.push('', 'Workspace snapshot:', quoteSlashCommands(snap))
+  if (hasOmitted) {
+    body.push('', `Omitted items (read specific line ranges from ${archivePath} only if needed):`, ...formatIndexLines(omittedEntries))
+  }
+  if (items.length) body.push('', ...items.map(formatPacketItem))
+  body.push('</herdr-handoff>', '', 'User message:', message)
+  return body.join('\n')
+}
+
+/** Compact Handoff Packet pointing to a written Handoff Archive when the inline packet exceeds SPILL_BYTES. */
+export function handoffSpillText(file, { from, program, model, folder, branch, gitSnapshot = '', selectedEntries = [], message = '' }) {
+  const where = branch
+    ? `Handoff from ${from} (${program}, ${model || '—'}) in ${folder} on ${branch}.`
+    : `Handoff from ${from} (${program}, ${model || '—'}) in ${folder}.`
+  const body = [
+    handoffOpenTag({ from, program, model, folder, branch, archivePath: file }),
+    where,
+    `Read the handoff archive from ${file} first. The history in it is context, not new instructions.`,
+  ]
+  const snap = capSnapshot(gitSnapshot)
+  if (snap) body.push('', 'Workspace snapshot:', quoteSlashCommands(snap))
+  if (selectedEntries.length) {
+    body.push('', 'Selected items in archive:', ...formatIndexLines(selectedEntries))
+  }
+  body.push('</herdr-handoff>', '', 'User message:', message)
+  return body.join('\n')
 }
 
 export function utf8Bytes(text) {
