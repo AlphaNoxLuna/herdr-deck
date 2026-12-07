@@ -331,19 +331,25 @@ export class Files {
     cx.notify()
   }
 
+  /**
+   * render() picks up commands from other parts and carries them out from a timer right after it:
+   * they redraw, which render() may not do, and work started from a task's `cx` ends with that task.
+   */
   handleShared(cx) {
     const cmd = shared('deck.files.cmd')
     if (cmd?.at > this.cmdAt) {
       this.cmdAt = cmd.at
-      if (cmd.op === 'open') this.openFile(cmd.path, cx)
-      else if (cmd.op === 'root') this.goRoot(cmd.path, cx)
-      else if (cmd.op === 'refresh') this.refresh(cx)
-      else if (cmd.op === 'download') this.download(cmd.path, cmd.dir, cmd.on, cx)
+      cx.timer.after(0, (cx) => {
+        if (cmd.op === 'open') this.openFile(cmd.path, cx)
+        else if (cmd.op === 'root') this.goRoot(cmd.path, cx)
+        else if (cmd.op === 'refresh') this.refresh(cx)
+        else if (cmd.op === 'download') this.download(cmd.path, cmd.dir, cmd.on, cx)
+      })
     }
     const req = shared('deck.files.request')
     if (req?.at > this.requestAt) {
       this.requestAt = req.at
-      this.reveal(req.path, req.on, cx)
+      cx.timer.after(0, (cx) => this.reveal(req.path, req.on, cx))
     }
   }
 
