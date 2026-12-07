@@ -248,3 +248,12 @@ test('PRUNE_ARCHIVE_SH creates the archive folder and deletes only handoff archi
   run(home(), PRUNE_ARCHIVE_SH, [dir, '72'])
   assert.equal(execFileSync('sh', ['-c', `[ ! -e "$1" ] && [ -f "$2" ] && [ -f "$3" ] && echo OK`, 't', stale, fresh, unrelated], { encoding: 'utf8' }).trim(), 'OK')
 })
+
+test('PRUNE_ARCHIVE_SH keeps the archive folder private and refuses a symlinked one', () => {
+  const dir = join(home(), 'herdr-handoffs')
+  run(home(), PRUNE_ARCHIVE_SH, [dir, '72'])
+  assert.equal(execFileSync('sh', ['-c', 'ls -ld "$1" | cut -c1-10', 't', dir], { encoding: 'utf8' }).trim(), 'drwx------')
+  const link = join(home(), 'link')
+  execFileSync('ln', ['-s', dir, link])
+  assert.throws(() => run(home(), PRUNE_ARCHIVE_SH, [link, '72']))
+})

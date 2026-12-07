@@ -268,13 +268,15 @@ export function parseAccountOutput(out) {
 
 /**
  * Compact live Workspace Snapshot for handoff: status, diff stat and last 3 commits.
+ * Takes no optional locks, so it never collides with the agent's own git commands.
  * args: cwd. Prints nothing when cwd is missing or not inside a Git repository.
  */
 export const GIT_SNAPSHOT_SH = String.raw`cd "$1" 2>/dev/null || exit 0
+export GIT_OPTIONAL_LOCKS=0
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 {
-  st=$(git status --short 2>/dev/null | head -n 40)
-  df=$(git diff HEAD --stat 2>/dev/null || git diff --stat 2>/dev/null)
+  st=$(git -c core.quotepath=false status --short 2>/dev/null | head -n 40)
+  df=$(git -c core.quotepath=false diff HEAD --stat 2>/dev/null || git -c core.quotepath=false diff --stat 2>/dev/null)
   df=$(printf '%s\n' "$df" | head -n 30)
   lg=$(git log --oneline -n 3 2>/dev/null)
   if [ -n "$st" ]; then

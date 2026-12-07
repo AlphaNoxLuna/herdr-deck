@@ -47,9 +47,13 @@ async function writeArchiveFile(file, text, machine) {
   }
   const init = await exec('sh', ['-c', ': > "$1"', 'deck', file], { on: machine, timeout: 10_000 })
   if (init.code !== 0) throw new Error(init.stderr.trim() || 'init failed')
-  for (let i = 0; i < text.length; i += CHUNK_CHARS) {
-    const r = await exec('sh', ['-c', 'printf "%s" "$2" >> "$1"', 'deck', file, text.slice(i, i + CHUNK_CHARS)], { on: machine, timeout: 10_000 })
+  for (let i = 0; i < text.length;) {
+    // Never end a piece between the two halves of a surrogate pair (an emoji), or both halves break.
+    let end = Math.min(i + CHUNK_CHARS, text.length)
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--
+    const r = await exec('sh', ['-c', 'printf "%s" "$2" >> "$1"', 'deck', file, text.slice(i, end)], { on: machine, timeout: 10_000 })
     if (r.code !== 0) throw new Error(r.stderr.trim() || 'write failed')
+    i = end
   }
   return file
 }
@@ -211,6 +215,7 @@ export class ContinueCard {
       archivePath: s.archivePath,
       gitSnapshot: s.includeGit ? s.gitSnapshot : '',
       message: s.message.value().trim(),
+      log: s.fallback ? '' : (usageEntry(a)?.file ?? ''),
     })
   }
 
