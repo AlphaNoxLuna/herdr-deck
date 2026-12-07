@@ -4,6 +4,6 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "test:herdr": "node --test herdr/tests/*.test.mjs"
+    "test:herdr": "node --test herdr/tests/*.test.mjs packages/*/tests/*.test.mjs"
   }
 }

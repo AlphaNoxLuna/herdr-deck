@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { layoutGraph, WIP } from '../mods/deck/lib/graph.js'
+import { layoutGraph, WIP } from '../mods/deck-git/lib/graph.js'
 
 const c = (hash, ...parents) => ({ hash, parents, subject: hash, author: 'a', time: 0, refs: [] })
 

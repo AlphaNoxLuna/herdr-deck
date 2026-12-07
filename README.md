@@ -76,7 +76,7 @@ In Herdr, give this to any agent (Claude Code, Codex, …):
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/AlphaNoxLuna/herdr-deck/tree/main/herdr
 ```
 
-The agent follows Herdr's own steps for shared layouts. It reads [`herdr/RECIPE.md`](herdr/RECIPE.md) and the files, tells you what the mod runs, and copies the layout, theme and mod into `~/.config/herdr-app`. It merges the keys, runs `herdr-app check` and switches to Deck. Your own layout stays as it was, and `ctrl-shift-l` switches back.
+The agent follows Herdr's own steps for shared layouts. It reads [`herdr/RECIPE.md`](herdr/RECIPE.md) and the files, tells you what the mod runs, and copies the layout, theme and mods into `~/.config/herdr-app`. It merges the keys, runs `herdr-app check` and switches to Deck. Your own layout stays as it was, and `ctrl-shift-l` switches back.
 
 ### By hand
 
@@ -86,7 +86,7 @@ cd herdr-deck
 sh herdr/install.sh
 ```
 
-The script copies the layout, mod and theme into `~/.config/herdr-app` (or `$HERDR_APP_HOME`). It adds Deck's keys to your `keys.json`, but only keys you don't already use.
+The script copies the layout, mods and theme into `~/.config/herdr-app` (or `$HERDR_APP_HOME`). It adds Deck's keys to your `keys.json`, but only keys you don't already use.
 
 Then switch to Deck: press `ctrl-shift-l` to cycle layouts, or run:
 
@@ -96,7 +96,7 @@ herdr-app do layout.switch --name deck
 
 To update, pull and run `sh herdr/install.sh` again. Herdr reloads the files live.
 
-> The installer replaces `~/.config/herdr-app/mods/deck` with this repo's copy, so local edits made there are lost on update.
+> The installer replaces `~/.config/herdr-app/mods/deck` and `mods/deck-git` with this repo's copies, so local edits made there are lost on update.
 
 ## Keys
 
@@ -112,7 +112,7 @@ The command palette has a `Deck:` entry for each of these, plus `Deck: Browser`.
 
 Switch to another layout (`ctrl-shift-l`), then delete these files from `~/.config/herdr-app`:
 
-- `mods/deck/`
+- `mods/deck/` and `mods/deck-git/`
 - `layouts/deck.json` and `layouts/deck.svg`
 - `themes/deck.json`
 - the `layout:deck` section in `keys.json`
@@ -127,6 +127,8 @@ herdr/
   themes/deck.json    the Deck theme
   keys.json           keys merged into Herdr's keys.json
   tests/              node:test suites
+packages/
+  deck-git/           the Git page, a mod of its own (mods/deck-git/, its RECIPE.md, tests/)
 ```
 
 ```sh
@@ -135,7 +137,7 @@ sh herdr/install.sh                             # install your working copy
 herdr-app check ~/.config/herdr-app/mods/deck   # load and render the installed mod once
 ```
 
-Text shown in the UI goes through `tr('English text')`, and every string needs an entry in `herdr/mods/deck/lib/zh.js`. A test fails if one is missing. See [CLAUDE.md](CLAUDE.md) for the architecture and the rules mods must follow.
+Text shown in the UI goes through `tr('English text')`, and every string needs an entry in its mod's `lib/zh.js`. A test fails if one is missing. See [CLAUDE.md](CLAUDE.md) for the architecture and the rules mods must follow.
 
 ## Security
 

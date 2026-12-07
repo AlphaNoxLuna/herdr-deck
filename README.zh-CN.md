@@ -76,7 +76,7 @@ Deck 是 [Herdr](https://herdr.dev) 的一套三栏布局，为同时运行多�
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/AlphaNoxLuna/herdr-deck/tree/main/herdr
 ```
 
-智能体会按 Herdr 自己的共享布局流程来做。它会先读 [`herdr/RECIPE.md`](herdr/RECIPE.md) 和各个文件，告诉你这个 mod 会运行哪些程序，再把布局、主题和 mod 复制到 `~/.config/herdr-app`。之后它会合并快捷键、运行 `herdr-app check`，并切换到 Deck。你原来的布局保持不变，按 `ctrl-shift-l` 就能切回去。
+智能体会按 Herdr 自己的共享布局流程来做。它会先读 [`herdr/RECIPE.md`](herdr/RECIPE.md) 和各个文件，告诉你这个 mod 会运行哪些程序，再把布局、主题和各个 mod 复制到 `~/.config/herdr-app`。之后它会合并快捷键、运行 `herdr-app check`，并切换到 Deck。你原来的布局保持不变，按 `ctrl-shift-l` 就能切回去。
 
 ### 手动安装
 
@@ -86,7 +86,7 @@ cd herdr-deck
 sh herdr/install.sh
 ```
 
-脚本会把布局、mod 和主题复制到 `~/.config/herdr-app`（或 `$HERDR_APP_HOME`），并把 Deck 的快捷键加进你的 `keys.json`。已经被你占用的按键不会被覆盖。
+脚本会把布局、各个 mod 和主题复制到 `~/.config/herdr-app`（或 `$HERDR_APP_HOME`），并把 Deck 的快捷键加进你的 `keys.json`。已经被你占用的按键不会被覆盖。
 
 然后切换到 Deck：按 `ctrl-shift-l` 轮换布局，或运行：
 
@@ -96,7 +96,7 @@ herdr-app do layout.switch --name deck
 
 更新时，拉取最新代码后再运行一次 `sh herdr/install.sh`，Herdr 会实时重新加载。
 
-> 安装脚本会用仓库里的版本整个替换 `~/.config/herdr-app/mods/deck`，你在那里做的本地修改，更新时会丢失。
+> 安装脚本会用仓库里的版本整个替换 `~/.config/herdr-app/mods/deck` 和 `mods/deck-git`，你在那里做的本地修改，更新时会丢失。
 
 ## 快捷键
 
@@ -112,7 +112,7 @@ herdr-app do layout.switch --name deck
 
 先切换到其他布局（`ctrl-shift-l`），再从 `~/.config/herdr-app` 删除：
 
-- `mods/deck/`
+- `mods/deck/` 和 `mods/deck-git/`
 - `layouts/deck.json` 和 `layouts/deck.svg`
 - `themes/deck.json`
 - `keys.json` 里的 `layout:deck` 一节
@@ -127,6 +127,8 @@ herdr/
   themes/deck.json    Deck 主题
   keys.json           合并进 Herdr keys.json 的快捷键
   tests/              node:test 测试
+packages/
+  deck-git/           Git 页，一个独立的 mod（mods/deck-git/、它的 RECIPE.md、tests/）
 ```
 
 ```sh
@@ -135,7 +137,7 @@ sh herdr/install.sh                             # 安装当前工作副本
 herdr-app check ~/.config/herdr-app/mods/deck   # 加载并渲染已安装的 mod 一次
 ```
 
-界面上显示的文字都要经过 `tr('English text')`，并且每条都要在 `herdr/mods/deck/lib/zh.js` 里有对应译文，缺了测试会失败。架构说明和编写 mod 要遵守的规则见 [CLAUDE.md](CLAUDE.md)。
+界面上显示的文字都要经过 `tr('English text')`，并且每条都要在所属 mod 的 `lib/zh.js` 里有对应译文，缺了测试会失败。架构说明和编写 mod 要遵守的规则见 [CLAUDE.md](CLAUDE.md)。
 
 ## 安全
 

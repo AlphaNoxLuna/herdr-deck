@@ -4,7 +4,7 @@ import { div, uniform_list, PathBuilder } from 'gpui-kit'
 import { h_flex, v_flex, Input, Scrollbar } from 'gpui-base'
 import { exec, readTextFile, watchFolder, openOverlay, shared, settings, home, notify, window as win, checking } from 'herdr'
 import { palette, MONO, icon, iconButton, label, mono, emptyBox, machineTag, load, save, tr, Field } from './ui.js'
-import { here } from './nav.js'
+import { here, hasFiles } from './nav.js'
 import { diffRows, diffView } from './diffview.js'
 import { parseDiff } from './lib/diff.js'
 import { logArgs, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs, checkoutArgs } from './lib/gitparse.js'
@@ -296,10 +296,10 @@ export class Git {
 
   menuFor(path) {
     const abs = joinPath(this.info.root, path)
+    // Open in Files needs Deck's Files page; on its own the mod offers copy and insert only.
     const items = [
       { header: basename(path) },
-      { label: tr('Open in Files'), icon: 'open', do: { file: abs, on: this.on } },
-      { sep: true },
+      ...(hasFiles() ? [{ label: tr('Open in Files'), icon: 'open', do: { file: abs, on: this.on } }, { sep: true }] : []),
       { label: tr('Copy path'), icon: 'copy', do: { copy: abs } },
       { label: tr('Copy relative path'), icon: 'copy', do: { copy: path } },
       { label: tr('Insert path into terminal'), icon: 'terminal', do: { insert: path } },
@@ -353,7 +353,7 @@ export class Git {
 
   openMenu(items, width = 240) {
     const h = items.reduce((n, i) => n + (i.sep ? 9 : i.header ? 24 : 28), 12)
-    openOverlay({ mod: 'deck', kind: 'popup', width, height: h, props: { menu: 'items', items } })
+    openOverlay({ mod: 'deck-git', kind: 'popup', width, height: h, props: { menu: 'items', items } })
   }
 
   // ---- view
