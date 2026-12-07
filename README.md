@@ -65,10 +65,22 @@ Open a browser tab in a space on another machine, and the browser runs **there**
 ## Requirements
 
 - [Herdr](https://herdr.dev), opened at least once (this creates `~/.config/herdr-app`).
-- `rsync` and Node.js, used by the install script.
+- For the manual install only: `rsync` and Node.js.
 - Optional: Chrome or Chromium for the browser tab (on the remote machine too, if you browse there). Install the JetBrains Mono and Geist fonts for the intended look.
 
 ## Install
+
+### Ask an agent (recommended)
+
+In Herdr, give this to any agent (Claude Code, Codex, …):
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/AlphaNoxLuna/herdr-deck/tree/main/herdr
+```
+
+The agent follows Herdr's own steps for shared layouts. It reads [`herdr/RECIPE.md`](herdr/RECIPE.md) and the files, tells you what the mod runs, and copies the layout, theme and mod into `~/.config/herdr-app`. It merges the keys, runs `herdr-app check` and switches to Deck. Your own layout stays as it was, and `ctrl-shift-l` switches back.
+
+### By hand
 
 ```sh
 git clone https://github.com/AlphaNoxLuna/herdr-deck.git

@@ -1,0 +1,91 @@
+# Deck
+
+A three-column window for running many coding agents at once. The left column lists spaces by machine and every agent grouped by status. The middle shows the tab's terminals, or an agent board across all spaces. The right column holds Files, Git and Agent pages that follow the focused terminal. An agent's conversation can be handed to another agent, and a browser tab runs on the space's own machine. Dark, hairline borders, monospace labels and a lime accent; English or Chinese.
+
+![Deck](preview.png)
+
+## What you see
+
+The window has no title bar. The macOS traffic lights sit at [14, 13], over the left column's head. The fonts are JetBrains Mono 13 (terminals and labels) and Geist (UI). The background is `canvas` `#0a0b0d`, and terminals are padded [8, 14]. Columns are split by 1px `border` dividers that turn `accent` on hover and drag.
+
+| Region | Size | Surface | Shows |
+| --- | --- | --- | --- |
+| Left column | 288px | `chrome` `#0f1113` | head, spaces, agents, foot |
+| Head | 40px, window drag | | Herdr mark (a 2×2 panel grid whose cells pulse in `accent`, out of phase) and a Search box with the palette's key (⌘P) |
+| Spaces | weight 1, min 96 | | spaces grouped by machine: This computer first, then each machine with `ssh` and a `+` |
+| Agents | weight 2, min 140 | | `02 AGENTS n`, Status / Machine / BOARD toggles, filter chips (All, Needs you, Working, Idle with counts), the list |
+| Foot | 40px | | Herdr Settings (a dot when an update is ready), Deck settings |
+| Tab strip | 40px, window drag | `chrome` | Board tab (when pinned), numbered tabs `01 …` with a status dot, `+` |
+| Stage | rest | `canvas`, 8px padding | the active tab's panes, or the agent board |
+| Right column | 480px, min 340, max 1000 | `chrome` | page tabs `01 FILES`, `02 GIT` (change count badge), `03 AGENT` (red dot when an agent needs you), hide button; then the page |
+
+Panes have the `background` color, a 1px `border` and 8px corners against `canvas`, with 8px gaps. The focus border is 1px `#3a4a1c`, the accent's dark tint. A lone pane is framed too, and unfocused panes have a 0.12 veil. Each pane has a 32px header: program tile, name, machine tag, folder, git branch (icon in `accent`), `ctx used/window` (`warn` above 75%), the status pill with its duration, and on hover split right, split down, zoom and close.
+
+Theme `deck`: `surface`/`chrome` `#0f1113`, `canvas` `#0a0b0d`, `popover` `#15181c`, `raised` `#181b1f`, `hover` `#1d2025`, `selected` `#22262c`, `border` `#1f2328`, `input` `#2a2f36`, `foreground` `#e8eaed`, `muted` `#8d939c`, `dim` `#5c626b`, `accent` `#c8f25a` on `#0a0b0d`, cursor `#c8f25a`, selection `#2e3b14`. Labels are monospace caps with a dim number (`01 SPACES 6`). Machines have fixed hues (this computer `#338ced`; others `#e76624`, `#00a888`, `#d28e05`, `#e24d8b` in machine-list order), shown as small tags with a colored dot.
+
+## How it behaves
+
+- **Statuses:** working is a `#c8f25a` dot that pulses (opacity 0.35–1 over 1.4s), with elapsed time. Blocked reads "Needs you" in `#ff6b4a`, with a red "Waiting for your answer" note, and sorts first. Done is a `#5ab0ff` dot; idle is a `#5c626b` ring. Groups go Needs you, Working, Done, Idle; empty groups are hidden. Groups fold. Helper agents nest under their parent, shown until "− hide n helpers" folds them; a helper that needs you always shows.
+- **Agents:** clicking an agent focuses its pane, switching space and tab. A helper opens as a peek over its parent. Rows can be dragged to reorder. Machine grouping shows one group per machine. The filter, grouping and folds persist.
+- **Board:** BOARD pins an "Agent board" tab first in every space's strip. It shows four columns (Needs you, Working, Done, Idle) of cards with program, machine tag, title, space and time, as 4 columns wide, 2×2 medium or 1 column narrow. Clicking a card goes to that agent's tab.
+- **Spaces:** machine groups fold, and machines reorder by drag. `+` starts a space on that machine, and an offline machine offers Reconnect. A space's menu is Herdr's own.
+- **New menu** (`+` in the strip): Terminal, Browser, the agents installed on the space's machine (keys 1–9, ↑↓, Enter), New space, New worktree…, Open worktree…, and Configure for that machine's agent entries.
+- **Files:** a tree of the focused terminal's folder, local or remote, with git marks. It has a filter, a dotfiles toggle, a preview below (Markdown and HTML rendered, images, code) or in a tab of its own, and a menu (copy path, insert into terminal, open terminal here, reveal, download from a remote machine).
+- **Git:** follows the focused tab's repository. Changes are grouped staged, unstaged and untracked, with unified or side-by-side diffs and wrap. History is a lane graph with ref chips, filters (first parent, current branch), commit details with files, and double-click to check out.
+- **Agent:** the focused tab's agent: terminal, machine, account, space, folder, session, log. Tokens, cost, cache read and write. A context-window bar (system/tools, conversation, free) with the auto-compact mark. Continue in another agent. Account and limits (5-hour and weekly, per login across machines).
+- **Continue in another agent:** pick a target (Claude Code, Codex, Antigravity, or a custom entry) to get a form. It lists the newest conversation items from the session log within 16k tokens (you, agent, edit, command, waiting), each with a checkbox, and notes how many earlier items stay in the log. Below are the first message, "Stop tN after the handoff" (on when the agent is busy), a preview of what the new agent receives, and Start. The new agent opens in a new tab in the same space, folder and machine.
+- **Browser tab:** the toolbar has back, forward, reload, the machine tag, the URL field, IME, new page, copy URL and open in local browser. While it starts it shows the stage: "Starting browser on {machine}…", "Opening SSH tunnel to {machine}…", "Connecting to DevTools…". Then it streams the page; pointer, wheel, keys and clipboard go back. Pages beyond the first show as sub-tabs. It reconnects after drops, and closing the tab stops its browser and tunnel.
+- **Deck settings:** Appearance offers eight accents: Lime `#c8f25a` (default), Sage `#8fb996`, Mist `#7fb5b5`, Fjord `#89a8c9`, Iris `#a99fd1`, Sand `#d4b483`, Clay `#cf928a`, Stone `#c4c8ce`. Agent entries are per machine. Language is English or 中文. Changes apply to every part at once.
+- **Keys:** `cmd-b` toggles the left column and `cmd-j` the right one; `cmd-alt-1/2/3` show Files, Git, Agent. The palette has `Deck: Files`, `Deck: Git`, `Deck: Agent`, `Deck: Browser`, `Deck: Toggle agents column` and `Deck: Toggle panel`.
+
+## Built from
+
+- **Files:** `layouts/deck.json` (with `layouts/deck.svg` as its preview), `themes/deck.json`, `mods/deck/`, `keys.json` (section `layout:deck`).
+- **Layout tree:** `root` column, then `deck-body` row with three children:
+  - `deck-left` column: `deck-head`, a `deck-lists` column (`deck-spaces`, `deck-agents`), and `deck-foot`.
+  - `deck-center` column: `deck-tabs`, then the `deck-stage` stack of `main` (`{ "tab": "active" }` with the pane frame above and the header `{ mod: deck, props: { part: pane } }`) and `deck-board`.
+  - `deck-right` column: `deck-rtabs`, then the `deck-panel` stack of `deck-files`, `deck-git` and `deck-agent`.
+- **One mod, many parts:** every block is `{ "mod": "deck", "props": { "part": … } }`, with parts `head`, `spaces`, `agents`, `foot`, `tabs`, `pane`, `board`, `rtabs`, `files`, `git` and `agent`. `main.js` maps the part to a class. `props.menu` draws a popup menu instead. File previews and browsers open as tabs with `tab.new { mod: "deck", props: { part: "file" | "browser", … } }`. `mod.json` has `"place": "none"` and the palette entries.
+- **Shared state:** `deck.lang`, `deck.accent`, `deck.agentEntries`, `deck.files.*` and `deck.agent` hold the language, accent, agent entries, Files requests and the Agent page's pick. Usage data lives in one store on `globalThis[Symbol.for('herdr.deck.data')]`, refreshed by timers.
+- **`herdr` functions:** `spaces`, `panes`, `agents`, `terminals`, `machines`, `layout`, `focused`, `props`, `run`, `shared`, `setShared`, `theme`, `settings`, `keys`, `updates`, `window`, `nextCommand` (only in the `tabs` part), `openOverlay`, `closeOverlay`, `notify`, `exec`, `hc`, `knownAgents`, `readTextFile`, `writeTextFile`, `watchFolder`, `pickFiles`, `setAgentOrder`, `home`, `appHome` and `checking`.
+- **Commands it runs:**
+  - `layout.select` (the `deck-stage` and `deck-panel` stacks), `layout.show`, `layout.toggle`, and `layout.set` (writes the accent into the layout's colors and focus border)
+  - `tab.new`, `tab.close`, `tab.select`, `tab.rename`
+  - `space.new`, `space.move`
+  - `pane.focus`, `pane.split`, `pane.zoom`, `pane.close`
+  - `terminal.peek`, `terminal.paste`
+  - `app.settings`, `app.palette`, `window.*`
+- **Programs it runs (tell the person):**
+  - `git` (`exec` with `on` for remote spaces).
+  - POSIX `sh`/`sed`/`grep`/`awk` scripts on local and remote machines: they summarize agents' session logs, read accounts and limits, and copy downloads.
+  - `tail`, `wc`, `uname`, `open`, `agy models`.
+  - `hc get/read/interrupt/machine ls`.
+  - Headless Chrome/Chromium with its own profile, and `ssh -N -L` tunnels to remote DevTools.
+- **Network:** the browser tab loads whatever page is opened (default `https://www.google.com`).
+- **Files outside its folder:**
+  - It reads the agents' session logs (`~/.claude`, `~/.codex`, Antigravity's) and the folders shown in Files.
+  - It writes downloads to `~/Downloads`, and handoff text and browser profiles to temp folders.
+- **Art:** 16px stroke SVG icons in `mods/deck/icons/` (`svg()`, tinted by text color), program icons for agents.
+
+## Watch out
+
+- Copy `themes/deck.json` to `themes/` and `layouts/deck.svg` with the layout. The layout names theme `deck`, and without the file it falls back to another theme.
+- Keep the node ids. The mod finds `deck-left`, `deck-right`, `deck-stage`, `deck-board`, `deck-panel`, `deck-files`, `deck-git` and `deck-agent` by id.
+- Picking an accent rewrites the shown layout's `colors` (accent, working, cursor, selection) and pane focus border with `layout.set`. The default accent removes them again.
+- Only the `tabs` part listens to `nextCommand()`, because it is always shown. Keep it in the layout, or the palette commands and keys do nothing.
+- Guard side effects with `checking()`: `herdr-app check` runs constructors for real.
+- Remote machines need POSIX `sh` and `awk`. A remote browser needs Chrome or Chromium on that machine, and key-based `ssh` from this computer to the machine as `hc machine ls` lists it (BatchMode, no password prompt).
+- Usage, context and handoff read the logs of Claude Code, Codex and Antigravity only. Other programs show as terminals.
+- Every UI text goes through `tr('English')`, with Chinese in `mods/deck/lib/zh.js`. A missing entry shows English.
+
+## Done when
+
+- `herdr-app check ~/.config/herdr-app/mods/deck` passes.
+- After `layout.switch {name: "deck"}`, the window shows three columns with the Herdr mark and Search at top left, and `herdr-app status` reports no errors.
+- `cmd-b` and `cmd-j` hide and show the side columns, and `cmd-alt-1/2/3` switch Files, Git, Agent.
+- An agent that asks for permission moves to Needs you with the red note, and `03 AGENT` gets a red dot.
+- BOARD pins the board tab, and clicking a card focuses that agent's pane.
+- Files lists the focused terminal's folder; Git shows its repository's branch and changes.
+- The Agent page shows tokens and the context bar for a Claude Code or Codex agent, and Continue → Codex starts Codex in a new tab with the handoff.
+- New → Browser in a remote space walks through the stages and shows a page served on that machine.
+- Picking Iris in Deck settings recolors the accent everywhere, including the pane focus border. Picking 中文 translates the panels.

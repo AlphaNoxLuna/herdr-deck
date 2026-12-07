@@ -55,3 +55,4 @@ Herdr hot-reloads on save, so after `install.sh` the running window picks up cha
 - Commits: `feat(herdr): …` / `fix(herdr): …`, on a `feat/…` or `fix/…` branch merged into `main` with a merge commit. Review fixes land as `fix(herdr): address review-diff findings`.
 - The visual reference is a web prototype in the private sibling repo `../herdr-spike`; "in line with the prototype" refers to it.
 - Comments describe what the code is for, in plain sentences; match the existing style.
+- `herdr/` is also the folder people hand to a Herdr agent ("add this layout: …/tree/main/herdr"). The agent reads `herdr/RECIPE.md` and copies the files by Herdr's rules, so update the recipe when the layout, parts, keys or what the mod runs change, and keep `herdr/preview.png` current.

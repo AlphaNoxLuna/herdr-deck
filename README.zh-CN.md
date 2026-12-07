@@ -65,10 +65,22 @@ Deck 是 [Herdr](https://herdr.dev) 的一套三栏布局，为同时运行多�
 ## 环境要求
 
 - [Herdr](https://herdr.dev)，并且至少打开过一次（这样才会生成 `~/.config/herdr-app`）。
-- 安装脚本要用到 `rsync` 和 Node.js。
+- 仅手动安装需要：`rsync` 和 Node.js。
 - 可选：浏览器标签页需要 Chrome 或 Chromium（要在远程机器上浏览，那台机器也要装）。装上 JetBrains Mono 和 Geist 字体，观感最接近设计。
 
 ## 安装
+
+### 交给智能体安装（推荐）
+
+在 Herdr 里，把下面这段话发给任意一个智能体（Claude Code、Codex 等）：
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/AlphaNoxLuna/herdr-deck/tree/main/herdr
+```
+
+智能体会按 Herdr 自己的共享布局流程来做。它会先读 [`herdr/RECIPE.md`](herdr/RECIPE.md) 和各个文件，告诉你这个 mod 会运行哪些程序，再把布局、主题和 mod 复制到 `~/.config/herdr-app`。之后它会合并快捷键、运行 `herdr-app check`，并切换到 Deck。你原来的布局保持不变，按 `ctrl-shift-l` 就能切回去。
+
+### 手动安装
 
 ```sh
 git clone https://github.com/AlphaNoxLuna/herdr-deck.git
