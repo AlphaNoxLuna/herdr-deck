@@ -40,12 +40,12 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
 
 ## Built from
 
-- **Files:** `layouts/deck.json` (with `layouts/deck.svg` as its preview), `themes/deck.json`, `themes/deck-light.json`, `mods/deck/`, `keys.json` (section `layout:deck`), and the Git page's own mod, `mods/deck-git/` from [`packages/deck-git`](../packages/deck-git) (its recipe describes it).
+- **Files:** `layouts/deck.json` (with `layouts/deck.svg` as its preview), `themes/deck.json`, `themes/deck-light.json`, `mods/deck/`, `keys.json` (section `layout:deck`), and two parts that are mods of their own, each described by its recipe: the Git page, `mods/deck-git/` from [`packages/deck-git`](../packages/deck-git), and the browser tab, `mods/deck-browser/` from [`packages/deck-browser`](../packages/deck-browser).
 - **Layout tree:** `root` column, then `deck-body` row with three children:
   - `deck-left` column: `deck-head`, a `deck-lists` column (`deck-spaces`, `deck-agents`), and `deck-foot`.
   - `deck-center` column: `deck-tabs`, then the `deck-stage` stack of `main` (`{ "tab": "active" }` with the pane frame above and the header `{ mod: deck, props: { part: pane } }`) and `deck-board`.
   - `deck-right` column: `deck-rtabs`, then the `deck-panel` stack of `deck-files`, `deck-git` (`{ "mod": "deck-git" }`) and `deck-agent`.
-- **One mod, many parts:** every block is `{ "mod": "deck", "props": { "part": … } }`, with parts `head`, `spaces`, `agents`, `foot`, `tabs`, `pane`, `board`, `rtabs`, `files` and `agent`. The Git page is the `deck-git` mod instead: it reads the same `deck.lang` and `deck.accent`, and its menu's Open in Files hands the file to the `files` part through `deck.files.request`. `main.js` maps the part to a class. `props.menu` draws a popup menu instead. File previews and browsers open as tabs with `tab.new { mod: "deck", props: { part: "file" | "browser", … } }`. `mod.json` has `"place": "none"` and the palette entries.
+- **One mod, many parts:** every block is `{ "mod": "deck", "props": { "part": … } }`, with parts `head`, `spaces`, `agents`, `foot`, `tabs`, `pane`, `board`, `rtabs`, `files` and `agent`. The Git page is the `deck-git` mod instead: it reads the same `deck.lang` and `deck.accent`, and its menu's Open in Files hands the file to the `files` part through `deck.files.request`. `main.js` maps the part to a class. `props.menu` draws a popup menu instead. File previews open as tabs with `tab.new { mod: "deck", props: { part: "file", … } }`. Browsers open as `deck-browser` tabs (`tab.new { mod: "deck-browser", props }`); the deck mod keeps the same `browser.js`, because an HTML file's Rendered preview draws that browser inside the Files page, and its `browser` part keeps tabs opened before the split. `mod.json` has `"place": "none"` and the palette entries.
 - **Shared state:** `deck.lang`, `deck.accent`, `deck.agentEntries`, `deck.files.*` and `deck.agent` hold the language, accent, agent entries, Files requests and the Agent page's pick. Usage data lives in one store on `globalThis[Symbol.for('herdr.deck.data')]`, refreshed by timers.
 - **`herdr` functions:** `spaces`, `panes`, `agents`, `terminals`, `machines`, `layout`, `focused`, `props`, `run`, `shared`, `setShared`, `theme`, `settings`, `keys`, `updates`, `window`, `nextCommand` (only in the `tabs` part), `openOverlay`, `closeOverlay`, `notify`, `exec`, `hc`, `knownAgents`, `readTextFile`, `writeTextFile`, `watchFolder`, `pickFiles`, `setAgentOrder`, `home`, `appHome` and `checking`.
 - **Commands it runs:**
@@ -72,6 +72,7 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
 ## Watch out
 
 - Copy `packages/deck-git/mods/deck-git/` to `mods/deck-git/` as well: the `deck-git` block shows it, and without it the Git page stays empty.
+- Copy `packages/deck-browser/mods/deck-browser/` to `mods/deck-browser/` too: New → Browser and `Deck: Browser` open that mod, and without it a browser tab stays empty.
 - Copy `themes/deck.json` and `themes/deck-light.json` to `themes/`, and `layouts/deck.svg` with the layout. The layout pairs `{ "light": "deck-light", "dark": "deck" }`; without either theme file that appearance falls back to another theme.
 - Keep the node ids. The mod finds `deck-left`, `deck-right`, `deck-stage`, `deck-board`, `deck-panel`, `deck-files`, `deck-git` and `deck-agent` by id.
 - Picking an accent rewrites the shown layout's `colors` (accent, working, cursor, selection) and pane focus border with `layout.set`. The default accent removes them again.
@@ -79,11 +80,11 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
 - Guard side effects with `checking()`: `herdr-app check` runs constructors for real.
 - Remote machines need POSIX `sh` and `awk`. A remote browser, and an HTML preview on that machine, need Chrome or Chromium there, and key-based `ssh` from this computer to the machine as `hc machine ls` lists it (BatchMode, no password prompt).
 - Usage, context and handoff read the logs of Claude Code, Codex and Antigravity only. Other programs show as terminals.
-- Every UI text goes through `tr('English')`, with Chinese in `mods/deck/lib/zh.js` (the Git page's in `mods/deck-git/lib/zh.js`). A missing entry shows English.
+- Every UI text goes through `tr('English')`, with Chinese in `mods/deck/lib/zh.js` (the Git page's and browser tab's in their own mods' `lib/zh.js`). A missing entry shows English.
 
 ## Done when
 
-- `herdr-app check ~/.config/herdr-app/mods/deck` and `herdr-app check ~/.config/herdr-app/mods/deck-git` pass.
+- `herdr-app check` passes for `~/.config/herdr-app/mods/deck`, `mods/deck-git` and `mods/deck-browser`.
 - After `layout.switch {name: "deck"}`, the window shows three columns with the Herdr mark and Search at top left, and `herdr-app status` reports no errors.
 - `cmd-b` and `cmd-j` hide and show the side columns, and `cmd-alt-1/2/3` switch Files, Git, Agent.
 - An agent that asks for permission moves to Needs you with the red note, and `03 AGENT` gets a red dot.

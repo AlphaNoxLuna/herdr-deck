@@ -44,7 +44,7 @@ const FRAME_SETTLE_MS = 80
 // Waits before each automatic reconnect after the DevTools connection drops.
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000]
 
-/** Opens a new embedded browser tab in the active (or given) space, running on that space's machine. */
+/** Opens a new browser tab (the deck-browser mod) in the active (or given) space, running on that space's machine. */
 export function openBrowserTab({ space, machine, url = DEFAULT_URL } = {}) {
   showMain()
   const active = space ? spaces().find((s) => s.id === space) : spaces().find((s) => s.active)
@@ -64,8 +64,8 @@ export function openBrowserTab({ space, machine, url = DEFAULT_URL } = {}) {
   run('tab.new', {
     space: active?.id,
     name,
-    mod: 'deck',
-    props: { part: 'browser', id, on: on ?? null, url, space: active?.id ?? null, tabName: name },
+    mod: 'deck-browser',
+    props: { id, on: on ?? null, url, space: active?.id ?? null, tabName: name },
   })
 }
 
@@ -176,8 +176,9 @@ export class BrowserTab {
     if (this.tabName && sp) {
       const activeTab = sp.tabs?.find((tb) => tb.active)
       if (activeTab && activeTab.name !== this.tabName) {
-        // Allow user-renamed tabs as long as active tab hosts a deck mod pane.
-        const hasDeckMod = panes().some((p) => p.tab === activeTab.id && p.mod === 'deck')
+        // Allow user-renamed tabs as long as active tab hosts a browser pane (deck-browser, or
+        // the deck mod for tabs opened before the browser became a mod of its own).
+        const hasDeckMod = panes().some((p) => p.tab === activeTab.id && (p.mod === 'deck-browser' || p.mod === 'deck'))
         if (!hasDeckMod) return false
       }
     }

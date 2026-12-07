@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Deck: a three-column layout, theme and mod for the **Herdr app** (a desktop app for terminals and coding agents, drawn natively with GPUI). Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right. The layout lives under `herdr/`; parts that are mods of their own live under `packages/<name>/` (today `packages/deck-git`, the Git page). Nothing does anything until installed into Herdr's config folder.
+Deck: a three-column layout, theme and mod for the **Herdr app** (a desktop app for terminals and coding agents, drawn natively with GPUI). Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right. The layout lives under `herdr/`; parts that are mods of their own live under `packages/<name>/` (today `packages/deck-git`, the Git page, and `packages/deck-browser`, the browser tab). Nothing does anything until installed into Herdr's config folder.
 
 Herdr's own manual is `~/.config/herdr-app/AGENTS.md` (rewritten by Herdr on every start). Read the relevant sections before changing layouts, keys or mod APIs. The API truth is the generated type files, not memory: `herdr/mods/deck/gpui-kit.d.ts` (elements, `declare module "herdr"` near the end) or `~/.config/herdr-app/herdr.d.ts`. Both `.d.ts` and `jsconfig.json` are generated/untracked; don't edit or commit them.
 
@@ -21,7 +21,7 @@ herdr-app status                                     # layout/mod errors in the 
 herdr-app shot /tmp/x.png                            # screenshot the running window
 ```
 
-Herdr hot-reloads on save, so after `install.sh` the running window picks up changes. `install.sh` uses `rsync --delete`: the installed `mods/deck` and `mods/deck-git` are overwritten from this repo.
+Herdr hot-reloads on save, so after `install.sh` the running window picks up changes. `install.sh` uses `rsync --delete`: the installed `mods/deck`, `mods/deck-git` and `mods/deck-browser` are overwritten from this repo.
 
 ## Architecture
 
@@ -41,7 +41,7 @@ Herdr hot-reloads on save, so after `install.sh` the running window picks up cha
 
 **Agents** recognized: Claude Code, Codex, Antigravity (`data.js` `kindOf`, `lib/entries.js` for per-machine overrides and custom entries). Usage/context comes from their session logs. `continue.js` + `lib/handoff.js` hand an agent's conversation to a new agent.
 
-**Browser tab** (`browser.js`, `lib/browser.js`): headless Chromium on this or a remote machine, CDP over `ssh -L` when remote, JPEG screencast frames, input forwarded back over CDP. An HTML file's `Rendered` preview mounts the same class with `props.embedded` (no toolbar, no browser-tab entry, `shown()` from the host), because GPUI's `TextView.html` runs no CSS or scripts; `Raw` stops it.
+**Browser tab** (`browser.js`, `lib/browser.js`): headless Chromium on this or a remote machine, CDP over `ssh -L` when remote, JPEG screencast frames, input forwarded back over CDP. An HTML file's `Rendered` preview mounts the same class with `props.embedded` (no toolbar, no browser-tab entry, `shown()` from the host), because GPUI's `TextView.html` runs no CSS or scripts; `Raw` stops it. Tabs are the `deck-browser` mod (`packages/deck-browser`), which ships the same `browser.js`; `openBrowserTab` opens it, and its palette entry opens a 1×1 overlay that calls `openBrowserTab` and closes itself. The deck mod's `browser` part only keeps tabs opened before the split.
 
 ## Rules that bite
 
