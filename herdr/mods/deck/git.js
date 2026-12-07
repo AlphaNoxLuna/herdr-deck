@@ -11,7 +11,8 @@ import { logArgs, parseStatusZ, parseNumstatZ, parseLog, groupChanges, parseRefs
 import { layoutGraph, WIP } from './lib/graph.js'
 import { ago, basename, parentDir, joinPath, tildify } from './lib/format.js'
 
-const LANES = ['#c8f25a', '#5ab0ff', '#f2a65a', '#c792ea', '#4fd1c5', '#ff7b72', '#e9d35b', '#7fd6e8']
+const DARK_LANES = ['#c8f25a', '#5ab0ff', '#f2a65a', '#c792ea', '#4fd1c5', '#ff7b72', '#e9d35b', '#7fd6e8']
+const LIGHT_LANES = ['#4d7c0f', '#1d6fd8', '#c96a14', '#8238b8', '#0d8a7e', '#cf2d2a', '#a37b00', '#0e7490']
 const H = 26
 const W = 12
 const X0 = 10
@@ -40,7 +41,8 @@ function circle(b, cx, cy, r) {
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full()
 
 function graphCell(t, r, width, isHead) {
-  const lane = (i) => (i === WIP ? t.dim : i % LANES.length === 0 ? t.accent : LANES[i % LANES.length])
+  const lanes = t.light ? LIGHT_LANES : DARK_LANES
+  const lane = (i) => (i === WIP ? t.dim : i % lanes.length === 0 ? t.accent : lanes[i % lanes.length])
   const yc = H / 2
   const node = x(r.col)
   const layers = []

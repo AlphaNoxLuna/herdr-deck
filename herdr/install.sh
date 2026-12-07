@@ -8,6 +8,7 @@ rsync -a --delete --exclude jsconfig.json --exclude '*.d.ts' "$here/mods/deck/" 
 cp "$here/layouts/deck.json" "$app/layouts/deck.json"
 [ -f "$here/layouts/deck.svg" ] && cp "$here/layouts/deck.svg" "$app/layouts/deck.svg"
 cp "$here/themes/deck.json" "$app/themes/deck.json"
+cp "$here/themes/deck-light.json" "$app/themes/deck-light.json"
 # The deck's keys go into the person's keys.json, added only where a key is still free.
 if [ -f "$app/keys.json" ]; then
   node -e '

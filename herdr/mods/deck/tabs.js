@@ -3,7 +3,7 @@ import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
-import { boardActive, boardOpen, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
+import { boardActive, boardOpen, needsLayoutAccentSync, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
 import { newMenuSpec } from './newmenu.js'
 import { BROWSER_TABS, browserTabKey, openBrowserTab } from './browser.js'
 
@@ -41,6 +41,7 @@ export class Tabs {
     this.lastSpace = null
     this.lastTab = null
     this.leavingBoard = false
+    this.syncingAccent = false
     if (checking()) return
     // Keep layout-level colors (cursor, selection, dividers, focus border) aligned with saved accent after reloads/reinstalls.
     cx.spawn(async () => syncLayoutAccent())
@@ -67,8 +68,21 @@ export class Tabs {
     })
   }
 
+  /** Defers layout accent/appearance sync out of render() when Herdr switches between dark and light themes. */
+  scheduleSyncAccent(cx) {
+    if (this.syncingAccent) return
+    this.syncingAccent = true
+    cx.spawn(async () => {
+      this.syncingAccent = false
+      syncLayoutAccent()
+    })
+  }
+
   render(cx) {
     const t = palette()
+    if (!checking() && needsLayoutAccentSync()) {
+      this.scheduleSyncAccent(cx)
+    }
     const space = spaces().find((s) => s.active)
     const tabs = space?.tabs ?? []
     const activeTabId = tabs.find((tb) => tb.active)?.id ?? null

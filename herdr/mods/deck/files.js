@@ -445,7 +445,7 @@ export class Files {
 
   row(t, { e, depth, open }, cx) {
     const mark = this.marks.files.get(e.path)
-    const badge = fileBadge(e.name)
+    const badge = fileBadge(e.name, t.light)
     const markColor = mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : mark === 'R' ? t.done : t.muted
     const st = e.dir ? this.dirs.get(e.path) : null
     const sel = this.sel === e.path

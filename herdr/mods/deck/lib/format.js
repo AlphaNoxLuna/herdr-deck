@@ -74,19 +74,25 @@ export const langOf = (p) => {
   return LANG[e] ?? e
 }
 
+const BADGE_COLORS = {
+  dark: { blue: '#5ab0ff', yellow: '#e9d35b', orange: '#e9a35b', accent: '#c8f25a', coral: '#f2845a', purple: '#c792ea', cyan: '#4fd1c5', amber: '#f2a65a', green: '#8fd16a', red: '#ff7b72', muted: '#8d939c', dim: '#5c626b' },
+  light: { blue: '#1d6fd8', yellow: '#9a6700', orange: '#b45309', accent: '#4d7c0f', coral: '#c9372c', purple: '#8238b8', cyan: '#0e7490', amber: '#b45309', green: '#2a7d2e', red: '#cf2d2a', muted: '#5a6372', dim: '#7c8696' },
+}
+const BADGE_MAP = {
+  ts: ['TS', 'blue'], tsx: ['TX', 'blue'], js: ['JS', 'yellow'], jsx: ['JX', 'yellow'], mjs: ['JS', 'yellow'], cjs: ['JS', 'yellow'],
+  json: ['{}', 'orange'], md: ['MD', 'accent'], mdx: ['MD', 'accent'], html: ['<>', 'coral'], css: ['#', 'purple'], scss: ['#', 'purple'],
+  py: ['PY', 'blue'], go: ['GO', 'cyan'], rs: ['RS', 'amber'], sh: ['$', 'green'], zsh: ['$', 'green'],
+  yml: ['YM', 'red'], yaml: ['YM', 'red'], toml: ['TM', 'muted'], lock: ['LK', 'dim'],
+  png: ['IM', 'purple'], jpg: ['IM', 'purple'], jpeg: ['IM', 'purple'], gif: ['IM', 'purple'], svg: ['SV', 'amber'], webp: ['IM', 'purple'],
+  pdf: ['PD', 'red'], txt: ['TX', 'muted'], swift: ['SW', 'coral'], java: ['JV', 'coral'], rb: ['RB', 'red'], kt: ['KT', 'purple'],
+}
+
 /** A two-letter tag and color standing in for a file icon. */
-export function fileBadge(name) {
+export function fileBadge(name, light = false) {
   const e = extname(name)
-  const map = {
-    ts: ['TS', '#5ab0ff'], tsx: ['TX', '#5ab0ff'], js: ['JS', '#e9d35b'], jsx: ['JX', '#e9d35b'], mjs: ['JS', '#e9d35b'], cjs: ['JS', '#e9d35b'],
-    json: ['{}', '#e9a35b'], md: ['MD', '#c8f25a'], mdx: ['MD', '#c8f25a'], html: ['<>', '#f2845a'], css: ['#', '#c792ea'], scss: ['#', '#c792ea'],
-    py: ['PY', '#5ab0ff'], go: ['GO', '#4fd1c5'], rs: ['RS', '#f2a65a'], sh: ['$', '#8fd16a'], zsh: ['$', '#8fd16a'],
-    yml: ['YM', '#ff7b72'], yaml: ['YM', '#ff7b72'], toml: ['TM', '#8d939c'], lock: ['LK', '#5c626b'],
-    png: ['IM', '#c792ea'], jpg: ['IM', '#c792ea'], jpeg: ['IM', '#c792ea'], gif: ['IM', '#c792ea'], svg: ['SV', '#f2a65a'], webp: ['IM', '#c792ea'],
-    pdf: ['PD', '#ff7b72'], txt: ['TX', '#8d939c'], swift: ['SW', '#f2845a'], java: ['JV', '#f2845a'], rb: ['RB', '#ff7b72'], kt: ['KT', '#c792ea'],
-  }
-  const hit = map[e]
-  return hit ? { label: hit[0], color: hit[1] } : { label: e ? e.slice(0, 2).toUpperCase() : '··', color: '#5c626b' }
+  const tones = light ? BADGE_COLORS.light : BADGE_COLORS.dark
+  const hit = BADGE_MAP[e]
+  return hit ? { label: hit[0], color: tones[hit[1]] } : { label: e ? e.slice(0, 2).toUpperCase() : '··', color: tones.dim }
 }
 
 /** Sort order people expect for file names: case-insensitive, digit runs by value. */

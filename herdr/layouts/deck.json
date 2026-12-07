@@ -3,7 +3,7 @@
   "type": "column",
   "title": "Deck",
   "preview": "layouts/deck.svg",
-  "theme": "deck",
+  "theme": { "light": "deck-light", "dark": "deck" },
   "font": "JetBrains Mono",
   "font_size": 13,
   "ui_font": "Geist",

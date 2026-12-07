@@ -41,7 +41,7 @@ function cell(t, text, w, color) {
 
 function row(t, r, wrap) {
   const base = (el) => (wrap ? el.min_h(ROW) : el.h(ROW)).flex_none()
-  if (r.k === 'file') return base(h_flex().px(12).gap(10).items_center().bg(t.panel2).text_color(t.foreground))
+  if (r.k === 'file') return base(h_flex().px(12).gap(10).items_center().bg(t.subtle).text_color(t.foreground))
     .child(div().flex_1().min_w(0).truncate().child(r.text))
     .child(div().text_color(t.add).child(`+${r.add}`)).child(div().text_color(t.del).child(`−${r.del}`))
   if (r.k === 'hunk') return base(div().px(12).flex().items_center().bg(t.done + '12').text_color(t.ansi12).truncate()).child(r.text)
@@ -60,7 +60,7 @@ function row(t, r, wrap) {
     const kind = !l ? 'empty' : l.t
     const tone = kind === 'add' ? t.add : kind === 'del' ? t.del : t.fg2
     return h_flex().flex_1().min_w(0).items_start().overflow_hidden()
-      .bg(kind === 'add' ? t.add + '1a' : kind === 'del' ? t.del + '1a' : kind === 'empty' ? t.panel2 : '#00000000')
+      .bg(kind === 'add' ? t.add + '1a' : kind === 'del' ? t.del + '1a' : kind === 'empty' ? t.subtle : '#00000000')
       .when(which === 'L', (el) => el.border_r(1).border_color(t.border))
       .child(cell(t, l ? (which === 'L' ? l.o : l.n) : '', 40))
       .child(div().flex_1().min_w(0).pr(10).text_color(tone).when(wrap, (el) => el.whitespace_normal()).when(!wrap, (el) => el.whitespace_nowrap().overflow_hidden())

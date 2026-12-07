@@ -1,6 +1,6 @@
 # Deck
 
-A three-column window for running many coding agents at once. The left column lists spaces by machine and every agent grouped by status. The middle shows the tab's terminals, or an agent board across all spaces. The right column holds Files, Git and Agent pages that follow the focused terminal. An agent's conversation can be handed to another agent, and a browser tab runs on the space's own machine. Dark, hairline borders, monospace labels and a lime accent; English or Chinese.
+A three-column window for running many coding agents at once. The left column lists spaces by machine and every agent grouped by status. The middle shows the tab's terminals, or an agent board across all spaces. The right column holds Files, Git and Agent pages that follow the focused terminal. An agent's conversation can be handed to another agent, and a browser tab runs on the space's own machine. Dark and light themes that follow Herdr's Appearance setting, hairline borders, monospace labels and a lime accent; English or Chinese.
 
 ![Deck](preview.png)
 
@@ -19,9 +19,9 @@ The window has no title bar. The macOS traffic lights sit at [14, 13], over the 
 | Stage | rest | `canvas`, 8px padding | the active tab's panes, or the agent board |
 | Right column | 480px, min 340, max 1000 | `chrome` | page tabs `01 FILES`, `02 GIT` (change count badge), `03 AGENT` (red dot when an agent needs you), hide button; then the page |
 
-Panes have the `background` color, a 1px `border` and 8px corners against `canvas`, with 8px gaps. The focus border is 1px `#3a4a1c`, the accent's dark tint. A lone pane is framed too, and unfocused panes have a 0.12 veil. Each pane has a 32px header: program tile, name, machine tag, folder, git branch (icon in `accent`), `ctx used/window` (`warn` above 75%), the status pill with its duration, and on hover split right, split down, zoom and close.
+Panes have the `background` color, a 1px `border` and 8px corners against `canvas`, with 8px gaps. The focus border is 1px, tinted to the active accent (`#3a4a1c` dark lime, `#9ec16a` light lime). A lone pane is framed too, and unfocused panes have a 0.12 veil. Each pane has a 32px header: program tile, name, machine tag, folder, git branch (icon in `accent`), `ctx used/window` (`warn` above 75%), the status pill with its duration, and on hover split right, split down, zoom and close.
 
-Theme `deck`: `surface`/`chrome` `#0f1113`, `canvas` `#0a0b0d`, `popover` `#15181c`, `raised` `#181b1f`, `hover` `#1d2025`, `selected` `#22262c`, `border` `#1f2328`, `input` `#2a2f36`, `foreground` `#e8eaed`, `muted` `#8d939c`, `dim` `#5c626b`, `accent` `#c8f25a` on `#0a0b0d`, cursor `#c8f25a`, selection `#2e3b14`. Labels are monospace caps with a dim number (`01 SPACES 6`). Machines have fixed hues (this computer `#338ced`; others `#e76624`, `#00a888`, `#d28e05`, `#e24d8b` in machine-list order), shown as small tags with a colored dot.
+Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme": { "light": "deck-light", "dark": "deck" }` so Deck follows Herdr's Appearance setting (System, Light or Dark). Dark `deck`: `surface`/`chrome` `#0f1113`, `canvas` `#0a0b0d`, `popover` `#15181c`, `raised` `#181b1f`, `hover` `#1d2025`, `selected` `#22262c`, `border` `#1f2328`, `input` `#2a2f36`, `foreground` `#e8eaed`, `muted` `#8d939c`, `dim` `#5c626b`, `accent` `#c8f25a` on `#0a0b0d`, cursor `#c8f25a`, selection `#2e3b14`. Light `deck-light`: `background`/`surface`/`popover` `#ffffff`, `chrome` `#f6f7f9`, `canvas` `#e9ecf1`, `raised` `#ebeef3`, `hover` `#e5e9f0`, `selected` `#dce2ec`, `border` `#dde1e8`, `input` `#cbd2de`, `foreground` `#14171c`, `muted` `#5a6372`, `dim` `#7c8696`, `accent` `#4d7c0f` on `#ffffff`, cursor `#4d7c0f`, selection `#dcecc4`. Labels are monospace caps with a dim number (`01 SPACES 6`). Machines have fixed hues (this computer `#338ced`; others `#e76624`, `#00a888`, `#d28e05`, `#e24d8b` in machine-list order), shown as small tags with a colored dot.
 
 ## How it behaves
 
@@ -35,12 +35,12 @@ Theme `deck`: `surface`/`chrome` `#0f1113`, `canvas` `#0a0b0d`, `popover` `#1518
 - **Agent:** the focused tab's agent: terminal, machine, account, space, folder, session, log. Tokens, cost, cache read and write. A context-window bar (system/tools, conversation, free) with the auto-compact mark. Continue in another agent. Account and limits (5-hour and weekly, per login across machines).
 - **Continue in another agent:** pick a target (Claude Code, Codex, Antigravity, or a custom entry) to get a form. It parses and purifies the session log after the latest `/clear` or compaction boundary (stripping `CLAUDE.md`/`AGENTS.md`, hooks, reminders and skill bodies, and folding prior `<herdr-handoff>` packets), keeps the earliest user goal pinned, selects items by priority within 16k tokens (conversation, plan, summary, error, failed commands before routine tools) with command exit codes/tail output and edit line deltas, optionally includes a live Git workspace snapshot, and writes a line-indexed Markdown archive under `/tmp/herdr-handoffs/` (72h TTL) when items are omitted or the packet exceeds 48KB. Below are the first message, "Stop tN after the handoff" (on when the agent is busy), a preview of what the new agent receives, and Start. The new agent opens in a new tab in the same space, folder and machine.
 - **Browser tab:** the toolbar has back, forward, reload, the machine tag, the URL field, IME, new page, copy URL and open in local browser. While it starts it shows the stage: "Starting browser on {machine}…", "Opening SSH tunnel to {machine}…", "Connecting to DevTools…". Then it streams the page; pointer, wheel, keys and clipboard go back. Pages beyond the first show as sub-tabs. It reconnects after drops, and closing the tab stops its browser and tunnel.
-- **Deck settings:** Appearance offers eight accents: Lime `#c8f25a` (default), Sage `#8fb996`, Mist `#7fb5b5`, Fjord `#89a8c9`, Iris `#a99fd1`, Sand `#d4b483`, Clay `#cf928a`, Stone `#c4c8ce`. Agent entries are per machine. Language is English or 中文. Changes apply to every part at once.
+- **Deck settings:** Appearance offers a Theme mode toggle (`System`, `Light`, `Dark`, synced with Herdr's `settings.json` `appearance`) and eight accents calibrated for dark and light modes: Lime `#c8f25a`/`#4d7c0f` (default), Sage `#8fb996`/`#3b7a52`, Mist `#7fb5b5`/`#2c7375`, Fjord `#89a8c9`/`#34618f`, Iris `#a99fd1`/`#5f5299`, Sand `#d4b483`/`#926728`, Clay `#cf928a`/`#9e4c44`, Stone `#c4c8ce`/`#4b5360`. Agent entries are per machine. Language is English or 中文. Changes apply to every part at once.
 - **Keys:** `cmd-b` toggles the left column and `cmd-j` the right one; `cmd-alt-1/2/3` show Files, Git, Agent. The palette has `Deck: Files`, `Deck: Git`, `Deck: Agent`, `Deck: Browser`, `Deck: Toggle agents column` and `Deck: Toggle panel`.
 
 ## Built from
 
-- **Files:** `layouts/deck.json` (with `layouts/deck.svg` as its preview), `themes/deck.json`, `mods/deck/`, `keys.json` (section `layout:deck`).
+- **Files:** `layouts/deck.json` (with `layouts/deck.svg` as its preview), `themes/deck.json`, `themes/deck-light.json`, `mods/deck/`, `keys.json` (section `layout:deck`).
 - **Layout tree:** `root` column, then `deck-body` row with three children:
   - `deck-left` column: `deck-head`, a `deck-lists` column (`deck-spaces`, `deck-agents`), and `deck-foot`.
   - `deck-center` column: `deck-tabs`, then the `deck-stage` stack of `main` (`{ "tab": "active" }` with the pane frame above and the header `{ mod: deck, props: { part: pane } }`) and `deck-board`.
@@ -64,12 +64,13 @@ Theme `deck`: `surface`/`chrome` `#0f1113`, `canvas` `#0a0b0d`, `popover` `#1518
 - **Network:** the browser tab loads whatever page is opened (default `https://www.google.com`).
 - **Files outside its folder:**
   - It reads the agents' session logs (`~/.claude`, `~/.codex`, Antigravity's) and the folders shown in Files.
+  - It reads and updates `appearance` in `settings.json` when Theme mode is changed in Deck settings.
   - It writes downloads to `~/Downloads`, and handoff text and browser profiles to temp folders.
 - **Art:** 16px stroke SVG icons in `mods/deck/icons/` (`svg()`, tinted by text color), program icons for agents.
 
 ## Watch out
 
-- Copy `themes/deck.json` to `themes/` and `layouts/deck.svg` with the layout. The layout names theme `deck`, and without the file it falls back to another theme.
+- Copy `themes/deck.json` and `themes/deck-light.json` to `themes/`, and `layouts/deck.svg` with the layout. The layout pairs `{ "light": "deck-light", "dark": "deck" }`; without either theme file that appearance falls back to another theme.
 - Keep the node ids. The mod finds `deck-left`, `deck-right`, `deck-stage`, `deck-board`, `deck-panel`, `deck-files`, `deck-git` and `deck-agent` by id.
 - Picking an accent rewrites the shown layout's `colors` (accent, working, cursor, selection) and pane focus border with `layout.set`. The default accent removes them again.
 - Only the `tabs` part listens to `nextCommand()`, because it is always shown. Keep it in the layout, or the palette commands and keys do nothing.

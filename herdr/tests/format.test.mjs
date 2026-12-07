@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, duration, kfmt, tildify, relative, fileKind, machineOf, joinPath, parentDir, natural, num, pathCrumbs, foldCrumbs, osKind } from '../mods/deck/lib/format.js'
+import { ago, duration, kfmt, tildify, relative, fileKind, fileBadge, machineOf, joinPath, parentDir, natural, num, pathCrumbs, foldCrumbs, osKind } from '../mods/deck/lib/format.js'
 
 test('relative times and durations', () => {
   assert.equal(ago(1000 - 30_000, 1000), '30s')
@@ -85,4 +85,13 @@ test("a machine's OS picks its mark", () => {
   for (const os of ['windows', 'Windows_NT', 'MINGW64_NT-10.0', 'MSYS_NT-10.0', 'CYGWIN_NT-10.0']) assert.equal(osKind(os), 'windows')
   for (const os of ['linux', 'Linux', 'Ubuntu 24.04']) assert.equal(osKind(os), 'linux')
   for (const os of ['FreeBSD', '', null, undefined]) assert.equal(osKind(os), 'monitor')
+})
+
+test('fileBadge keeps dark colors by default and switches to darker tones on light themes', () => {
+  assert.deepEqual(fileBadge('app.ts'), { label: 'TS', color: '#5ab0ff' })
+  assert.deepEqual(fileBadge('README.md'), { label: 'MD', color: '#c8f25a' })
+  assert.deepEqual(fileBadge('app.ts', true), { label: 'TS', color: '#1d6fd8' })
+  assert.deepEqual(fileBadge('README.md', true), { label: 'MD', color: '#4d7c0f' })
+  assert.deepEqual(fileBadge('index.js', true), { label: 'JS', color: '#9a6700' })
+  assert.deepEqual(fileBadge('Makefile', true), { label: '··', color: '#7c8696' })
 })

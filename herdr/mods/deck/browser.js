@@ -888,7 +888,7 @@ export class BrowserTab {
 
   renderToolbar(t, cx) {
     const canOpenLocal = /^https?:\/\//i.test(this.currentUrl)
-    return h_flex().h(38).flex_none().px(8).gap(6).items_center().bg(t.surface).border_b(1).border_color(t.border)
+    return h_flex().h(38).flex_none().px(8).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(iconButton(t, `br-back-${this.id}`, 'back', tr('Back'), (_e, cx) => this.goHistory(cx, -1), { size: 26, glyph: 14, on: false }).when(!this.canGoBack, (el) => el.opacity(0.35)))
       .child(iconButton(t, `br-fwd-${this.id}`, 'chevron', tr('Forward'), (_e, cx) => this.goHistory(cx, 1), { size: 26, glyph: 14, on: false }).when(!this.canGoForward, (el) => el.opacity(0.35)))
       .child(iconButton(t, `br-rel-${this.id}`, this.loadingPage ? 'x' : 'refresh', this.loadingPage ? tr('Stop') : tr('Reload'), (_e, cx) => this.reloadOrStop(cx), { size: 26, glyph: 14 }))
@@ -942,7 +942,7 @@ export class BrowserTab {
 
   renderImeBar(t) {
     if (!this.imeOpen) return null
-    return h_flex().h(36).flex_none().px(8).gap(6).items_center().bg(t.panel2).border_b(1).border_color(t.border)
+    return h_flex().h(36).flex_none().px(8).gap(6).items_center().bg(t.subtle).border_b(1).border_color(t.border)
       .child(mono(t, 'IME', 10.5, t.accent))
       .child(div().flex_1().min_w(0).h(26).px(8).flex().items_center().rounded(5).border_1().border_color(t.line2).bg(t.surface)
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
