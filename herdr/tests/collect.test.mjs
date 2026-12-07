@@ -4,7 +4,10 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync, utimesSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { USAGE_SH, ACCOUNT_SH, GIT_SNAPSHOT_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
+import {
+  USAGE_SH, ACCOUNT_SH, GIT_SNAPSHOT_SH, CLAUDE_STATUSLINE_SH, READ_CLAUDE_SETTINGS_SH, INSTALL_CLAUDE_STATUSLINE_SH,
+  parseUsageOutput, parseAccountOutput, parseClaudeSettingsOutput, patchClaudeSettings,
+} from '../mods/deck/lib/collect.js'
 import { PRUNE_ARCHIVE_SH } from '../mods/deck/lib/handoff.js'
 
 function home() {
@@ -118,14 +121,28 @@ test('a claude agent started with CLAUDE_CONFIG_DIR keeps its logs there', { ski
   }
 })
 
-test('accounts read identities and limits per config folder but never secrets', () => {
+test('accounts read identities and deck heartbeat per config folder, ignore claude-hud, and never leak secrets', () => {
   const h = home()
   put(join(h, '.claude.json'), JSON.stringify({
     numStartups: 3,
     oauthAccount: { accountUuid: 'acc-1', emailAddress: 'me@example.com', planDisplayName: 'Max', organizationName: 'Org', billingType: 'stripe' },
   }, null, 2))
-  put(join(h, '.claude/plugins/claude-hud/heartbeat.json'), JSON.stringify({ at: 5, stdin: { session_id: 's1', rate_limits: { five_hour: { used_percentage: 62, resets_at: 1 } } } }, null, 2))
+  put(join(h, '.claude/settings.json'), JSON.stringify({
+    statusLine: { type: 'command', command: join(h, '.claude/deck-statusline.sh') },
+    env: { ANTHROPIC_AUTH_TOKEN: 'sk-settings-secret' },
+  }, null, 2))
+  put(join(h, '.claude/deck-heartbeat.json'), JSON.stringify({
+    session_id: 's1',
+    model: { id: 'claude-opus-5-5' },
+    context_window: { context_window_size: 1_000_000 },
+    rate_limits: { five_hour: { used_percentage: 62, resets_at: 1 } },
+  }, null, 2))
+  // A third-party claude-hud heartbeat in another config dir must be ignored completely.
   put(join(h, '.tclaude/.claude.json'), JSON.stringify({ primaryApiKey: 'sk-ant-secret', userID: 'u' }, null, 2))
+  put(join(h, '.tclaude/plugins/claude-hud/heartbeat.json'), JSON.stringify({
+    at: 999,
+    stdin: { session_id: 'hud', rate_limits: { five_hour: { used_percentage: 88, resets_at: 2 } } },
+  }))
   put(join(h, '.codex/auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-secret', tokens: { access_token: 'tok-secret', account_id: 'org-7' } }, null, 2))
   const out = run(h, ACCOUNT_SH, ['', join(h, '.tclaude')])
   assert.doesNotMatch(out, /secret/)
@@ -133,15 +150,93 @@ test('accounts read identities and limits per config folder but never secrets', 
   const main = a.claude['']
   assert.deepEqual(main.account, { accountUuid: 'acc-1', emailAddress: 'me@example.com', planDisplayName: 'Max', organizationName: 'Org', billingType: 'stripe' })
   assert.equal(main.heartbeat.sessionId, 's1')
+  assert.ok(main.heartbeat.at > 0)
   assert.equal(main.heartbeat.windows[0].pct, 62)
-  // An API key login: no account, no windows, and the key stays put.
-  assert.deepEqual(a.claude[join(h, '.tclaude')], { account: null, heartbeat: null, apiKey: true })
+  assert.equal(main.statusLineInstalled, true)
+  // An API key login: no account, no windows, claude-hud ignored, and the key stays put.
+  assert.deepEqual(a.claude[join(h, '.tclaude')], {
+    account: null,
+    heartbeat: null,
+    apiKey: true,
+    statusLineInstalled: false,
+    modelWindows: {},
+    autoCompact: { default: null, models: {} },
+  })
   assert.deepEqual(a.codex, { authMode: 'apikey', accountId: 'org-7' })
+})
+
+test('accounts extract model context windows from model-catalog and autoCompactWindow from settings without leaking secrets', () => {
+  const h = home()
+  put(join(h, '.claude/cache/model-catalog/old.json'), JSON.stringify({
+    catalog: { config: { models: [{ id: 'claude-opus-5-5', runtime: { max_input_tokens: 200000 } }] } },
+  }), 120)
+  put(join(h, '.claude/cache/model-catalog/new.json'), JSON.stringify({
+    version: 2,
+    catalog: {
+      config: {
+        id: 'ccd',
+        models: [
+          {
+            id: 'claude-opus-5-5',
+            name: 'Opus 5.5',
+            thinking: { effort_options: [{ id: 'low', name: 'Low' }, { id: 'max', name: 'Max' }] },
+            runtime: { max_input_tokens: 1000000, max_output_tokens: 128000 },
+          },
+          {
+            id: 'claude-fable-5-2',
+            runtime: { max_input_tokens: 1000000 },
+          },
+          {
+            id: 'claude-haiku-4-5-20251001',
+            runtime: { max_input_tokens: 200000 },
+          },
+        ],
+      },
+    },
+  }))
+  put(join(h, '.claude/settings.json'), JSON.stringify({
+    env: { ANTHROPIC_API_KEY: 'sk-top-secret' },
+    autoCompactWindow: 400000,
+    hooks: { Stop: [{ hooks: [{ command: 'echo deck-statusline.sh' }] }] },
+    modelSettings: {
+      'claude-opus-5-5': { autoCompactWindow: 500000 },
+      'claude-fable-5-2': { effort: 'high', autoCompactWindow: 600000 },
+    },
+  }, null, 2))
+  const out = run(h, ACCOUNT_SH, [''])
+  assert.doesNotMatch(out, /secret/)
+  const main = parseAccountOutput(out).claude['']
+  assert.equal(main.statusLineInstalled, false)
+  assert.deepEqual(main.modelWindows, {
+    'claude-opus-5-5': 1000000,
+    'claude-fable-5-2': 1000000,
+    'claude-haiku-4-5-20251001': 200000,
+  })
+  assert.deepEqual(main.autoCompact, {
+    default: 400000,
+    models: {
+      'claude-opus-5-5': 500000,
+      'claude-fable-5-2': 600000,
+    },
+  })
 })
 
 test('a machine with neither agent reports empty accounts', () => {
   const a = parseAccountOutput(run(home(), ACCOUNT_SH, ['']))
-  assert.deepEqual(a, { claude: { '': { account: null, heartbeat: null, apiKey: false } }, codex: null, antigravity: null })
+  assert.deepEqual(a, {
+    claude: {
+      '': {
+        account: null,
+        heartbeat: null,
+        apiKey: false,
+        statusLineInstalled: false,
+        modelWindows: {},
+        autoCompact: { default: null, models: {} },
+      },
+    },
+    codex: null,
+    antigravity: null,
+  })
 })
 
 test('antigravity finds its transcript, title and per-session heartbeat', () => {
@@ -247,6 +342,102 @@ test('PRUNE_ARCHIVE_SH creates the archive folder and deletes only handoff archi
 
   run(home(), PRUNE_ARCHIVE_SH, [dir, '72'])
   assert.equal(execFileSync('sh', ['-c', `[ ! -e "$1" ] && [ -f "$2" ] && [ -f "$3" ] && echo OK`, 't', stale, fresh, unrelated], { encoding: 'utf8' }).trim(), 'OK')
+})
+
+test('patchClaudeSettings installs statusLine, wraps an existing command, is idempotent, and rejects bad JSON', () => {
+  const script = '/Users/me/.claude/deck-statusline.sh'
+
+  const fresh = patchClaudeSettings('', script)
+  assert.equal(fresh.error, null)
+  assert.equal(fresh.prevCommand, null)
+  assert.equal(fresh.alreadyInstalled, false)
+  assert.deepEqual(JSON.parse(fresh.settingsJson), { statusLine: { type: 'command', command: script } })
+
+  const wrapped = patchClaudeSettings(JSON.stringify({
+    theme: 'dark',
+    statusLine: { type: 'command', command: 'my-bar --compact', padding: 2 },
+  }), script)
+  assert.equal(wrapped.error, null)
+  assert.equal(wrapped.prevCommand, 'my-bar --compact')
+  assert.equal(wrapped.alreadyInstalled, false)
+  assert.deepEqual(JSON.parse(wrapped.settingsJson), {
+    theme: 'dark',
+    statusLine: { type: 'command', command: script, padding: 2 },
+  })
+
+  const again = patchClaudeSettings(wrapped.settingsJson, script)
+  assert.equal(again.error, null)
+  assert.equal(again.prevCommand, null)
+  assert.equal(again.alreadyInstalled, true)
+
+  const spaced = patchClaudeSettings('', '/Users/Jane Doe/.claude/deck-statusline.sh')
+  assert.equal(JSON.parse(spaced.settingsJson).statusLine.command, "'/Users/Jane Doe/.claude/deck-statusline.sh'")
+
+  assert.equal(patchClaudeSettings('{not valid json', script).error, 'invalid_json')
+  assert.equal(patchClaudeSettings('[]', script).error, 'invalid_json')
+})
+
+test('installing and running deck-statusline.sh caches heartbeat, preserves prior statusLine output, and works with custom config dirs', () => {
+  const h = home()
+  const payload = JSON.stringify({
+    session_id: 'sess-42',
+    model: { id: 'claude-opus-5-5' },
+    context_window: { context_window_size: 1_000_000 },
+    cost: { total_cost_usd: 2.5 },
+    rate_limits: {
+      five_hour: { used_percentage: 37, resets_at: 1796000000 },
+      seven_day: { used_percentage: 14, resets_at: 1796702400 },
+    },
+  })
+
+  // 1. Fresh install on custom config dir (.tclaude), invoked without CLAUDE_CONFIG_DIR in env.
+  const cfg = join(h, '.tclaude')
+  const read1 = parseClaudeSettingsOutput(run(h, READ_CLAUDE_SETTINGS_SH, [cfg]))
+  assert.equal(read1.dir, cfg)
+  assert.equal(read1.raw, '')
+  const p1 = patchClaudeSettings(read1.raw, `${read1.dir}/deck-statusline.sh`)
+  run(h, INSTALL_CLAUDE_STATUSLINE_SH, [read1.dir, CLAUDE_STATUSLINE_SH, p1.settingsJson, p1.alreadyInstalled ? 'keep' : p1.prevCommand ? 'set' : 'clear', p1.prevCommand ?? ''])
+  const out1 = execFileSync(join(cfg, 'deck-statusline.sh'), [], { input: payload, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+  assert.equal(out1, '')
+  const acc1 = parseAccountOutput(run(h, ACCOUNT_SH, [cfg])).claude[cfg]
+  assert.equal(acc1.statusLineInstalled, true)
+  assert.equal(acc1.heartbeat.sessionId, 'sess-42')
+  assert.equal(acc1.heartbeat.contextWindow, 1_000_000)
+  assert.equal(acc1.heartbeat.cost, 2.5)
+  assert.deepEqual(acc1.heartbeat.windows, [
+    { label: '5h session', pct: 37, resetsAt: 1796000000_000 },
+    { label: 'Weekly', pct: 14, resetsAt: 1796702400_000 },
+  ])
+
+  // 2. Default ~/.claude already has a user statusLine: wrap it transparently, then re-install idempotently.
+  const prior = join(h, 'my-bar.sh')
+  put(prior, '#!/bin/sh\nbody=$(cat)\nprintf "BAR:%s" "$(printf "%s" "$body" | sed -n \'s/.*"session_id":"\\([^"]*\\)".*/\\1/p\')"\n')
+  execFileSync('chmod', ['700', prior])
+  put(join(h, '.claude/settings.json'), JSON.stringify({ statusLine: { type: 'command', command: prior } }))
+
+  const read2 = parseClaudeSettingsOutput(run(h, READ_CLAUDE_SETTINGS_SH, ['']))
+  const p2 = patchClaudeSettings(read2.raw, `${read2.dir}/deck-statusline.sh`)
+  assert.equal(p2.prevCommand, prior)
+  run(h, INSTALL_CLAUDE_STATUSLINE_SH, [read2.dir, CLAUDE_STATUSLINE_SH, p2.settingsJson, 'set', p2.prevCommand])
+
+  // Re-installing must keep deck-statusline-prev.sh intact and avoid self-wrapping recursion.
+  const read3 = parseClaudeSettingsOutput(run(h, READ_CLAUDE_SETTINGS_SH, ['']))
+  const p3 = patchClaudeSettings(read3.raw, `${read3.dir}/deck-statusline.sh`)
+  assert.equal(p3.alreadyInstalled, true)
+  run(h, INSTALL_CLAUDE_STATUSLINE_SH, [read3.dir, CLAUDE_STATUSLINE_SH, p3.settingsJson, 'keep', ''])
+
+  const out2 = execFileSync(join(h, '.claude/deck-statusline.sh'), [], { input: payload, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+  assert.equal(out2, 'BAR:sess-42')
+  const acc2 = parseAccountOutput(run(h, ACCOUNT_SH, [''])).claude['']
+  assert.equal(acc2.statusLineInstalled, true)
+  assert.equal(acc2.heartbeat.windows[0].pct, 37)
+
+  // 3. A fresh session's initial statusLine payload (without rate_limits) must not wipe cached limits.
+  const freshPayload = JSON.stringify({ session_id: 'sess-new', model: { id: 'claude-opus-5-5' }, context_window: { context_window_size: 1_000_000 } })
+  const out3 = execFileSync(join(h, '.claude/deck-statusline.sh'), [], { input: freshPayload, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+  assert.equal(out3, 'BAR:sess-new')
+  const acc3 = parseAccountOutput(run(h, ACCOUNT_SH, [''])).claude['']
+  assert.equal(acc3.heartbeat.windows[0].pct, 37)
 })
 
 test('PRUNE_ARCHIVE_SH keeps the archive folder private and refuses a symlinked one', () => {

@@ -78,6 +78,17 @@ test('after a compaction the context baseline is the smallest request, not the f
   const s = parseClaudeSummary(awk(CLAUDE_AWK, [req('msg_a', 40, 50000), req('msg_b', 30, 120000), req('msg_c', 20, 30000), req('msg_d', 10, 40000)]), NOW)
   assert.equal(s.base, 30000)
   assert.equal(s.context, 40000)
+  assert.equal(s.cost, null)
+})
+
+test('claude transcripts extract latest session cost from cost-state entries', () => {
+  const u = { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 50 }
+  const s = parseClaudeSummary(awk(CLAUDE_AWK, [
+    assistant('msg_1', 10, u),
+    { type: 'cost-state', sessionId: 's1', totalCostUSD: 0.42 },
+    { type: 'cost-state', sessionId: 's1', totalCostUSD: 1.875 },
+  ]), NOW)
+  assert.equal(s.cost, 1.875)
 })
 
 test('codex rollouts give context, totals, limits and tools', () => {
@@ -112,16 +123,20 @@ test('codex rollouts give context, totals, limits and tools', () => {
   assert.equal(s.requests, 2)
 })
 
-test('heartbeat gives claude limits and the reporting session', () => {
+test('heartbeat parses native claude statusLine JSON for limits, model, window and cost', () => {
   const hb = parseHeartbeat(JSON.stringify({
-    at: NOW - 60_000,
-    stdin: {
-      session_id: 's1', model: { id: 'claude-opus-5-5' }, cost: { total_cost_usd: 1.25 },
-      context_window: { context_window_size: 1_000_000 },
-      rate_limits: { five_hour: { used_percentage: 62, resets_at: 1796000000 }, seven_day: { used_percentage: 21, resets_at: 1796702400 } },
+    session_id: 's1',
+    model: { id: 'claude-opus-5-5' },
+    cost: { total_cost_usd: 1.25 },
+    context_window: { context_window_size: 1_000_000 },
+    rate_limits: {
+      five_hour: { used_percentage: 62.4, resets_at: 1796000000 },
+      seven_day: { used_percentage: 21, resets_at: 1796702400 },
     },
-  }))
+  }), NOW - 60_000)
+  assert.equal(hb.at, NOW - 60_000)
   assert.equal(hb.sessionId, 's1')
+  assert.equal(hb.model, 'claude-opus-5-5')
   assert.equal(hb.contextWindow, 1_000_000)
   assert.equal(hb.cost, 1.25)
   assert.deepEqual(hb.windows, [
@@ -129,6 +144,7 @@ test('heartbeat gives claude limits and the reporting session', () => {
     { label: 'Weekly', pct: 21, resetsAt: 1796702400_000 },
   ])
   assert.equal(parseHeartbeat('not json'), null)
+  assert.equal(parseHeartbeat('null'), null)
 })
 
 test('bucketize sums values into ten-minute buckets ending now', () => {

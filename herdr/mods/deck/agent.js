@@ -5,7 +5,10 @@ import { div, PathBuilder, Background } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, focused, shared, checking, window as win } from 'herdr'
 import { palette, MONO, label, mono, dot, pill, tile, programForAgent, machineTag, machineColor, note, emptyBox, statusLabel, tr } from './ui.js'
-import { agentList, usageOf, usageEntry, contextOf, claudeLogin, antigravityHeartbeat, accounts, pump, rev } from './data.js'
+import {
+  agentList, usageOf, usageEntry, contextOf, claudeLogin, claudeConfigOf, claudeSetupState, enableClaudeStatusLine,
+  antigravityHeartbeat, accounts, pump, rev,
+} from './data.js'
 import { pickAgent } from './nav.js'
 import { spaceMark } from './tabs.js'
 import { ContinueCard, handoffOf } from './continue.js'
@@ -85,7 +88,7 @@ export class Agent {
     const sid = entry?.file ? basename(entry.file).replace(/\.jsonl$/, '') : null
     const cost = a.kind === 'antigravity'
       ? (agHb?.cost ?? null)
-      : (login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null)
+      : (s?.cost ?? (login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null))
     const total = s ? s.tokens.input + s.tokens.output : 0
     const cacheHit = s ? s.tokens.cacheRead / Math.max(1, s.tokens.cacheRead + s.tokens.input + s.tokens.cacheWrite) : 0
     const since = a.since ?? now
@@ -131,12 +134,14 @@ export class Agent {
     const ctx = contextOf(a)
     if (!ctx) return null
     const pct = ctx.used / ctx.window
+    const compactAt = ctx.compactAt ?? ctx.window * AUTO_COMPACT
+    const compactPct = Math.min(1, Math.max(0, compactAt / ctx.window))
     const base = Math.min(ctx.base, ctx.used)
     const parts = [
       { key: 'base', label: tr('System, tools & memory'), tokens: base, color: SEG.base, tip: tr('the smallest request of the session: what every request carries') },
       { key: 'conversation', label: tr('Conversation'), tokens: Math.max(0, ctx.used - base), color: SEG.conversation, tip: tr('everything since') },
     ].filter((p) => p.tokens > 0)
-    const left = Math.max(0, ctx.window * AUTO_COMPACT - ctx.used)
+    const left = Math.max(0, compactAt - ctx.used)
     const free = Math.max(0, ctx.window - ctx.used)
     const denom = Math.max(ctx.window, ctx.used)
     const legend = (sw, name, tokens, p, on) => h_flex().gap(8).items_center().font_family(MONO).text_size(11.5)
@@ -147,7 +152,7 @@ export class Agent {
         .child(h_flex().items_end().gap(4).child(div().text_size(28).font_medium().text_color(t.foreground).child(kfmt(ctx.used)))
           .child(div().pb(4).text_size(14).text_color(t.dim).child(`/ ${kfmt(ctx.window)}`)))
         .child(div().flex_1())
-        .child(div().font_family(MONO).text_size(18).text_color(pct > AUTO_COMPACT ? t.warn : t.foreground).child(`${(pct * 100).toFixed(1)}%`)))
+        .child(div().font_family(MONO).text_size(18).text_color(ctx.used >= compactAt ? t.warn : t.foreground).child(`${(pct * 100).toFixed(1)}%`)))
       .child(div().relative().mt(24).mb(12)
         .child(h_flex().h(12).gap(2).rounded(4).overflow_hidden()
           .children(parts.map((p, i) => div().id(`ctx-${p.key}`).h_full().w(`${(p.tokens / denom) * 100}%`).bg(p.color)
@@ -159,8 +164,8 @@ export class Agent {
           .when(free > 0, (el) => el.child(div().flex_1().h_full().relative().rounded_r(4).when(!parts.length, (d) => d.rounded_l(4)).bg(t.surface)
             .child(div().absolute().top(1).bottom(1).right(2).left(parts.length ? 0 : 2)
               .child(layer(PathBuilder.fill().move_to('0%', '0%').line_to('100%', '0%').line_to('100%', '100%').line_to('0%', '100%').close().build(), Background.pattern_slash(t.line2, 1.5, 6)))))))
-        .child(div().absolute().top(-4).bottom(-4).w(1).left(`${AUTO_COMPACT * 100}%`).bg(t.fg2))
-        .child(div().absolute().top(-18).left(`${AUTO_COMPACT * 100 - 9}%`).font_family(MONO).text_size(10).text_color(t.muted).child(tr('auto-compact'))))
+        .child(div().absolute().top(-4).bottom(-4).w(1).left(`${compactPct * 100}%`).bg(t.fg2))
+        .child(div().absolute().top(-18).left(`${Math.min(82, Math.max(0, compactPct * 100 - 9))}%`).font_family(MONO).text_size(10).text_color(t.muted).child(tr('auto-compact'))))
       .child(v_flex().gap(6)
         .children(parts.map((p) => legend(div().size(8).rounded(2).bg(p.color), p.label, p.tokens, p.tokens / ctx.window, this.hover === p.key)))
         .child(legend(div().size(8).rounded(2).bg(t.line2), tr('Free space'), free, free / ctx.window, false)))
@@ -208,6 +213,32 @@ export class Agent {
       .when(pct >= 80, (el) => el.child(mono(t, `▲ ${tr('near the limit')}`, 10.5, t.warn)))
   }
 
+  claudeEmptyLimits(t, a) {
+    const login = claudeLogin(a)
+    const cfg = claudeConfigOf(a)
+    if (login?.statusLineInstalled) {
+      return note(t, tr('Limits appear after the next Claude Code reply.'))
+    }
+    const setup = claudeSetupState(a.machine, cfg)
+    const busy = Boolean(setup?.inflight)
+    const btnText = busy
+      ? tr('Enabling…')
+      : a.machine
+        ? tr('Enable on {machine}', { machine: a.machine })
+        : tr('Enable on this computer')
+    return v_flex().gap(8)
+      .child(note(t, tr('Enable Deck’s status line hook to read Claude Code limits (keeps any existing status line).')))
+      .child(h_flex()
+        .child(h_flex().id(`claude-sl-enable-${a.machine ?? 'local'}`).h(26).px(10).items_center().rounded(6).border_1()
+          .font_family(MONO).text_size(11).font_medium()
+          .border_color(t.line2).bg(t.surface).text_color(t.fg2)
+          .when(busy, (el) => el.opacity(0.5))
+          .when(!busy, (el) => el.cursor_pointer().hover((st) => st.border_color(t.accent).bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => enableClaudeStatusLine(cx, a.machine, cfg)))
+          .child(btnText)))
+      .when(Boolean(setup?.error), (el) => el.child(mono(t, setup.error, 10.5, t.del)))
+  }
+
   /** The limits of the login this agent runs under: the login's, so they count its other agents too. */
   accountCard(t, n, a, now) {
     const acc = accounts().find((x) => x.agents.some((y) => y.address === a.address))
@@ -223,11 +254,13 @@ export class Agent {
         .children(acc.machines.map((m) => machineTag(t, m))))
       .child(mono(t, [acc.identity, agentsText, multi ? tr('same login on {n} machines, counted once', { n: acc.machines.length }) : null].filter(Boolean).join(' · '), 11))
       .when(acc.kind === 'subscription' && acc.windows.length > 0, (el) => el.children(acc.windows.map((w) => this.windowMeter(t, acc, w, now))))
-      .when(acc.kind === 'subscription' && !acc.windows.length, (el) => el.child(note(t, acc.program?.key === 'codex'
-        ? tr('Limits appear after the next Codex request on this login.')
-        : acc.program?.key === 'antigravity'
-          ? tr('Fetching Antigravity quota (or configure statusLine for live updates).')
-          : tr('Limits appear once Claude Code’s status line reports them (claude-hud on this machine).'))))
+      .when(acc.kind === 'subscription' && !acc.windows.length, (el) => el.child(
+        a.kind === 'codex'
+          ? note(t, tr('Limits appear after the next Codex request on this login.'))
+          : a.kind === 'antigravity'
+            ? note(t, tr('Fetching Antigravity quota (or configure statusLine for live updates).'))
+            : this.claudeEmptyLimits(t, a),
+      ))
       .when(multi && acc.windows.length > 0, (el) => el.child(h_flex().gap(12).font_family(MONO).text_size(10.5).text_color(t.muted)
         .children(acc.machines.map((m) => h_flex().gap(5).items_center().child(div().size(6).rounded(2).bg(machineColor(m))).child(m ?? tr('local'))))))
       .when(acc.kind === 'api', (el) => el

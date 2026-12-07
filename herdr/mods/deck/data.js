@@ -7,7 +7,10 @@ import {
   parseClaudeSummary, parseCodexSummary, parseAntigravitySummary,
   codexWindows, parseAntigravityUsage, mergeAntigravityWindows,
 } from './lib/usage.js'
-import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
+import {
+  USAGE_SH, ACCOUNT_SH, CLAUDE_STATUSLINE_SH, READ_CLAUDE_SETTINGS_SH, INSTALL_CLAUDE_STATUSLINE_SH,
+  parseUsageOutput, parseAccountOutput, parseClaudeSettingsOutput, patchClaudeSettings,
+} from './lib/collect.js'
 import { machineOf } from './lib/format.js'
 import { resolveEntryProtocol } from './lib/entries.js'
 import { agentEntriesConfig, tr } from './ui.js'
@@ -19,6 +22,7 @@ function store() {
   s.usage ??= new Map() // address → { kind, at, cfg, heartbeat, size, file, name, fresh, summary, error, inflight }
   s.machines ??= new Map() // machine key → { at, accounts, error, inflight }
   s.agQuota ??= new Map() // machine key → { at, windows, error, inflight }
+  s.claudeSetup ??= new Map() // `${machineKey}:${cfg}` → { inflight, error }
   s.procs ??= new Map() // address → { kind, at, pid, cwd }: the program in the terminal, from hc
   s.rev ??= 0
   return s
@@ -99,6 +103,55 @@ export function claudeLogin(a) {
   return (cfg && claude[cfg]) ?? claude[''] ?? null
 }
 
+/** The Claude config folder path for an agent ("" for default ~/.claude). */
+export const claudeConfigOf = (a) => entryOf(a)?.cfg ?? ''
+
+/** Live install state for Deck's Claude statusLine collector on a machine + config folder. */
+export const claudeSetupState = (machine, cfg = '') => store().claudeSetup.get(`${key(machine)}:${cfg ?? ''}`) ?? null
+
+/** Installs Deck's own statusLine collector for Claude Code on a machine, keeping any prior command. */
+export function enableClaudeStatusLine(cx, machine, cfg = '') {
+  const setupKey = `${key(machine)}:${cfg ?? ''}`
+  const prev = store().claudeSetup.get(setupKey)
+  if (prev?.inflight && Date.now() - prev.inflight < JOB_TIMEOUT) return
+  store().claudeSetup.set(setupKey, { inflight: Date.now(), error: null })
+  bump()
+  cx.notify()
+  cx.spawn(async (cx) => {
+    let error = null
+    try {
+      const rd = await exec('sh', ['-c', READ_CLAUDE_SETTINGS_SH, 'deck', cfg ?? ''], { on: machine, timeout: 15_000 })
+      if (rd.code !== 0) {
+        error = rd.stderr.trim() || `exit ${rd.code}`
+      } else {
+        const { dir, raw } = parseClaudeSettingsOutput(rd.stdout)
+        if (!dir) {
+          error = tr('Could not locate Claude settings folder.')
+        } else {
+          const patched = patchClaudeSettings(raw, `${dir}/deck-statusline.sh`)
+          if (patched.error) {
+            error = tr('settings.json has invalid JSON; fix it first.')
+          } else {
+            const prevMode = patched.alreadyInstalled ? 'keep' : patched.prevCommand ? 'set' : 'clear'
+            const wr = await exec(
+              'sh',
+              ['-c', INSTALL_CLAUDE_STATUSLINE_SH, 'deck', dir, CLAUDE_STATUSLINE_SH, patched.settingsJson, prevMode, patched.prevCommand ?? ''],
+              { on: machine, timeout: 15_000 },
+            )
+            if (wr.code !== 0) error = wr.stderr.trim() || `exit ${wr.code}`
+          }
+        }
+      }
+    } catch (e) {
+      error = String(e)
+    }
+    store().claudeSetup.set(setupKey, { inflight: 0, error })
+    if (!error) loadMachine(cx, machine ?? null)
+    bump()
+    cx.notify()
+  })
+}
+
 /** The Antigravity login info on the agent's machine. */
 export function antigravityLogin(a) {
   return machineInfo(a.machine)?.accounts?.antigravity ?? null
@@ -137,16 +190,25 @@ export function contextOf(a) {
     const window = s.contextWindow || hb?.contextWindow || gbWindow || guessWindow(s.model || hb?.model, 'antigravity')
     return { used: s.context || hb?.usedTokens || 0, window, base: s.base ?? 0 }
   }
-  const hb = a.kind === 'claude' ? claudeLogin(a)?.heartbeat : null
-  if (!s) return entry?.fresh ? { used: 0, window: hb?.contextWindow || guessWindow(null, a.kind), base: 0 } : null
-  const window = s.contextWindow || (hb?.contextWindow && hb.model === s.model ? hb.contextWindow : null) || guessWindow(s.model, a.kind)
-  return { used: s.context, window, base: s.base ?? 0 }
+  const login = a.kind === 'claude' ? claudeLogin(a) : null
+  const hb = login?.heartbeat ?? null
+  if (!s) {
+    const window = hb?.contextWindow || guessWindow(hb?.model, a.kind)
+    return entry?.fresh ? { used: 0, window, base: 0, compactAt: null } : null
+  }
+  const sid = entry?.file ? entry.file.replace(/^.*\//, '').replace(/\.jsonl$/, '') : null
+  const hbWindow = hb?.contextWindow && ((sid && hb.sessionId === sid) || hb.model === s.model) ? hb.contextWindow : null
+  const catalogWindow = login?.modelWindows?.[s.model] ?? null
+  const window = s.contextWindow || hbWindow || catalogWindow || guessWindow(s.model, a.kind)
+  const rawCompact = login?.autoCompact?.models?.[s.model] ?? login?.autoCompact?.default ?? null
+  const compactAt = rawCompact && rawCompact > 0 ? Math.min(window, rawCompact) : null
+  return { used: s.context, window, base: s.base ?? 0, compactAt }
 }
 
 function guessWindow(model, kind = null) {
   if (!model) return kind === 'antigravity' ? 1_048_576 : 200_000
   if (/gemini-[34]|gemini-pro-orchestrator/i.test(model)) return 1_048_576
-  if (/\[1m\]|opus-[45]|sonnet-[45]|claude-(?:opus|sonnet)-5/i.test(model)) return 1_000_000
+  if (/\[1m\]|opus-[45]|sonnet-[45]|fable-5|haiku-5|claude-(?:opus|sonnet|fable|haiku)-5/i.test(model)) return 1_000_000
   return kind === 'antigravity' ? 1_048_576 : 200_000
 }
 
