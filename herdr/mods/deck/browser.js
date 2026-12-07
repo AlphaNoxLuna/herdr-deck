@@ -69,10 +69,16 @@ export function openBrowserTab({ space, machine, url = DEFAULT_URL } = {}) {
   })
 }
 
-/** Browser tab view: props { id, on, url, space, tabName }. */
+/**
+ * A browser drawn inside another part (the file preview renders HTML this way):
+ * props { id, on, url, embedded: true, shown }. No toolbar, no browser-tab
+ * bookkeeping; `shown()` says whether the host is on screen, which pauses frames.
+ */
 export class BrowserTab {
   constructor(cx, p) {
     this.id = p?.id || `b-${Date.now().toString(36)}`
+    this.embedded = Boolean(p?.embedded)
+    this.shown = typeof p?.shown === 'function' ? p.shown : null
     // Names this tab's browser profile, tunnel log and launch processes (see buildSweepScript).
     this.tag = String(this.id).replace(/[^A-Za-z0-9_-]/g, '')
     this.on = p?.on ?? null
@@ -163,6 +169,7 @@ export class BrowserTab {
 
   isVisible() {
     if (window()?.visible === false) return false
+    if (this.shown) return this.shown()
     if (boardActive()) return false
     const sp = spaces().find((s) => s.active)
     if (this.spaceId && sp?.id !== this.spaceId) return false
@@ -1019,20 +1026,24 @@ export class BrowserTab {
   }
 
   render(cx) {
-    this.urlField.sync(cx)
-    this.imeField.sync(cx)
+    if (!this.embedded) {
+      this.urlField.sync(cx)
+      this.imeField.sync(cx)
+    }
     if (!checking() && this.status === 'ready' && !this.screencastOn && this.isVisible()) {
       this.resumeScreencast(cx)
     }
     const t = palette()
+    const page = div().id(`br-viewport-${this.id}`).flex_1().min_h(0).relative().overflow_hidden()
+      .on_size_change((size, cx) => this.handleResize(size, cx))
+      .child(this.renderBody(t, cx))
+    if (this.embedded) return v_flex().id(`deck-browser-${this.id}`).size_full().min_h(0).bg(t.surface).child(page)
     const subTabs = this.renderSubTabs(t)
     const imeBar = this.renderImeBar(t)
     return v_flex().id(`deck-browser-${this.id}`).size_full().min_h(0).bg(t.surface)
       .child(this.renderToolbar(t, cx))
       .when(Boolean(subTabs), (el) => el.child(subTabs))
       .when(Boolean(imeBar), (el) => el.child(imeBar))
-      .child(div().id(`br-viewport-${this.id}`).flex_1().min_h(0).relative().overflow_hidden()
-        .on_size_change((size, cx) => this.handleResize(size, cx))
-        .child(this.renderBody(t)))
+      .child(page)
   }
 }

@@ -39,7 +39,7 @@ Herdr hot-reloads on save, so after `install.sh` the running window picks up cha
 
 **Agents** recognized: Claude Code, Codex, Antigravity (`data.js` `kindOf`, `lib/entries.js` for per-machine overrides and custom entries). Usage/context comes from their session logs. `continue.js` + `lib/handoff.js` hand an agent's conversation to a new agent.
 
-**Browser tab** (`browser.js`, `lib/browser.js`): headless Chromium on this or a remote machine, CDP over `ssh -L` when remote, JPEG screencast frames, input forwarded back over CDP.
+**Browser tab** (`browser.js`, `lib/browser.js`): headless Chromium on this or a remote machine, CDP over `ssh -L` when remote, JPEG screencast frames, input forwarded back over CDP. An HTML file's `Rendered` preview mounts the same class with `props.embedded` (no toolbar, no browser-tab entry, `shown()` from the host), because GPUI's `TextView.html` runs no CSS or scripts; `Raw` stops it.
 
 ## Rules that bite
 

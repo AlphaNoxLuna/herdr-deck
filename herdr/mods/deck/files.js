@@ -6,7 +6,7 @@ import { h_flex, v_flex, Input, ScrollHandle } from 'gpui-base'
 import { exec, watchFolder, home, shared, openOverlay, settings, window, checking, notify } from 'herdr'
 import { palette, MONO, icon, iconButton, mono, machineTag, load, save, tr, Field } from './ui.js'
 import { Preview, openFileTab } from './preview.js'
-import { here, pickedRoot, pickRoot } from './nav.js'
+import { here, pickedRoot, pickRoot, activePanel } from './nav.js'
 import { DOWNLOAD_SH } from './lib/download.js'
 import { parseStatusZ } from './lib/gitparse.js'
 import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural, pathCrumbs, foldCrumbs } from './lib/format.js'
@@ -526,6 +526,8 @@ export class Files {
             onClose: (cx) => { this.preview.close(); cx.notify() },
             onOpen: (p, cx) => this.reveal(p, this.on, cx),
             onCopy: (p, cx) => this.copy(p, cx),
+            // A previewed page's browser stops streaming frames while Files is off screen.
+            shown: () => activePanel() === 'files',
           }))))
       .when(Boolean(toastOn), (el) => el.child(div().absolute().bottom(14).left(0).right(0).flex().justify_center()
         .child(div().max_w(360).truncate().px(12).py(8).rounded(8).bg(t.foreground).text_color(t.canvas).font_family(MONO).text_size(12).child(this.toast))))

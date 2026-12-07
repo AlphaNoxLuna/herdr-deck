@@ -33,6 +33,14 @@ export function normalizeUrl(raw) {
   return `https://www.google.com/search?q=${encodeURIComponent(text)}`
 }
 
+/** A file's address for a browser: each segment encoded, so spaces, # and non-ASCII survive. */
+export function fileUrl(path) {
+  const text = String(path ?? '')
+  if (!text) return ''
+  const abs = text.startsWith('/') ? text : `/${text}`
+  return `file://${abs.split('/').map((seg) => encodeURIComponent(seg)).join('/')}`
+}
+
 /** Parses Chromium's DevToolsActivePort file (line 1: port, line 2: /devtools/browser/<id>). */
 export function parseDevToolsActivePort(text) {
   const lines = String(text ?? '').trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean)

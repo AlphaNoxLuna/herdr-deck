@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import {
   DEFAULT_URL,
   normalizeUrl,
+  fileUrl,
   parseDevToolsActivePort,
   parseLaunchOutput,
   parseTunnelOutput,
@@ -37,6 +38,18 @@ test('normalizeUrl handles schemes, localhost/IP, domains, and search queries', 
   assert.equal(normalizeUrl('devbox:8000'), 'http://devbox:8000')
   assert.equal(normalizeUrl('rust gpui'), 'https://www.google.com/search?q=rust%20gpui')
   assert.equal(normalizeUrl('天气'), 'https://www.google.com/search?q=%E5%A4%A9%E6%B0%94')
+})
+
+test('fileUrl encodes each segment and keeps the path absolute', () => {
+  assert.equal(fileUrl('/tmp/x/index.html'), 'file:///tmp/x/index.html')
+  assert.equal(fileUrl('/tmp/a b/index.html'), 'file:///tmp/a%20b/index.html')
+  // A # or ? in a name is part of the path, not a fragment or query.
+  assert.equal(fileUrl('/tmp/a#b/c?.html'), 'file:///tmp/a%23b/c%3F.html')
+  assert.equal(fileUrl('/Users/noxluna/Project/Me/ai/agent_eng/index.html'), 'file:///Users/noxluna/Project/Me/ai/agent_eng/index.html')
+  assert.equal(fileUrl('/tmp/学习/笔记.html'), `file:///tmp/${encodeURIComponent('学习')}/${encodeURIComponent('笔记')}.html`)
+  assert.equal(fileUrl('tmp/x.html'), 'file:///tmp/x.html')
+  assert.equal(fileUrl(''), '')
+  assert.equal(fileUrl(null), '')
 })
 
 test('parseDevToolsActivePort and launch/tunnel parsers validate output', () => {
