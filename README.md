@@ -5,10 +5,34 @@
 A three-column layout for the [Herdr](https://herdr.dev) app, built for running many coding agents at once. Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right.
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="A tour of Deck: agents grouped by status, the agent board, the Agent, Files and Git panels, the New menu and accent colors" width="100%">
+  <img src="docs/media/demo.gif" alt="A tour of Deck: agents by status, the agent board, a Claude Code conversation continued in Codex, a browser running on a remote machine, Git history and accent colors" width="100%">
 </p>
 
-The demo is recorded from Deck's interactive design prototype with sample data. A [full-resolution MP4](docs/media/demo.mp4) (21 MB) is also available.
+The demo is recorded from Deck's interactive design prototype with sample data. A [full-resolution MP4](docs/media/demo.mp4) (12 MB) is also available.
+
+## Highlights
+
+### Continue an agent's work in another agent
+
+Hand a running conversation to a different agent, for example from Claude Code to Codex, and let it carry on where the first one stopped.
+
+- Deck reads the conversation from the agent's session log: your prompts, its replies, the files it edited, the commands it ran, and a call still waiting for your approval.
+- It picks the newest items that fit a 16k-token budget. You can untick any of them. Older items stay in the log, and the new agent gets the log's path, so it can read them when it needs to.
+- The history is marked as context, not as instructions. You write the first message yourself, and you can preview exactly what the new agent receives.
+- The new agent starts in a tab beside the old one, in the same folder, on the same machine and branch. Optionally, Deck stops the old agent, so two agents don't edit the same files at once.
+- Works between Claude Code, Codex and Antigravity, in any direction, on this machine or a remote one.
+
+Use it when the context window is nearly full, a limit is close, or another model suits the next step.
+
+### A browser that runs on the remote machine
+
+Open a browser tab in a space on another machine, and the browser runs **there**, not on your computer.
+
+- The page sees that machine's network: its `localhost` dev servers and the intranet it can reach work as they do on the machine itself.
+- Deck starts an isolated headless Chrome/Chromium on the remote machine, with its own profile and DevTools bound to `127.0.0.1`. It then opens an `ssh -L` tunnel to it, so no port is exposed.
+- The page streams into the tab as frames. Clicks, scrolling, keys and the clipboard go back over the same connection. An IME bar sends Chinese and other CJK text.
+- It supports several pages per tab, back and forward, and opening the URL in your local browser. A dropped connection reconnects and keeps the pages. Closing the tab stops the browser and the tunnel.
+- In a space on this computer, the same tab runs a local headless browser.
 
 ## Features
 
@@ -22,7 +46,7 @@ The demo is recorded from Deck's interactive design prototype with sample data. 
 - See each account's 5-hour and weekly limits.
 - All of it is read from the agents' own session logs. The logs are summarized on the machine that holds them, so remote logs never travel whole.
 - Works with Claude Code, Codex and Antigravity.
-- **Continue in another agent:** hand the conversation to a new agent in the same folder. This helps when the context is nearly full or another model suits the next step.
+- Continue in another agent (see [above](#continue-an-agents-work-in-another-agent)).
 
 **Files and Git that follow the focused terminal**
 - Files: a tree of the focused terminal's folder, on this machine or a remote one. Preview Markdown, HTML, images and code. Insert a path into the terminal, or download files and folders from a remote machine.
@@ -32,7 +56,7 @@ The demo is recorded from Deck's interactive design prototype with sample data. 
 - Spaces on other machines appear grouped under each machine.
 - The New menu starts a terminal, a browser or any agent installed on the space's machine. It also creates new spaces and worktrees.
 - Agent entries are configured per machine: commands, names and icons for the built-in agents, plus your own custom entries. You can copy entries from one machine to another.
-- The browser tab runs headless Chrome/Chromium on this machine, or on a remote one through an SSH tunnel, and streams the page into a tab.
+- A browser tab runs on the space's machine (see [above](#a-browser-that-runs-on-the-remote-machine)).
 
 **Look and language**
 - Deck theme with eight accent colors.
