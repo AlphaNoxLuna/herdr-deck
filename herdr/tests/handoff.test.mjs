@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   claudeItems, codexItems, antigravityItems, parseSessionLog, terminalFallbackItems, parseAntigravityModels,
-  pickRecent, visibleHandoffItems, handoffText, handoffArchive, handoffSpillText,
-  agentArgv, agentLaunch, modelChoices, est, BUDGET, ARCHIVE_INDEX_LIMIT,
+  selectHandoffItems, visibleHandoffItems, handoffText, handoffArchive, handoffSpillText, buildHandoffPacket,
+  agentArgv, agentLaunch, modelChoices, est, BUDGET, ARCHIVE_INDEX_LIMIT, SPILL_BYTES,
 } from '../mods/deck/lib/handoff.js'
 
 const lines = (...xs) => xs.map((x) => JSON.stringify(x)).join('\n') + '\n'
@@ -13,7 +13,7 @@ test('Claude: your prompts, its replies, edits and commands, oldest first', () =
   const log = lines(
     { type: 'user', message: { role: 'user', content: 'Tokens expire one second late' } },
     { type: 'user', isMeta: true, message: { role: 'user', content: 'meta, not yours' } },
-    { type: 'user', message: { role: 'user', content: '<command-name>/status</command-name>' } },
+    { type: 'user', message: { role: 'user', content: '<command-name>/compact</command-name>' } },
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: 'Found it: < should be <=.' }] } },
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u1', name: 'Edit', input: { file_path: '/r/src/auth.ts' } }] } },
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u2', name: 'Bash', input: { command: 'pnpm test' } }] } },
@@ -70,8 +70,8 @@ test('Codex: messages, shell and patch calls; its own context messages are not y
 test('stratified selection preserves original goal, latest turn/activity, conversation/plan/error before tools, and skips oversized items', () => {
   const items = [1, 2, 3, 4].map((n) => ({ id: `i${n}`, kind: 'you', text: '', tokens: 100 * n }))
   // Anchors i1 (100) + i4 (400), skips i3 (300 > 250), fits i2 (200)
-  assert.deepEqual([...pickRecent(items, 750)].sort(), ['i1', 'i2', 'i4'])
-  assert.deepEqual([...pickRecent(items, BUDGET)].sort(), ['i1', 'i2', 'i3', 'i4'])
+  assert.deepEqual([...selectHandoffItems(items, 750)].sort(), ['i1', 'i2', 'i4'])
+  assert.deepEqual([...selectHandoffItems(items, BUDGET)].sort(), ['i1', 'i2', 'i3', 'i4'])
 
   const mixed = [
     { id: 'u0', kind: 'you', text: 'Original goal', tokens: 100 },
@@ -85,7 +85,7 @@ test('stratified selection preserves original goal, latest turn/activity, conver
   ]
   // Budget 720: anchors u0(100)+u1(100)+a1(150)+e1(80)=430 -> left 290
   // High-priority reverse: c2(failed, 120) -> left 170; p1(plan, 150) -> left 20 -> c1/c3 don't fit
-  assert.deepEqual([...pickRecent(mixed, 720)].sort(), ['a1', 'c2', 'e1', 'p1', 'u0', 'u1'])
+  assert.deepEqual([...selectHandoffItems(mixed, 720)].sort(), ['a1', 'c2', 'e1', 'p1', 'u0', 'u1'])
 
   // visibleHandoffItems keeps the earliest user goal even when > 40 items exist
   const many = Array.from({ length: 45 }, (_, idx) => ({
@@ -464,4 +464,69 @@ test('extracts command exit codes and failures, edit line deltas, plans, errors 
   assert.equal(aItems[2].exitCode, 1)
   assert.equal(aItems[2].failed, true)
   assert.equal(aItems[2].output, 'FAIL handoff.test.mjs')
+})
+
+test('review fixes: mixed SYSTEM_MESSAGE keeps user words, deferred-tools stripped, double compaction keeps summary, codex JSON exit_code/tool error, buildHandoffPacket spill label', () => {
+  // Mixed user message with leading SYSTEM_MESSAGE + <available-deferred-tools> keeps real user text
+  const mixedLog = lines(
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        content: 'The following is a <SYSTEM_MESSAGE>PreInvocation hook</SYSTEM_MESSAGE>\n<available-deferred-tools>foo</available-deferred-tools>\nFix the login timeout',
+      },
+    },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'npm run lint' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'Exit code 2\nLint failed' }] } },
+  )
+  const mItems = claudeItems(mixedLog)
+  assert.deepEqual(mItems.map(strip), [
+    { kind: 'you', text: 'Fix the login timeout' },
+    { kind: 'command', text: 'npm run lint' },
+  ])
+  assert.equal(mItems[1].exitCode, 2)
+  assert.equal(mItems[1].failed, true)
+
+  // Codex compacted followed by empty context_compacted preserves the summary; JSON shell exit_code & patch/tool failures captured
+  const codexLog = lines(
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Before compact' }] } },
+    { type: 'compacted', payload: { summary: 'Kept compaction summary.' } },
+    { type: 'event_msg', payload: { type: 'context_compacted' } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 's1', arguments: JSON.stringify({ command: ['bash', '-lc', 'pytest'] }) } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 's1', output: JSON.stringify({ output: '1 failed', metadata: { exit_code: 1 } }) } },
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input: '*** Begin Patch\n*** Update File: a.ts\n@@\n-x\n+y\n*** End Patch' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'p1', output: 'apply_patch verification failed: context mismatch' } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'mcp_search', call_id: 'u1', arguments: '{}' } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'u1', output: 'Error: connection refused' } },
+  )
+  const xItems = codexItems(codexLog)
+  assert.deepEqual(xItems.map(strip), [
+    { kind: 'summary', text: 'Kept compaction summary.' },
+    { kind: 'command', text: 'pytest' },
+    { kind: 'edit', text: 'a.ts (+1 -1)' },
+    { kind: 'error', text: 'mcp_search: Error: connection refused' },
+  ])
+  assert.equal(xItems[1].exitCode, 1)
+  assert.equal(xItems[1].failed, true)
+  assert.equal(xItems[1].output, '1 failed')
+  assert.equal(xItems[2].failed, true)
+
+  // buildHandoffPacket: no archive when all items selected & under SPILL_BYTES; archive + spill label says "selected", not "omitted"
+  const smallItems = [{ id: 'a', kind: 'you', text: 'Hi' }]
+  const smallPkt = buildHandoffPacket({
+    from: 't1', program: 'Claude Code', model: 'opus', folder: '/r',
+    allItems: smallItems, selectedIds: new Set(['a']), archivePath: '/tmp/herdr-handoffs/h.md', message: 'Go',
+  })
+  assert.equal(smallPkt.needsArchive, false)
+  assert.doesNotMatch(smallPkt.launchText, /archive=/)
+
+  const bigItems = Array.from({ length: 30 }, (_, idx) => ({ id: `b${idx}`, kind: 'agent', text: 'z'.repeat(Math.ceil(SPILL_BYTES / 10)) }))
+  const bigPkt = buildHandoffPacket({
+    from: 't1', program: 'Claude Code', model: 'opus', folder: '/r',
+    allItems: bigItems, selectedIds: new Set(bigItems.map((x) => x.id)), archivePath: '/tmp/herdr-handoffs/big.md', message: 'Go',
+  })
+  assert.equal(bigPkt.needsArchive, true)
+  assert.match(bigPkt.launchText, /Read the handoff archive from \/tmp\/herdr-handoffs\/big\.md first/)
+  assert.match(bigPkt.launchText, /5 earlier selected items are at the top of the archive/)
+  assert.doesNotMatch(bigPkt.launchText, /earlier omitted items/)
 })

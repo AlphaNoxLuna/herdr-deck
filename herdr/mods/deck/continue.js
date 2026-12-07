@@ -6,12 +6,12 @@ import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeT
 import { MONO, label, mono, note, seg, tile, programForAgent, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
 import { enabledMenuAgents } from './lib/entries.js'
-import { GIT_SNAPSHOT_SH, PRUNE_ARCHIVE_SH } from './lib/collect.js'
+import { GIT_SNAPSHOT_SH } from './lib/collect.js'
 import {
-  BUDGET, SPILL_BYTES, HANDOFF_ARCHIVE_DIR, handoffArchivePath,
+  BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH,
   parseSessionLog, terminalFallbackItems, parseAntigravityModels,
-  visibleHandoffItems, pickRecent, handoffArchive, handoffText, handoffSpillText,
-  utf8Bytes, agentLaunch, modelChoices, est,
+  visibleHandoffItems, selectHandoffItems, buildHandoffPacket,
+  agentLaunch, modelChoices, est,
 } from './lib/handoff.js'
 import { kfmt } from './lib/format.js'
 
@@ -180,7 +180,7 @@ export class ContinueCard {
         s.goalId = vis.goalId
         s.pinnedGoal = vis.pinnedGoal
         const snapTokens = s.gitSnapshot ? est(s.gitSnapshot) : 0
-        s.on = pickRecent(vis.items, Math.max(2000, BUDGET - snapTokens))
+        s.on = selectHandoffItems(vis.items, Math.max(2000, BUDGET - snapTokens))
       } catch (e) {
         if (this.s === s) s.error = String(e?.message ?? e)
       } finally {
@@ -200,36 +200,18 @@ export class ContinueCard {
   }
 
   buildPacket(a, s = this.s) {
-    const picked = s.items.filter((i) => s.on.has(i.id))
-    const gitSnapshot = s.includeGit ? s.gitSnapshot : ''
-    const meta = {
+    return buildHandoffPacket({
       from: a.address,
       program: a.program?.name ?? a.kind ?? 'Agent',
       model: usageEntry(a)?.summary?.model ?? '',
       folder: a.cwd ?? '',
       branch: a.branch,
-      gitSnapshot,
-      message: s.message.value().trim(),
-    }
-    const archive = handoffArchive({ ...meta, items: s.items })
-    const omittedEntries = archive.entries.filter((e) => !s.on.has(e.id))
-    const selectedEntries = archive.entries.filter((e) => s.on.has(e.id))
-    const inlineText = handoffText({
-      ...meta,
-      items: picked,
-      omittedEntries,
-      archivePath: omittedEntries.length ? s.archivePath : '',
-    })
-    const spilled = utf8Bytes(inlineText) > SPILL_BYTES
-    const needsArchive = omittedEntries.length > 0 || spilled
-    const launchText = spilled ? handoffSpillText(s.archivePath, { ...meta, selectedEntries }) : inlineText
-    return {
-      launchText,
-      fallbackText: handoffText({ ...meta, items: picked }),
-      archiveText: archive.text,
+      allItems: s.items,
+      selectedIds: s.on,
       archivePath: s.archivePath,
-      needsArchive,
-    }
+      gitSnapshot: s.includeGit ? s.gitSnapshot : '',
+      message: s.message.value().trim(),
+    })
   }
 
   start(a, cx) {

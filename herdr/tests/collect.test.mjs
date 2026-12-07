@@ -4,7 +4,8 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync, utimesSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { USAGE_SH, ACCOUNT_SH, GIT_SNAPSHOT_SH, PRUNE_ARCHIVE_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
+import { USAGE_SH, ACCOUNT_SH, GIT_SNAPSHOT_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
+import { PRUNE_ARCHIVE_SH } from '../mods/deck/lib/handoff.js'
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), 'deck-home-'))
@@ -229,7 +230,7 @@ test('GIT_SNAPSHOT_SH captures status, diff stat and recent commits in a git rep
   assert.match(snap, /Status:/)
   assert.match(snap, /M a\.txt/)
   assert.match(snap, /\?\? untracked\.txt/)
-  assert.match(snap, /Unstaged diff:/)
+  assert.match(snap, /Diff stat:/)
   assert.match(snap, /a\.txt/)
   assert.match(snap, /Recent commits:/)
   assert.match(snap, /Initial commit/)
