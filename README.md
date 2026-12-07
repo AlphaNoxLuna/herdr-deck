@@ -8,8 +8,6 @@ A three-column layout for the [Herdr](https://herdr.dev) app, built for running 
   <img src="docs/media/demo.gif" alt="A tour of Deck: agents by status, the agent board, a Claude Code conversation continued in Codex, a browser running on a remote machine, Git history and accent colors" width="100%">
 </p>
 
-The demo is recorded from Deck's interactive design prototype with sample data. A [full-resolution MP4](docs/media/demo.mp4) (12 MB) is also available.
-
 ## Highlights
 
 ### Continue an agent's work in another agent
@@ -65,10 +63,22 @@ Open a browser tab in a space on another machine, and the browser runs **there**
 ## Requirements
 
 - [Herdr](https://herdr.dev), opened at least once (this creates `~/.config/herdr-app`).
-- `rsync` and Node.js, used by the install script.
+- For the manual install only: `rsync` and Node.js.
 - Optional: Chrome or Chromium for the browser tab (on the remote machine too, if you browse there). Install the JetBrains Mono and Geist fonts for the intended look.
 
 ## Install
+
+### Ask an agent (recommended)
+
+In Herdr, give this to any agent (Claude Code, Codex, …):
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/AlphaNoxLuna/herdr-deck/tree/main/herdr
+```
+
+The agent follows Herdr's own steps for shared layouts. It reads [`herdr/RECIPE.md`](herdr/RECIPE.md) and the files, tells you what the mod runs, and copies the layout, theme and mod into `~/.config/herdr-app`. It merges the keys, runs `herdr-app check` and switches to Deck. Your own layout stays as it was, and `ctrl-shift-l` switches back.
+
+### By hand
 
 ```sh
 git clone https://github.com/AlphaNoxLuna/herdr-deck.git
