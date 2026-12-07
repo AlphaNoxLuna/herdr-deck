@@ -14,6 +14,7 @@ import {
   buildLaunchScript,
   buildSweepScript,
   FrameSlots,
+  InputGate,
   stripHeadlessUa,
   cdpModifiers,
   mapViewportPoint,
@@ -236,7 +237,50 @@ test('FrameSlots shows a frame only after it settled in the hidden slot', () => 
   assert.equal(f.load(), null)
 })
 
-const sweep = (tag, tmp) => new Promise((resolve) => {
+test('InputGate keeps one command in flight and folds the events that wait into one', async () => {
+  const sent = []
+  const answers = []
+  const send = (event) => {
+    sent.push(event)
+    return new Promise((resolve, reject) => answers.push({ resolve, reject }))
+  }
+  const settled = () => new Promise((resolve) => setImmediate(resolve))
+
+  // A trackpad scroll: the first turn goes out, the rest add up while it is in flight.
+  const wheel = new InputGate(send, (waiting, next) => ({ ...next, deltaY: waiting.deltaY + next.deltaY }))
+  for (let i = 0; i < 10; i++) wheel.push({ x: i, deltaY: 40 })
+  assert.deepEqual(sent, [{ x: 0, deltaY: 40 }])
+
+  answers.shift().resolve()
+  await settled()
+  assert.deepEqual(sent, [{ x: 0, deltaY: 40 }, { x: 9, deltaY: 360 }])
+
+  // A failed command frees the gate too; with nothing waiting, nothing more is sent.
+  answers.shift().reject(new Error('CDP disconnected'))
+  await settled()
+  assert.equal(sent.length, 2)
+  wheel.push({ x: 1, deltaY: -40 })
+  assert.deepEqual(sent.at(-1), { x: 1, deltaY: -40 })
+
+  // Pointer moves: the newest replaces the waiting one, and drop() forgets it.
+  sent.length = 0
+  answers.length = 0
+  const move = new InputGate(send)
+  move.push({ x: 1 })
+  move.push({ x: 2 })
+  move.push({ x: 3 })
+  move.drop()
+  answers.shift().resolve()
+  await settled()
+  assert.deepEqual(sent, [{ x: 1 }])
+  move.push({ x: 4 })
+  move.push({ x: 5 })
+  answers.shift().resolve()
+  await settled()
+  assert.deepEqual(sent, [{ x: 1 }, { x: 4 }, { x: 5 }])
+})
+
+const sweep =(tag, tmp) => new Promise((resolve) => {
   spawn('sh', ['-c', buildSweepScript(), 'deck-sweep', tag], { stdio: 'ignore', env: { ...process.env, TMPDIR: tmp } })
     .on('close', resolve)
 })
