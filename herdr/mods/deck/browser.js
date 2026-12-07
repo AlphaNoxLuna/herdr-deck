@@ -25,6 +25,7 @@ import {
   cdpKeyEvents,
   formatTabLabel,
   FrameSlots,
+  InputGate,
 } from './lib/browser.js'
 
 // Tracks browser tabs by "space::tab name" so PaneHead and Tabs can show the globe icon and machine tag.
@@ -113,6 +114,14 @@ export class BrowserTab {
     this.measuredSize = null
     this.resizeSeq = 0
     this.lastMoveAt = 0
+    // Wheel turns add up and pointer moves replace each other while one is in flight (see InputGate).
+    const sendMouse = (params) => this.cdp('Input.dispatchMouseEvent', params, this.activeSessionId)
+    this.wheelGate = new InputGate(sendMouse, (waiting, next) => ({
+      ...next,
+      deltaX: waiting.deltaX + next.deltaX,
+      deltaY: waiting.deltaY + next.deltaY,
+    }))
+    this.moveGate = new InputGate(sendMouse)
     this.screencastOn = false
     this.frameSeq = 0
     // Frame names differ per copy: a reloaded copy must not reuse a path the image cache still holds.
@@ -738,9 +747,13 @@ export class BrowserTab {
       buttons,
       modifiers: cdpModifiers(e.modifiers),
     }
-    if (type === 'mousePressed' || type === 'mouseReleased') {
-      params.clickCount = Math.max(1, e.click_count || 1)
+    if (type === 'mouseMoved') {
+      this.moveGate.push(params)
+      return
     }
+    params.clickCount = Math.max(1, e.click_count || 1)
+    // A move still waiting would land after this press or release, with the buttons it had before.
+    this.moveGate.drop()
     this.fire('Input.dispatchMouseEvent', params, this.activeSessionId)
   }
 
@@ -759,14 +772,14 @@ export class BrowserTab {
     const dx = -(e.delta?.x ?? 0)
     const dy = -(e.delta?.y ?? 0)
     if (dx === 0 && dy === 0) return
-    this.fire('Input.dispatchMouseEvent', {
+    this.wheelGate.push({
       type: 'mouseWheel',
       x: pt.x,
       y: pt.y,
       deltaX: dx,
       deltaY: dy,
       modifiers: cdpModifiers(e.modifiers),
-    }, this.activeSessionId)
+    })
   }
 
   handleKeyDown(e, cx) {

@@ -380,6 +380,45 @@ export class FrameSlots {
   }
 }
 
+/**
+ * Sends one fast input stream (wheel turns, pointer moves) as one CDP command at a time. Herdr's
+ * websocket drops the connection when writes pile up, and a trackpad scroll or a drag makes events
+ * far faster than it sends them. Events that come while a command is in flight wait as one:
+ * `merge(waiting, next)` folds each into it (by default the newer replaces it), and it goes out
+ * once the command in flight is answered or fails. `send(event)` returns that command's promise.
+ */
+export class InputGate {
+  constructor(send, merge = (_waiting, next) => next) {
+    this.send = send
+    this.merge = merge
+    this.busy = false
+    this.waiting = null
+  }
+
+  /** An input event came. */
+  push(event) {
+    this.waiting = this.waiting ? this.merge(this.waiting, event) : event
+    this.pump()
+  }
+
+  /** Forgets the waiting event. */
+  drop() {
+    this.waiting = null
+  }
+
+  pump() {
+    if (this.busy || !this.waiting) return
+    const event = this.waiting
+    this.waiting = null
+    this.busy = true
+    const done = () => {
+      this.busy = false
+      this.pump()
+    }
+    this.send(event).then(done, done)
+  }
+}
+
 /** Strips HeadlessChrome from Browser.getVersion() UA so modern sites render normally. */
 export function stripHeadlessUa(ua) {
   if (!ua) return ''

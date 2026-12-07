@@ -1,3 +1,5 @@
 node_modules
 dist
 .formbench
+herdr/mods/**/*.d.ts
+herdr/mods/**/jsconfig.json
