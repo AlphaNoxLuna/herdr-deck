@@ -33,6 +33,11 @@ export const ZH = {
   Agents: 'Agent',
   // ---- Deck settings
   Appearance: '外观',
+  'Theme mode': '主题模式',
+  'Follows Herdr Settings › Look › Appearance.': '跟随 Herdr 设置 › 外观 › 显示模式。',
+  Light: '浅色',
+  Dark: '深色',
+  'Open Settings': '打开设置',
   'Accent color': '主题色',
   'Highlights active tabs, buttons and focus borders.': '用于高亮当前标签、按钮与焦点边框。',
   Default: '默认',

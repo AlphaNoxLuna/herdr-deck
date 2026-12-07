@@ -3,7 +3,7 @@
 // FileTab shows one in a tab of the work area (Files' "Open in a tab").
 import { div, image } from 'gpui-kit'
 import { h_flex, v_flex, Editor, EditorState, TextView } from 'gpui-base'
-import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared } from 'herdr'
+import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared, checking } from 'herdr'
 import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
 import { selectTab } from './nav.js'
 import { basename, parentDir, relative, fileKind, langOf, bytes, extname } from './lib/format.js'
@@ -42,11 +42,17 @@ export class Preview {
     this.path = null
     this.mode = 'rendered'
     this.wrap = false
+    this.oldCodes = []
+    this.codeThemeKey = null
+    this.remakingCode = false
   }
 
   release() {
-    this.code?.release()
+    for (const c of [...this.oldCodes, this.code]) c?.release()
+    this.oldCodes = []
     this.code = null
+    this.codeThemeKey = null
+    this.remakingCode = false
   }
 
   close() {
@@ -87,10 +93,31 @@ export class Preview {
     cx.notify()
   }
 
+  makeCode(t) {
+    const lang = this.kind === 'markdown' ? 'markdown' : this.kind === 'svg' ? 'xml' : langOf(this.path)
+    this.codeThemeKey = `${t.background}:${t.accent}`
+    this.code = EditorState.new({ language: lang, readonly: true, value: this.text, soft_wrap: this.wrap, font_family: settings().font_family, syntax: syntax(t) })
+  }
+
   setText(text) {
     this.text = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + `\n${tr('… (truncated)')}` : text
-    const lang = this.kind === 'markdown' ? 'markdown' : this.kind === 'svg' ? 'xml' : langOf(this.path)
-    this.code = EditorState.new({ language: lang, readonly: true, value: this.text, soft_wrap: this.wrap, font_family: settings().font_family, syntax: syntax(palette()) })
+    this.makeCode(palette())
+  }
+
+  /** Rebuilds the readonly EditorState outside render() when dark/light theme or accent changes. */
+  syncCode(cx, t) {
+    if (checking() || !this.code || this.text === null || this.remakingCode) return
+    const key = `${t.background}:${t.accent}`
+    if (this.codeThemeKey === key) return
+    this.remakingCode = true
+    const path = this.path
+    cx.spawn(async (cx) => {
+      this.remakingCode = false
+      if (this.path !== path || this.text === null) return
+      if (this.code) this.oldCodes.push(this.code)
+      this.makeCode(palette())
+      cx.notify()
+    })
   }
 
   /** image() draws only from Herdr's folder: copy the picture there first. */
@@ -140,7 +167,7 @@ export class Preview {
     }
     if (this.kind === 'html' && rendered) {
       return v_flex().size_full()
-        .child(h_flex().px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.panel2)
+        .child(h_flex().px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.light ? t.chrome : t.panel2)
           .child(mono(t, tr('Rendered without CSS or scripts'), 11))
           .child(div().flex_1())
           .when(!this.on, (el) => el.child(div().id('pv-browser').px(8).py(3).rounded(5).border_1().border_color(t.line2)
@@ -159,6 +186,7 @@ export class Preview {
   render(cx, { root, onExpand, onClose, onOpen, onCopy }) {
     if (!this.path) return div()
     const t = palette()
+    this.syncCode(cx, t)
     const renderable = this.kind === 'markdown' || this.kind === 'html' || this.kind === 'svg'
     const dir = relative(root ?? '', parentDir(this.path))
     const kind = this.kind === 'text' ? langOf(this.path) : { markdown: tr('Markdown'), html: 'HTML', svg: 'SVG', image: tr('image'), binary: tr('binary') }[this.kind] ?? this.kind

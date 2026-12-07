@@ -1,6 +1,6 @@
 // Moving between the deck's parts: layout nodes, the panel's pages, and hand-offs between parts.
-import { layout, run, setShared, shared, focused, panes, agents, spaces } from 'herdr'
-import { ACCENT_KEY, layoutMatchesAccent, withLayoutAccent } from './lib/theme.js'
+import { layout, run, setShared, shared, focused, panes, agents, spaces, theme, settings } from 'herdr'
+import { ACCENT_KEY, isLightTheme, layoutMatchesAccent, withLayoutAccent } from './lib/theme.js'
 
 export const PANELS = [
   { id: 'files', node: 'deck-files' },
@@ -74,11 +74,12 @@ export function selectTab(id) {
   run('tab.select', { id })
 }
 
-/** Syncs layout colors (accent, cursor, selection) and pane focus border to the active accent when out of sync. */
+/** Syncs layout colors (accent, cursor, selection) and pane focus border to the active accent and appearance when out of sync. */
 export function syncLayoutAccent(id = shared(ACCENT_KEY)) {
   const tree = layout()
-  if (!tree || layoutMatchesAccent(tree, id)) return
-  const next = withLayoutAccent(tree, id)
+  const light = isLightTheme(theme(), settings())
+  if (!tree || layoutMatchesAccent(tree, id, light)) return
+  const next = withLayoutAccent(tree, id, light)
   if (next) run('layout.set', { layout: next })
 }
 

@@ -1,9 +1,9 @@
 // Shared look: Gridline's hairlines, mono labels and lime accent, drawn in the theme's colors.
 import { div, svg, image } from 'gpui-kit'
 import { h_flex, InputState, TextareaState } from 'gpui-base'
-import { theme, machines, checking, window, run, shared } from 'herdr'
+import { theme, settings, machines, checking, window, run, shared } from 'herdr'
 import { translate } from './lib/i18n.js'
-import { ACCENT_KEY, applyAccent, getAccent } from './lib/theme.js'
+import { ACCENT_KEY, applyAccent, getAccent, isLightTheme } from './lib/theme.js'
 import { AGENT_ENTRIES_KEY, contrastFg, resolveRunningProgram } from './lib/entries.js'
 
 export const MONO = 'JetBrains Mono'
@@ -89,11 +89,14 @@ export function mix(a, b, w) {
 
 /** Theme colors plus the few the design names that a theme doesn't, with Deck's accent pick applied. */
 export function palette() {
-  const t = applyAccent(theme(), shared(ACCENT_KEY))
+  const raw = theme()
+  const light = isLightTheme(raw, settings())
+  const t = applyAccent(raw, shared(ACCENT_KEY), light)
   return {
     ...t,
+    light,
     fg2: t.ansi7 ?? t.muted,
-    panel2: mix(t.surface, t.raised, 0.4),
+    panel2: light ? t.surface : mix(t.surface, t.raised, 0.4),
     line2: t.input ?? t.border,
     add: t.ansi2,
     del: t.ansi1,
@@ -197,6 +200,7 @@ export function iconSpecTile(t, spec, size = 18, tip = '') {
     glyph = svg(`mods/deck/icons/agent-${preset}.svg`).size(Math.round(size * 0.66)).flex_none().text_color(fg)
   }
   return h_flex().size(size).flex_none().items_center().justify_center().rounded(radius).bg(bg).overflow_hidden()
+    .when(t.light, (el) => el.border_1().border_color(t.foreground + '1f'))
     .when(Boolean(tip), (el) => el.tooltip(tip))
     .child(glyph)
 }
@@ -209,6 +213,7 @@ export function tile(t, program, size = 18) {
     ? program.tint ? svg(program.icon).size(size * 0.66).text_color(program.color ?? t.foreground) : image(program.icon).size(size * 0.66)
     : div().font_family(MONO).text_size(size * 0.56).font_bold().text_color(program?.color ?? t.accent).child(program?.shell ? '$' : (program?.name ?? '?')[0])
   return h_flex().size(size).flex_none().items_center().justify_center().rounded(size * 0.28).bg(bg)
+    .when(t.light, (el) => el.border_1().border_color(t.foreground + '1f'))
     .when(Boolean(program?.name), (el) => el.tooltip(program.name)).child(glyph)
 }
 

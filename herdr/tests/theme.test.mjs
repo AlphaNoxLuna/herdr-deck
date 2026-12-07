@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ACCENTS, ACCENT_KEY, DEFAULT_ACCENT, getAccent, accentLabel, applyAccent, layoutMatchesAccent, withLayoutAccent } from '../mods/deck/lib/theme.js'
+import { readFileSync } from 'node:fs'
+import { ACCENTS, ACCENT_KEY, DEFAULT_ACCENT, getAccent, accentTone, accentLabel, isLightTheme, applyAccent, layoutMatchesAccent, withLayoutAccent } from '../mods/deck/lib/theme.js'
 
 test('default accent is lime and unknown or empty ids fall back to it', () => {
   assert.equal(DEFAULT_ACCENT, 'lime')
   assert.equal(ACCENT_KEY, 'deck.accent')
-  assert.equal(getAccent('lime').hex, '#c8f25a')
+  assert.equal(accentTone(getAccent('lime'), false).hex, '#c8f25a')
   assert.equal(getAccent(undefined).id, 'lime')
   assert.equal(getAccent(null).id, 'lime')
   assert.equal(getAccent('no-such-color').id, 'lime')
@@ -16,10 +17,11 @@ test('offers eight distinct accents with valid six-digit hex values and labels',
   const ids = new Set(ACCENTS.map((a) => a.id))
   assert.equal(ids.size, 8)
   for (const a of ACCENTS) {
-    assert.match(a.hex, /^#[0-9a-f]{6}$/i)
-    assert.match(a.working, /^#[0-9a-f]{6}$/i)
-    assert.match(a.focus, /^#[0-9a-f]{6}$/i)
-    assert.match(a.selection, /^#[0-9a-f]{6}$/i)
+    const tone = accentTone(a, false)
+    assert.match(tone.hex, /^#[0-9a-f]{6}$/i)
+    assert.match(tone.working, /^#[0-9a-f]{6}$/i)
+    assert.match(tone.focus, /^#[0-9a-f]{6}$/i)
+    assert.match(tone.selection, /^#[0-9a-f]{6}$/i)
     assert.equal(accentLabel(a, 'en'), a.en)
     assert.equal(accentLabel(a, 'zh'), a.zh)
   }
@@ -95,4 +97,96 @@ test('layoutMatchesAccent detects synced, legacy (missing cursor/selection), and
   // Legacy saved layout missing cursor/selection must trigger resync.
   const legacy = { ...fjord, colors: { accent: fjord.colors.accent, accent_foreground: fjord.colors.accent_foreground, working: fjord.colors.working } }
   assert.equal(layoutMatchesAccent(legacy, 'fjord'), false)
+})
+
+test('isLightTheme detects light and dark palettes from background/surface luminance with settings fallback', () => {
+  assert.equal(isLightTheme({ background: '#ffffff' }), true)
+  assert.equal(isLightTheme({ background: '#0f1113' }), false)
+  assert.equal(isLightTheme({ surface: '#f6f7f9' }), true)
+  assert.equal(isLightTheme({ surface: '#131518' }), false)
+  assert.equal(isLightTheme({}, { dark: false }), true)
+  assert.equal(isLightTheme({}, { dark: true }), false)
+  assert.equal(isLightTheme(null), false)
+})
+
+test('every accent provides calibrated dark and light tones with mode-aware Chinese label for Stone', () => {
+  for (const a of ACCENTS) {
+    const dark = accentTone(a, false)
+    const light = accentTone(a, true)
+    for (const tone of [dark, light]) {
+      assert.match(tone.hex, /^#[0-9a-f]{6}$/i)
+      assert.match(tone.fg, /^#[0-9a-f]{6}$/i)
+      assert.match(tone.working, /^#[0-9a-f]{6}$/i)
+      assert.match(tone.focus, /^#[0-9a-f]{6}$/i)
+      assert.match(tone.selection, /^#[0-9a-f]{6}$/i)
+    }
+    assert.equal(dark.fg, '#0a0b0d')
+    assert.equal(light.fg, '#ffffff')
+    assert.notEqual(dark.hex, light.hex)
+  }
+  const lime = getAccent('lime')
+  assert.equal(accentTone(lime, false).hex, '#c8f25a')
+  assert.equal(accentTone(lime, true).hex, '#4d7c0f')
+  const stone = getAccent('stone')
+  assert.equal(accentLabel(stone, 'zh', false), '石白')
+  assert.equal(accentLabel(stone, 'zh', true), '石墨')
+  assert.equal(accentLabel(stone, 'en', true), 'Stone')
+})
+
+test('applyAccent uses light tones on a light base theme and leaves default lime untouched', () => {
+  const lightBase = { background: '#ffffff', accent: '#4d7c0f', accent_foreground: '#ffffff', working: '#4d7c0f', cursor: '#4d7c0f', selection: '#dcecc4', blocked: '#d93f21', done: '#1d6fd8' }
+  assert.deepEqual(applyAccent(lightBase, 'lime'), lightBase)
+  const fjord = applyAccent(lightBase, 'fjord')
+  assert.equal(fjord.accent, '#34618f')
+  assert.equal(fjord.accent_foreground, '#ffffff')
+  assert.equal(fjord.working, '#2e7d47')
+  assert.equal(fjord.cursor, '#34618f')
+  assert.equal(fjord.selection, '#d4e3f2')
+  assert.equal(fjord.blocked, '#d93f21')
+  assert.equal(fjord.done, '#1d6fd8')
+})
+
+test('withLayoutAccent and layoutMatchesAccent distinguish dark and light appearances for both default and custom accents', () => {
+  const base = {
+    id: 'root',
+    type: 'column',
+    children: [
+      {
+        id: 'deck-stage',
+        type: 'stack',
+        children: [{ id: 'main', type: 'block', content: { tab: 'active', pane: { focus: { width: 1, color: '#3a4a1c' } } } }],
+      },
+    ],
+  }
+  // Dark lime layout does not match light lime focus border.
+  assert.equal(layoutMatchesAccent(base, 'lime', false), true)
+  assert.equal(layoutMatchesAccent(base, 'lime', true), false)
+
+  const lightLime = withLayoutAccent(base, 'lime', true)
+  assert.equal(lightLime.colors, undefined)
+  assert.equal(lightLime.children[0].children[0].content.pane.focus.color, '#9ec16a')
+  assert.equal(layoutMatchesAccent(lightLime, 'lime', true), true)
+  assert.equal(layoutMatchesAccent(lightLime, 'lime', false), false)
+
+  const lightFjord = withLayoutAccent(base, 'fjord', true)
+  assert.equal(lightFjord.colors.accent, '#34618f')
+  assert.equal(lightFjord.colors.accent_foreground, '#ffffff')
+  assert.equal(lightFjord.colors.working, '#2e7d47')
+  assert.equal(lightFjord.colors.cursor, '#34618f')
+  assert.equal(lightFjord.colors.selection, '#d4e3f2')
+  assert.equal(lightFjord.children[0].children[0].content.pane.focus.color, '#8aa9cb')
+  assert.equal(layoutMatchesAccent(lightFjord, 'fjord', true), true)
+  assert.equal(layoutMatchesAccent(lightFjord, 'fjord', false), false)
+})
+
+test('shipped deck.json layout pairs dark deck and light deck-light themes with matching color keys', () => {
+  const layout = JSON.parse(readFileSync(new URL('../layouts/deck.json', import.meta.url), 'utf8'))
+  assert.deepEqual(layout.theme, { light: 'deck-light', dark: 'deck' })
+
+  const dark = JSON.parse(readFileSync(new URL('../themes/deck.json', import.meta.url), 'utf8'))
+  const light = JSON.parse(readFileSync(new URL('../themes/deck-light.json', import.meta.url), 'utf8'))
+  assert.equal(isLightTheme(dark), false)
+  assert.equal(isLightTheme(light), true)
+  assert.equal(light.ansi.length, 16)
+  assert.deepEqual(Object.keys(light.colors).sort(), Object.keys(dark.colors).sort())
 })

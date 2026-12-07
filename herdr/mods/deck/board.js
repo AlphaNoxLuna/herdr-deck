@@ -30,7 +30,7 @@ export class Board {
     const stripe = color + (a.status === 'idle' ? '99' : 'e6')
     return div().id(`board-card-${a.address}`).w_full().flex_none().rounded(8).overflow_hidden()
       .bg(bg).border_1().border_color(border).cursor_pointer()
-      .hover((s) => s.border_color(color).bg(t.raised))
+      .hover((s) => s.border_color(color).bg(t.light ? t.surface : t.raised))
       .tooltip(`${a.title || title}\n${a.space_name || ''}${a.tab_name ? ` / ${a.tab_name}` : ''} · ${a.address}`)
       .on_click(() => pickAgent(a))
       .child(v_flex().w_full().min_w(0).rounded(7).border_l(3).border_color(stripe)
@@ -74,7 +74,7 @@ export class Board {
       .children(list)
 
     return v_flex().id(`board-col-${status}`).flex_1().min_w(0).rounded(10).border_1().border_color(t.border)
-      .bg(mix(t.canvas, t.surface, 0.78)).p(10).gap(10)
+      .bg(mix(t.canvas, t.chrome, 0.78)).p(10).gap(10)
       .when(independent, (el) => el.h_full().min_h(0))
       .child(h_flex().pb(8).px(4).gap(8).items_center().flex_none().border_b(1).border_color(t.border)
         .child(dot(t, status, 7))
@@ -114,7 +114,7 @@ export class Board {
         const logical = Math.round(width / (Number(settings()?.zoom) || 1))
         if (logical !== this.width) { this.width = logical; cx.notify() }
       })
-      .child(v_flex().flex_none().rounded_t(7).bg(t.surface).border_b(1).border_color(t.border)
+      .child(v_flex().flex_none().rounded_t(7).bg(t.chrome).border_b(1).border_color(t.border)
         .child(h_flex().h(52).px(18).gap(9).items_center().min_w(0)
           .child(h_flex().gap(2.5).items_center().flex_none()
             .children([12, 8, 15].map((h) => div().w(3.5).h(h).rounded(1.5).bg(t.accent))))
