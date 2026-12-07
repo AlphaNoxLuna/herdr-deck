@@ -1,6 +1,15 @@
-// Independent Claude Code statusLine collector and settings.json installer.
+// Independent statusLine collectors and settings.json installers for Claude Code and Antigravity.
 // Runs on local or remote machines: patches settings.json directly on disk so secrets
 // inside settings.json never leave the machine or appear in process arguments.
+
+const FORWARD_PREV_SH = String.raw`if [ -f "$dir/deck-statusline-prev.sh" ]; then
+  if command -v bash >/dev/null 2>&1; then
+    bash "$dir/deck-statusline-prev.sh" < "$tmp"
+  else
+    sh "$dir/deck-statusline-prev.sh" < "$tmp"
+  fi
+fi
+`
 
 /**
  * Deck's own Claude Code statusLine script: caches raw statusLine stdin JSON atomically to
@@ -20,21 +29,40 @@ if [ -s "$tmp" ]; then
     cp "$tmp" "$pub" 2>/dev/null && mv -f "$pub" "$dir/deck-heartbeat.json" 2>/dev/null
   fi
 fi
-if [ -f "$dir/deck-statusline-prev.sh" ]; then
-  if command -v bash >/dev/null 2>&1; then
-    bash "$dir/deck-statusline-prev.sh" < "$tmp"
-  else
-    sh "$dir/deck-statusline-prev.sh" < "$tmp"
-  fi
-fi
-`
+` + FORWARD_PREV_SH
 
 /**
- * Patches Claude Code's settings.json to register Deck's statusLine script without losing any
- * other settings or clobbering an existing statusLine command. Self-contained so it can run
- * identically inside Node on remote hosts as well as in unit tests.
+ * Deck's own Antigravity statusLine script: caches per-conversation statusLine stdin to
+ * ~/.gemini/antigravity-cli/deck-heartbeats/<conversation_id>.json and quota-bearing payloads
+ * to deck-heartbeat.json, transparently forwarding stdin to any prior statusLine command.
  */
-export function patchClaudeSettings(raw, scriptPath) {
+export const ANTIGRAVITY_STATUSLINE_SH = String.raw`#!/bin/sh
+# Managed by Herdr Deck: records Antigravity statusLine JSON and forwards to any prior command.
+umask 077
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || exit 0
+tmp="$dir/.deck-heartbeat.tmp.$$"
+pub="$dir/.deck-heartbeat.pub.$$"
+trap 'rm -f "$tmp" "$pub"' EXIT HUP INT TERM
+cat > "$tmp" || exit 0
+if [ -s "$tmp" ]; then
+  cid=$(sed -n 's/.*"conversation_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp" | head -n 1)
+  case "$cid" in ''|*[!A-Za-z0-9_-]*) cid= ;; esac
+  if [ -n "$cid" ]; then
+    mkdir -p "$dir/deck-heartbeats" 2>/dev/null
+    cp "$tmp" "$pub" 2>/dev/null && mv -f "$pub" "$dir/deck-heartbeats/$cid.json" 2>/dev/null
+  fi
+  if [ ! -f "$dir/deck-heartbeat.json" ] || grep -Eq '"remaining_fraction"[[:space:]]*:[[:space:]]*[0-9]' "$tmp" 2>/dev/null; then
+    cp "$tmp" "$pub" 2>/dev/null && mv -f "$pub" "$dir/deck-heartbeat.json" 2>/dev/null
+  fi
+fi
+` + FORWARD_PREV_SH
+
+/**
+ * Patches settings.json to register Deck's statusLine script without losing any other settings
+ * or clobbering an existing statusLine command. Self-contained so it can run identically inside
+ * Node on remote hosts as well as in unit tests.
+ */
+function patchStatusLineSettings(raw, scriptPath, kind) {
   let obj = {}
   const text = String(raw ?? '').trim()
   if (text) {
@@ -53,14 +81,16 @@ export function patchClaudeSettings(raw, scriptPath) {
   const alreadyInstalled = existingCmd === command || existingCmd === scriptPath || /(^|[/\\])deck-statusline\.sh(['"\s]|$)/.test(existingCmd)
   const prevCommand = !alreadyInstalled && existingCmd ? existingCmd : null
   const prevMode = alreadyInstalled ? 'keep' : prevCommand ? 'set' : 'clear'
-  const next = {
-    ...obj,
-    statusLine: {
-      ...(existing ?? {}),
-      type: 'command',
-      command,
-    },
+  const statusLine = {
+    ...(existing ?? {}),
+    type: 'command',
+    command,
   }
+  if (kind === 'antigravity') {
+    statusLine.enabled = true
+    if (!existing) statusLine.stack_with_default = true
+  }
+  const next = { ...obj, statusLine }
   return {
     error: null,
     settingsJson: JSON.stringify(next, null, 2) + '\n',
@@ -70,11 +100,14 @@ export function patchClaudeSettings(raw, scriptPath) {
   }
 }
 
+export const patchClaudeSettings = (raw, scriptPath) => patchStatusLineSettings(raw, scriptPath, 'claude')
+export const patchAntigravitySettings = (raw, scriptPath) => patchStatusLineSettings(raw, scriptPath, 'antigravity')
+
 const NODE_INSTALLER = `
 const fs = require('fs')
 const path = require('path')
-${patchClaudeSettings.toString()}
-const [dir, scriptContent] = process.argv.slice(1)
+${patchStatusLineSettings.toString()}
+const [dir, scriptContent, kind] = process.argv.slice(1)
 const settingsPath = path.join(dir, 'settings.json')
 const scriptPath = path.join(dir, 'deck-statusline.sh')
 const prevPath = path.join(dir, 'deck-statusline-prev.sh')
@@ -84,7 +117,7 @@ if (fs.existsSync(settingsPath)) {
   raw = fs.readFileSync(settingsPath, 'utf8')
   mode = fs.statSync(settingsPath).mode & 0o777
 }
-const p = patchClaudeSettings(raw, scriptPath)
+const p = patchStatusLineSettings(raw, scriptPath, kind)
 if (p.error) {
   process.stderr.write('ERR:' + p.error + '\\n')
   process.exit(2)
@@ -109,7 +142,7 @@ writeAtomic(settingsPath, p.settingsJson, mode)
 
 const PYTHON_INSTALLER = String.raw`
 import json, os, re, sys, tempfile
-dir_path, script_content = sys.argv[1], sys.argv[2]
+dir_path, script_content, kind = sys.argv[1], sys.argv[2], sys.argv[3]
 settings_path = os.path.join(dir_path, 'settings.json')
 script_path = os.path.join(dir_path, 'deck-statusline.sh')
 prev_path = os.path.join(dir_path, 'deck-statusline-prev.sh')
@@ -141,6 +174,10 @@ prev_mode = 'keep' if already_installed else ('set' if prev_cmd else 'clear')
 sl = dict(existing) if existing else {}
 sl['type'] = 'command'
 sl['command'] = command
+if kind == 'antigravity':
+    sl['enabled'] = True
+    if not existing:
+        sl['stack_with_default'] = True
 obj['statusLine'] = sl
 os.makedirs(dir_path, exist_ok=True)
 def write_atomic(dest, data, m):
@@ -167,21 +204,30 @@ elif prev_mode == 'clear':
 write_atomic(settings_path, json.dumps(obj, indent=2, ensure_ascii=False) + '\n', mode)
 `
 
-/**
- * Installs deck-statusline.sh and updates <config>/settings.json directly on the target machine
- * so settings.json never leaves disk. args: cfg ("" for ~/.claude), scriptContent.
- */
-export const INSTALL_CLAUDE_STATUSLINE_SH = String.raw`umask 077
-d=$1 script=$2
-if [ -z "$d" ] || [ "$d" = "$HOME/.claude" ]; then dir="$HOME/.claude"; else dir=$d; fi
+const INSTALL_STATUSLINE_SH = String.raw`umask 077
+d=$1 script=$2 kind=$3
+if [ "$kind" = antigravity ]; then
+  dir="$HOME/.gemini/antigravity-cli"
+elif [ -z "$d" ] || [ "$d" = "$HOME/.claude" ]; then
+  dir="$HOME/.claude"
+else
+  dir=$d
+fi
 if command -v node >/dev/null 2>&1; then
-  node -e "$3" "$dir" "$script"
+  node -e "$4" "$dir" "$script" "$kind"
 elif command -v python3 >/dev/null 2>&1; then
-  python3 -c "$4" "$dir" "$script"
+  python3 -c "$5" "$dir" "$script" "$kind"
 else
   printf 'ERR:no_runtime\n' >&2
   exit 3
 fi`
 
+/** Installs deck-statusline.sh and updates <config>/settings.json directly on the target machine. */
+export const INSTALL_CLAUDE_STATUSLINE_SH = INSTALL_STATUSLINE_SH
+export const INSTALL_ANTIGRAVITY_STATUSLINE_SH = INSTALL_STATUSLINE_SH
+
 /** Arguments to pass to `exec('sh', ['-c', INSTALL_CLAUDE_STATUSLINE_SH, 'deck', ...claudeInstallArgs(cfg)])`. */
-export const claudeInstallArgs = (cfg = '') => [cfg ?? '', CLAUDE_STATUSLINE_SH, NODE_INSTALLER, PYTHON_INSTALLER]
+export const claudeInstallArgs = (cfg = '') => [cfg ?? '', CLAUDE_STATUSLINE_SH, 'claude', NODE_INSTALLER, PYTHON_INSTALLER]
+
+/** Arguments to pass to `exec('sh', ['-c', INSTALL_ANTIGRAVITY_STATUSLINE_SH, 'deck', ...antigravityInstallArgs()])`. */
+export const antigravityInstallArgs = () => ['', ANTIGRAVITY_STATUSLINE_SH, 'antigravity', NODE_INSTALLER, PYTHON_INSTALLER]

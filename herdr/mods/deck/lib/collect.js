@@ -179,7 +179,7 @@ export function parseUsageOutput(out) {
  */
 const CLAUDE_JSON_AWK = String.raw`{ s = s " " $0 }
 END {
-  n = length(s); d = 0; ev = 0; lk = ""; im = 0; mid = ""; mmax = ""
+  n = length(s); d = 0; ev = 0; lk = ""; im = 0; mid = ""; mmax = ""; ag_cmd = 0; ag_off = 0
   for (i = 1; i <= n; i++) {
     ch = substr(s, i, 1)
     if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") continue
@@ -209,13 +209,16 @@ END {
       if (is_obj[d] && !ev) lk = v
       else {
         if (mode == "settings" && has_exec == "1" && d == 2 && ctx[2] == "statusLine" && lk == "command" && index(v, "deck-statusline.sh") > 0) print "S\t1"
+        else if (mode == "ag_settings" && d == 2 && ctx[2] == "statusLine" && lk == "command" && index(v, "deck-statusline.sh") > 0) ag_cmd = 1
         else if (mode == "catalog" && im && d == im + 1 && lk == "id") mid = v
         ev = 0
       }
     } else {
       v = ch
       while (i < n && substr(s, i + 1, 1) ~ /[0-9A-Za-z.+-]/) { i++; v = v substr(s, i, 1) }
-      if (v ~ /^[0-9]+$/) {
+      if (mode == "ag_settings" && d == 2 && ctx[2] == "statusLine" && lk == "enabled" && v == "false") {
+        ag_off = 1
+      } else if (v ~ /^[0-9]+$/) {
         if (mode == "settings") {
           if (d == 1 && lk == "autoCompactWindow") print "W\t\t" v
           else if (d == 3 && ctx[2] == "modelSettings" && lk == "autoCompactWindow" && ctx[3] != "") print "W\t" ctx[3] "\t" v
@@ -226,6 +229,7 @@ END {
       ev = 0
     }
   }
+  if (mode == "ag_settings" && has_exec == "1" && ag_cmd && !ag_off) print "GS\t1"
 }`
 
 export const ACCOUNT_SH = `for d in "$@"; do
@@ -266,9 +270,11 @@ if [ -d "$ag" ]; then
     [ -n "$mp" ] && printf 'GM\t%s\n' "$mp"
     gp=$(grep -o '"project": *"[^"]*"' "$ag/settings.json" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
     [ -n "$gp" ] && printf 'GP\t%s\n' "$gp"
+    aghe=0; [ -x "$ag/deck-statusline.sh" ] && aghe=1
+    awk -v mode=ag_settings -v has_exec="$aghe" '` + CLAUDE_JSON_AWK + String.raw`' "$ag/settings.json" 2>/dev/null
   fi
   if [ -f "$ag/deck-heartbeat.json" ]; then
-    mt=$(stat -f %m "$ag/deck-heartbeat.json" 2>/dev/null || stat -c %Y "$ag/deck-heartbeat.json" 2>/dev/null || echo 0)
+    mt=$(stat -c %Y "$ag/deck-heartbeat.json" 2>/dev/null || stat -f %m "$ag/deck-heartbeat.json" 2>/dev/null || echo 0)
     printf 'GH\t%s\t%s\n' "$mt" "$(tr -d '\n\r' < "$ag/deck-heartbeat.json")"
   elif [ -d "$ag/log" ]; then
     al=$(ls -t "$ag"/log/cli-*.log 2>/dev/null | head -n 5 | while IFS= read -r lg; do
@@ -330,11 +336,13 @@ export function parseAccountOutput(out) {
       const [authMode, accountId] = rest.split('\t')
       codex = { authMode: authMode || null, accountId: accountId || null }
     } else if (kind === 'G') {
-      antigravity = { modelProvider: null, gcpProject: null, email: null, authMethod: null, heartbeat: null }
+      antigravity = { modelProvider: null, gcpProject: null, email: null, authMethod: null, heartbeat: null, statusLineInstalled: false }
     } else if (kind === 'GM' && antigravity) {
       antigravity.modelProvider = rest || null
     } else if (kind === 'GP' && antigravity) {
       antigravity.gcpProject = rest || null
+    } else if (kind === 'GS' && antigravity) {
+      antigravity.statusLineInstalled = rest === '1'
     } else if (kind === 'GA' && antigravity) {
       const [email, authMethod] = rest.split('\t')
       antigravity.email = email || null

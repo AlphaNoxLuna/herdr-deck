@@ -9,7 +9,10 @@ import {
   sessionIdFromPath, guessContextWindow, resolveClaudeContext,
 } from './lib/usage.js'
 import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
-import { INSTALL_CLAUDE_STATUSLINE_SH, claudeInstallArgs } from './lib/statusline.js'
+import {
+  INSTALL_CLAUDE_STATUSLINE_SH, claudeInstallArgs,
+  INSTALL_ANTIGRAVITY_STATUSLINE_SH, antigravityInstallArgs,
+} from './lib/statusline.js'
 import { machineOf } from './lib/format.js'
 import { resolveEntryProtocol } from './lib/entries.js'
 import { agentEntriesConfig, tr } from './ui.js'
@@ -109,26 +112,26 @@ export const claudeConfigResolved = (a) => Boolean(entryOf(a))
 /** The Claude config folder path for an agent ("" for default ~/.claude). */
 export const claudeConfigOf = (a) => entryOf(a)?.cfg ?? ''
 
-/** Live install state for Deck's Claude statusLine collector on a machine + config folder. */
-export const claudeSetupState = (machine, cfg = '') => store().claudeSetup.get(`${key(machine)}:${cfg ?? ''}`) ?? null
+/** Live install state for Deck's statusLine collector on a machine (+ Claude config folder). */
+function statusLineSetupState(kind, machine, cfg = '') {
+  return store().claudeSetup.get(`${kind}:${key(machine)}:${cfg ?? ''}`) ?? null
+}
 
-/** Installs Deck's own statusLine collector for Claude Code on a machine, keeping any prior command. */
-export function enableClaudeStatusLine(cx, machine, cfg = '') {
+/** Installs Deck's own statusLine collector for Claude Code or Antigravity on a machine. */
+function enableStatusLine(cx, kind, machine, cfg = '') {
   if (checking()) return
-  const setupKey = `${key(machine)}:${cfg ?? ''}`
+  const setupKey = `${kind}:${key(machine)}:${cfg ?? ''}`
   const prev = store().claudeSetup.get(setupKey)
   if (prev?.inflight && Date.now() - prev.inflight < JOB_TIMEOUT) return
   store().claudeSetup.set(setupKey, { inflight: Date.now(), error: null })
   bump()
   cx.notify()
+  const script = kind === 'antigravity' ? INSTALL_ANTIGRAVITY_STATUSLINE_SH : INSTALL_CLAUDE_STATUSLINE_SH
+  const args = kind === 'antigravity' ? antigravityInstallArgs() : claudeInstallArgs(cfg)
   cx.spawn(async (cx) => {
     let error = null
     try {
-      const wr = await exec(
-        'sh',
-        ['-c', INSTALL_CLAUDE_STATUSLINE_SH, 'deck', ...claudeInstallArgs(cfg)],
-        { on: machine, timeout: 15_000 },
-      )
+      const wr = await exec('sh', ['-c', script, 'deck', ...args], { on: machine, timeout: 15_000 })
       if (wr.code !== 0) {
         const msg = wr.stderr.trim()
         if (msg.includes('ERR:invalid_json')) error = tr('settings.json has invalid JSON; fix it first.')
@@ -138,12 +141,17 @@ export function enableClaudeStatusLine(cx, machine, cfg = '') {
     } catch (e) {
       error = String(e)
     }
-    if (!error) await refreshMachine(machine ?? null, cfg ? [cfg] : [])
+    if (!error) await refreshMachine(machine ?? null, kind === 'claude' && cfg ? [cfg] : [])
     store().claudeSetup.set(setupKey, { inflight: 0, error })
     bump()
     cx.notify()
   })
 }
+
+export const claudeSetupState = (machine, cfg = '') => statusLineSetupState('claude', machine, cfg)
+export const enableClaudeStatusLine = (cx, machine, cfg = '') => enableStatusLine(cx, 'claude', machine, cfg)
+export const antigravitySetupState = (machine) => statusLineSetupState('antigravity', machine)
+export const enableAntigravityStatusLine = (cx, machine) => enableStatusLine(cx, 'antigravity', machine)
 
 /** The Antigravity login info on the agent's machine. */
 export function antigravityLogin(a) {
