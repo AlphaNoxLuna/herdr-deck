@@ -15,16 +15,16 @@ function findNode(node, id) {
 const BOARD_OPEN = 'deck.board.open'
 
 /** Whether the pinned Agent board tab is open across spaces. */
-export const boardOpen = () => Boolean(shared(BOARD_OPEN))
+const boardOpen = () => Boolean(shared(BOARD_OPEN))
 
 /** Whether the center stack node itself currently points to deck-board. */
-export const onBoardStage = () => findNode(layout(), 'deck-stage')?.active === 'deck-board'
+const onBoardStage = () => findNode(layout(), 'deck-stage')?.active === 'deck-board'
 
 /** Whether the center stack is currently showing the Agent board. */
 export const boardActive = () => boardOpen() && onBoardStage()
 
 export function showMain() {
-  if (findNode(layout(), 'deck-stage')?.active === 'deck-board') {
+  if (onBoardStage()) {
     run('layout.select', { stack: 'deck-stage', child: 'main' })
   }
 }

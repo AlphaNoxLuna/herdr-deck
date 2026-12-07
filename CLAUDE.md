@@ -27,7 +27,7 @@ Herdr hot-reloads on save, so after `install.sh` the running window picks up cha
 
 **One mod, many parts.** `herdr/layouts/deck.json` places the `deck` mod in many blocks, each with `props.part` (`head`, `spaces`, `agents`, `foot`, `tabs`, `pane`, `board`, `rtabs`, `files`, `agent`, …). `mods/deck/main.js` maps the part name to a class (`PARTS`); `props.menu` instead renders `menu.js` (popups opened via `openOverlay({ mod: 'deck', props: { menu: … } })`). File and browser tabs are the same mod opened with `tab.new { mod, props }` (`file` → `preview.js`, `browser` → `browser.js`). Each part is an independent copy with its own lifetime.
 
-**Parts that are mods of their own** (`packages/<name>/mods/<name>/`, published to herdr.dev/mods with their own `RECIPE.md` and `preview.png`): the layout block names the mod instead of `{ mod: 'deck', props: { part } }`. A mod loads only from its own folder, so each carries copies of the deck helpers it needs; `herdr/tests/copies.test.mjs` lists them and fails when a copy differs from `mods/deck`'s, so a fix goes into every copy. Each mod has its own `lib/zh.js`, checked by `tests/i18n.test.mjs`. `install.sh` installs every package's mods.
+**Parts that are mods of their own** (`packages/<name>/mods/<name>/`, published to herdr.dev/mods with their own `RECIPE.md` and `preview.png`): the layout block names the mod instead of `{ mod: 'deck', props: { part } }`. A mod loads only from its own folder, so each carries copies of the deck helpers it needs (`kit.js` holds the palette, language and small elements; each mod's `ui.js` adds only its own icons, since icon paths name the mod); `herdr/tests/copies.test.mjs` lists them and fails when a copy differs from `mods/deck`'s, so a fix goes into every copy. Each mod has its own `lib/zh.js`, checked by `tests/i18n.test.mjs`. `install.sh` installs every package's mods.
 
 **Talking between parts:**
 - `shared()` / `setShared()` keys under `deck.*` (language, accent, agent entries, Files requests/roots, the agent the Agent panel shows). Changing one re-renders every part.
@@ -41,7 +41,7 @@ Herdr hot-reloads on save, so after `install.sh` the running window picks up cha
 
 **Agents** recognized: Claude Code, Codex, Antigravity (`data.js` `kindOf`, `lib/entries.js` for per-machine overrides and custom entries). Usage/context comes from their session logs. `continue.js` + `lib/handoff.js` hand an agent's conversation to a new agent.
 
-**Browser tab** (`browser.js`, `lib/browser.js`): headless Chromium on this or a remote machine, CDP over `ssh -L` when remote, JPEG screencast frames, input forwarded back over CDP. An HTML file's `Rendered` preview mounts the same class with `props.embedded` (no toolbar, no browser-tab entry, `shown()` from the host), because GPUI's `TextView.html` runs no CSS or scripts; `Raw` stops it. Tabs are the `deck-browser` mod (`packages/deck-browser`), which ships the same `browser.js`; `openBrowserTab` opens it, and its palette entry opens a 1×1 overlay that calls `openBrowserTab` and closes itself. The deck mod's `browser` part only keeps tabs opened before the split.
+**Browser tab** (`browser.js`, `lib/browser.js`): headless Chromium on this or a remote machine, CDP over `ssh -L` when remote, JPEG screencast frames, input forwarded back over CDP. An HTML file's `Rendered` preview mounts the same class with `props.embedded` (no toolbar, no browser-tab entry, `shown()` from the host), because GPUI's `TextView.html` runs no CSS or scripts; `Raw` stops it. Tabs are the `deck-browser` mod (`packages/deck-browser`), which ships the same `browser.js`; `openBrowserTab` opens it, and its palette entry opens a 2×2 px overlay (sizes up to 1 are a share of the window) that calls `openBrowserTab` and closes itself. The deck mod's `browser` part only keeps tabs opened before the split.
 
 ## Rules that bite
 
@@ -50,7 +50,7 @@ Herdr hot-reloads on save, so after `install.sh` the running window picks up cha
 - **No module-level side effects:** a broken save still runs top-level code but keeps the old build. Set up state lazily (see `store()` in `data.js`).
 - **Hidden copies keep running.** Timers fire even when a block is hidden; poll gently and skip work when `window()?.visible === false`.
 - No DOM, CSS, Node APIs or `setTimeout`. Use `cx.timer`, `cx.spawn`, and the modules the `.d.ts` declares (`fs/promises`, `websocket`, `buffer`, …).
-- UI colors come from `palette()` in `ui.js` (theme + the accent picked in settings, plus derived names like `add`, `del`, `warn`). Fixed hex is kept to categorical sets (machine hues, git graph lanes) and transparent `'#00000000'`.
+- UI colors come from `palette()` (in `kit.js`, imported through `ui.js`) (theme + the accent picked in settings, plus derived names like `add`, `del`, `warn`). Fixed hex is kept to categorical sets (machine hues, git graph lanes) and transparent `'#00000000'`.
 
 ## Conventions
 

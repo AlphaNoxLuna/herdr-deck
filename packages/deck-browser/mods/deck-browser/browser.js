@@ -178,8 +178,8 @@ export class BrowserTab {
       if (activeTab && activeTab.name !== this.tabName) {
         // Allow user-renamed tabs as long as active tab hosts a browser pane (deck-browser, or
         // the deck mod for tabs opened before the browser became a mod of its own).
-        const hasDeckMod = panes().some((p) => p.tab === activeTab.id && (p.mod === 'deck-browser' || p.mod === 'deck'))
-        if (!hasDeckMod) return false
+        const hostsBrowser = panes().some((p) => p.tab === activeTab.id && (p.mod === 'deck-browser' || p.mod === 'deck'))
+        if (!hostsBrowser) return false
       }
     }
     return true
