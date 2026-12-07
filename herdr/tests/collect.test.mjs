@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync, utimesSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, utimesSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
+import { USAGE_SH, ACCOUNT_SH, GIT_SNAPSHOT_SH, parseUsageOutput, parseAccountOutput } from '../mods/deck/lib/collect.js'
+import { PRUNE_ARCHIVE_SH } from '../mods/deck/lib/handoff.js'
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), 'deck-home-'))
@@ -193,4 +194,66 @@ test('antigravity accounts read statusLine heartbeat and cli.log email fallback 
   const a2 = parseAccountOutput(run(h2, ACCOUNT_SH, ['']))
   assert.equal(a2.antigravity.email, 'fallback@example.com')
   assert.equal(a2.antigravity.authMethod, 'consumer')
+})
+
+test('a codex agent prefers the rollout file held open by its process tree over a newer rollout in the same folder', async () => {
+  const h = home()
+  const meta = (cwd) => JSON.stringify({ timestamp: 't', type: 'session_meta', payload: { id: 'x', timestamp: 't', cwd } }) + '\n'
+  const older = join(h, '.codex/sessions/2026/12/04/rollout-older.jsonl')
+  const newer = join(h, '.codex/sessions/2026/12/05/rollout-newer.jsonl')
+  put(older, meta('/r'), 300)
+  put(newer, meta('/r'), 10)
+  const child = spawn(process.execPath, ['-e', `const fs=require('fs'); const fd=fs.openSync(${JSON.stringify(older)},'r'); console.log('READY'); setTimeout(()=>{fs.closeSync(fd)},30000)`], { stdio: ['ignore', 'pipe', 'ignore'] })
+  await new Promise((resolve) => child.stdout.once('data', resolve))
+  try {
+    const r = parseUsageOutput(run(h, USAGE_SH, ['codex', '/r', String(child.pid), '', ECHO]))
+    assert.equal(realpathSync(r.file), realpathSync(older))
+  } finally {
+    child.kill()
+  }
+})
+
+test('GIT_SNAPSHOT_SH captures status, diff stat and recent commits in a git repo and returns empty outside git', () => {
+  const nonGit = home()
+  assert.equal(run(nonGit, GIT_SNAPSHOT_SH, [nonGit]).trim(), '')
+
+  const repo = home()
+  const git = (args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
+  git(['init'])
+  writeFileSync(join(repo, 'a.txt'), 'hello\n')
+  git(['add', 'a.txt'])
+  git(['commit', '-m', 'Initial commit'])
+  writeFileSync(join(repo, 'a.txt'), 'hello\nworld\n')
+  writeFileSync(join(repo, 'untracked.txt'), 'x\n')
+
+  const snap = run(repo, GIT_SNAPSHOT_SH, [repo])
+  assert.match(snap, /Status:/)
+  assert.match(snap, /M a\.txt/)
+  assert.match(snap, /\?\? untracked\.txt/)
+  assert.match(snap, /Diff stat:/)
+  assert.match(snap, /a\.txt/)
+  assert.match(snap, /Recent commits:/)
+  assert.match(snap, /Initial commit/)
+})
+
+test('PRUNE_ARCHIVE_SH creates the archive folder and deletes only handoff archives older than TTL', () => {
+  const dir = join(home(), 'herdr-handoffs')
+  const stale = join(dir, 'handoff-old.md')
+  const fresh = join(dir, 'handoff-fresh.md')
+  const unrelated = join(dir, 'keep.txt')
+  put(stale, 'old', 80 * 3600)
+  put(fresh, 'new', 10 * 3600)
+  put(unrelated, 'other', 100 * 3600)
+
+  run(home(), PRUNE_ARCHIVE_SH, [dir, '72'])
+  assert.equal(execFileSync('sh', ['-c', `[ ! -e "$1" ] && [ -f "$2" ] && [ -f "$3" ] && echo OK`, 't', stale, fresh, unrelated], { encoding: 'utf8' }).trim(), 'OK')
+})
+
+test('PRUNE_ARCHIVE_SH keeps the archive folder private and refuses a symlinked one', () => {
+  const dir = join(home(), 'herdr-handoffs')
+  run(home(), PRUNE_ARCHIVE_SH, [dir, '72'])
+  assert.equal(execFileSync('sh', ['-c', 'ls -ld "$1" | cut -c1-10', 't', dir], { encoding: 'utf8' }).trim(), 'drwx------')
+  const link = join(home(), 'link')
+  execFileSync('ln', ['-s', dir, link])
+  assert.throws(() => run(home(), PRUNE_ARCHIVE_SH, [link, '72']))
 })

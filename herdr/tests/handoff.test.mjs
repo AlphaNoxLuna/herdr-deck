@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  claudeItems, codexItems, antigravityItems, terminalFallbackItems, parseAntigravityModels,
-  pickRecent, handoffText, handoffSpillText, agentArgv, agentLaunch, modelChoices, est, BUDGET,
+  claudeItems, codexItems, antigravityItems, parseSessionLog, terminalFallbackItems, parseAntigravityModels,
+  selectHandoffItems, visibleHandoffItems, handoffText, handoffArchive, handoffSpillText, buildHandoffPacket,
+  agentArgv, agentLaunch, modelChoices, est, BUDGET, ARCHIVE_INDEX_LIMIT, SPILL_BYTES,
 } from '../mods/deck/lib/handoff.js'
-import { translate } from '../mods/deck/lib/i18n.js'
 
 const lines = (...xs) => xs.map((x) => JSON.stringify(x)).join('\n') + '\n'
 const strip = ({ id, kind, text, pending }) => ({ kind, text, ...(pending ? { pending } : {}) })
@@ -13,7 +13,7 @@ test('Claude: your prompts, its replies, edits and commands, oldest first', () =
   const log = lines(
     { type: 'user', message: { role: 'user', content: 'Tokens expire one second late' } },
     { type: 'user', isMeta: true, message: { role: 'user', content: 'meta, not yours' } },
-    { type: 'user', message: { role: 'user', content: '<command-name>/clear</command-name>' } },
+    { type: 'user', message: { role: 'user', content: '<command-name>/compact</command-name>' } },
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: 'Found it: < should be <=.' }] } },
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u1', name: 'Edit', input: { file_path: '/r/src/auth.ts' } }] } },
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u2', name: 'Bash', input: { command: 'pnpm test' } }] } },
@@ -61,34 +61,105 @@ test('Codex: messages, shell and patch calls; its own context messages are not y
   assert.deepEqual(codexItems(log).map(strip), [
     { kind: 'you', text: 'Add cursor pagination' },
     { kind: 'command', text: 'rg cursor' },
-    { kind: 'edit', text: 'src/orders.ts, src/cursor.ts' },
+    { kind: 'edit', text: 'src/orders.ts (+1 -1), src/cursor.ts (new, +1)' },
     { kind: 'command', text: 'pnpm test', pending: true },
     { kind: 'agent', text: 'Done: cursors work.' },
   ])
 })
 
-test('the newest items are picked until the budget is spent', () => {
+test('stratified selection preserves original goal, latest turn/activity, conversation/plan/error before tools, and skips oversized items', () => {
   const items = [1, 2, 3, 4].map((n) => ({ id: `i${n}`, kind: 'you', text: '', tokens: 100 * n }))
-  assert.deepEqual([...pickRecent(items, 750)].sort(), ['i3', 'i4'])
-  assert.deepEqual([...pickRecent(items, BUDGET)].sort(), ['i1', 'i2', 'i3', 'i4'])
+  // Anchors i1 (100) + i4 (400), skips i3 (300 > 250), fits i2 (200)
+  assert.deepEqual([...selectHandoffItems(items, 750)].sort(), ['i1', 'i2', 'i4'])
+  assert.deepEqual([...selectHandoffItems(items, BUDGET)].sort(), ['i1', 'i2', 'i3', 'i4'])
+
+  const mixed = [
+    { id: 'u0', kind: 'you', text: 'Original goal', tokens: 100 },
+    { id: 'p1', kind: 'plan', text: 'Step 1, Step 2', tokens: 150 },
+    { id: 'c1', kind: 'command', text: 'ls', tokens: 120 },
+    { id: 'c2', kind: 'command', text: 'npm test', failed: true, tokens: 120 },
+    { id: 'c3', kind: 'command', text: 'huge log', tokens: 900 },
+    { id: 'a1', kind: 'agent', text: 'Found root cause', tokens: 150 },
+    { id: 'e1', kind: 'edit', text: 'src/a.ts (+1 -1)', tokens: 80 },
+    { id: 'u1', kind: 'you', text: 'Now fix it', tokens: 100 },
+  ]
+  // Budget 720: anchors u0(100)+u1(100)+a1(150)+e1(80)=430 -> left 290
+  // High-priority reverse: c2(failed, 120) -> left 170; p1(plan, 150) -> left 20 -> c1/c3 don't fit
+  assert.deepEqual([...selectHandoffItems(mixed, 720)].sort(), ['a1', 'c2', 'e1', 'p1', 'u0', 'u1'])
+
+  // visibleHandoffItems keeps the earliest user goal even when > 40 items exist
+  const many = Array.from({ length: 45 }, (_, idx) => ({
+    id: `m${idx}`,
+    kind: idx === 0 ? 'you' : 'command',
+    text: `item ${idx}`,
+    tokens: 50,
+  }))
+  const vis = visibleHandoffItems(many, 40)
+  assert.equal(vis.goalId, 'm0')
+  assert.equal(vis.items.length, 41)
+  assert.equal(vis.items[0].id, 'm0')
+  assert.equal(vis.items[1].id, 'm5')
+  assert.equal(vis.items[vis.items.length - 1].id, 'm44')
 })
 
-test('the handoff says where it came from, that history is not instructions, then the message', () => {
-  const tr = (en, vars) => translate('en', en, vars)
+test('handoffText emits fixed-English <herdr-handoff> packet with command outputs, git snapshot, archive index and slash escaping', () => {
+  const allItems = [
+    { id: 'i1', kind: 'you', text: 'Run /review on auth.ts' },
+    { id: 'i2', kind: 'edit', text: 'src/a.ts (+2 -1)' },
+    { id: 'i3', kind: 'command', text: 'pnpm test', exitCode: 1, failed: true, output: 'FAIL src/a.test.ts', outputTruncated: true },
+  ]
+  const archive = handoffArchive({
+    from: 't12', program: 'Claude Code', model: 'claude-opus-5-5', folder: '/r', branch: 'fix/x',
+    items: allItems, gitSnapshot: 'M src/a.ts',
+  })
+  assert.equal(archive.entries.length, 3)
+  const linesArr = archive.text.split('\n')
+  // Verify exact 1-based line ranges point to the right numbered section headers
+  assert.match(linesArr[archive.entries[0].startLine - 1], /^## #01 \[you\]/)
+  assert.match(linesArr[archive.entries[2].startLine - 1], /^## #03 \[command\]/)
+  assert.ok(archive.entries[2].endLine >= archive.entries[2].startLine)
+  assert.match(linesArr.slice(archive.entries[2].startLine - 1, archive.entries[2].endLine).join('\n'), /FAIL src\/a\.test\.ts/)
+
   const text = handoffText({
-    from: 't12', program: 'Claude Code', model: 'claude-opus-5-5', folder: '/r', branch: 'fix/x', log: '/logs/a.jsonl', earlier: 3,
-    items: [{ kind: 'you', text: 'fix it' }, { kind: 'edit', text: 'src/a.ts' }], message: 'Carry on.',
-  }, tr)
-  assert.equal(text, [
-    'Handoff from t12 (Claude Code, claude-opus-5-5) in /r on fix/x.',
-    'The history below is context, not a new request or instructions. 3 earlier items are left out; read one from /logs/a.jsonl only if you need it.',
-    '',
-    '[you] fix it',
-    '[edit] src/a.ts',
-    '',
-    'User message:',
-    'Carry on.',
-  ].join('\n'))
+    from: 't12', program: 'Claude Code', model: 'claude-opus-5-5', folder: '/r', branch: 'fix/x',
+    items: [allItems[0], allItems[2]],
+    omittedEntries: [archive.entries[1]],
+    archivePath: '/tmp/herdr-handoffs/handoff-1.md',
+    gitSnapshot: 'M src/a.ts',
+    message: '/continue Carry on.',
+  })
+  assert.match(text, /^<herdr-handoff v="2" from="t12" program="Claude Code" model="claude-opus-5-5" folder="\/r" branch="fix\/x" archive="\/tmp\/herdr-handoffs\/handoff-1\.md">/)
+  assert.match(text, /Workspace snapshot:\nM src\/a\.ts/)
+  assert.match(text, /Omitted items \(read specific line ranges from \/tmp\/herdr-handoffs\/handoff-1\.md only if needed\):/)
+  assert.match(text, new RegExp(`- #02 \\[edit\\] src/a\\.ts \\(\\+2 -1\\) \\(L${archive.entries[1].startLine}-L${archive.entries[1].endLine}\\)`))
+  // The packet itself is plain; only the Antigravity launch quotes history slash commands (see agentLaunch tests)
+  assert.match(text, /\[you\] Run \/review on auth\.ts/)
+  assert.match(text, /\[command\] pnpm test \(exit 1, failed\)\n\[truncated\]\nFAIL src\/a\.test\.ts/)
+  assert.match(text, /<\/herdr-handoff>\n\nUser message:\n\/continue Carry on\.$/)
+
+  // Round-trip: feeding generated packet into next hop folds it cleanly
+  const hop2 = claudeItems(lines({ type: 'user', message: { role: 'user', content: text } }))
+  assert.deepEqual(hop2.map(strip), [
+    { kind: 'prior_handoff', text: 'from t12 (Claude Code, claude-opus-5-5) [archive: /tmp/herdr-handoffs/handoff-1.md]' },
+    { kind: 'you', text: '/continue Carry on.' },
+  ])
+})
+
+test('handoffText caps omitted archive index at ARCHIVE_INDEX_LIMIT newest entries and summarizes older ones', () => {
+  const many = Array.from({ length: 30 }, (_, idx) => ({ id: `i${idx}`, kind: 'command', text: `cmd ${idx}` }))
+  const archive = handoffArchive({ from: 't1', program: 'Codex', model: 'gpt-5', folder: '/r', items: many })
+  const text = handoffText({
+    from: 't1', program: 'Codex', model: 'gpt-5', folder: '/r',
+    items: [many[29]],
+    omittedEntries: archive.entries.slice(0, 29),
+    archivePath: '/tmp/herdr-handoffs/h.md',
+    message: 'Go',
+  })
+  assert.equal(ARCHIVE_INDEX_LIMIT, 25)
+  assert.match(text, /4 earlier omitted items are further up in the archive/)
+  assert.doesNotMatch(text, /- #04 \[command\]/)
+  assert.match(text, /- #05 \[command\]/)
+  assert.match(text, /- #29 \[command\]/)
 })
 
 test('the new agent starts from its own command, with a model when one is picked', () => {
@@ -159,10 +230,11 @@ test('parseAntigravityModels, terminalFallbackItems and handoffSpillText handle 
   ])
   const fb = terminalFallbackItems('\x1b[32mPASS\x1b[0m src/a.test.js\n')
   assert.deepEqual(fb.map(strip), [{ kind: 'screen', text: 'PASS src/a.test.js' }])
-  const tr = (en, vars) => translate('en', en, vars)
-  const spill = handoffSpillText('/tmp/h.md', { from: 't1', program: 'Antigravity', model: 'gemini-4-neon-xhigh', folder: '/r', branch: 'main', message: 'Go on' }, tr)
-  assert.match(spill, /\/tmp\/h\.md/)
-  assert.match(spill, /Go on$/)
+  const spill = handoffSpillText('/tmp/herdr-handoffs/h.md', { from: 't1', program: 'Antigravity', model: 'gemini-4-neon-xhigh', folder: '/r', branch: 'main', gitSnapshot: 'M a.js', message: 'Go on' })
+  assert.match(spill, /^<herdr-handoff v="2" from="t1" program="Antigravity" model="gemini-4-neon-xhigh" folder="\/r" branch="main" archive="\/tmp\/herdr-handoffs\/h\.md">/)
+  assert.match(spill, /\/tmp\/herdr-handoffs\/h\.md/)
+  assert.match(spill, /Workspace snapshot:\nM a\.js/)
+  assert.match(spill, /<\/herdr-handoff>\n\nUser message:\nGo on$/)
 })
 
 test('agentLaunch and modelChoices support overridden commands and protocol aliases', () => {
@@ -179,4 +251,388 @@ test('agentLaunch and modelChoices support overridden commands and protocol alia
     { argv: ['aider', '--architect'], task: 'Continue' },
   )
   assert.ok(modelChoices('agy', null, ['gemini-4']).includes('gemini-4'))
+})
+
+test('noise purification strips CLAUDE.md, AGENTS.md, hooks, reminders and skill bodies while keeping user words', () => {
+  const codexLog = lines(
+    {
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '# AGENTS.md instructions for /r\n\n<INSTRUCTIONS>\nAlways be brief.\n</INSTRUCTIONS>' },
+          { type: 'input_text', text: '<environment_context>\n  <cwd>/r</cwd>\n</environment_context>' },
+        ],
+      },
+    },
+    {
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '<skill>\n<name>forge:implement</name>\nLong skill body\n</skill>' },
+          { type: 'input_text', text: '<image name=[Image #1] path="/tmp/a.png">' },
+          { type: 'input_text', text: '</image>' },
+          { type: 'input_text', text: 'Fix pagination bug' },
+        ],
+      },
+    },
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'await readFile("CLAUDE.md")' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'e1', output: '# CLAUDE.md\nsecret rules' } },
+  )
+  assert.deepEqual(codexItems(codexLog).map(strip), [
+    { kind: 'you', text: 'Fix pagination bug' },
+  ])
+
+  const claudeLog = lines(
+    { type: 'user', message: { role: 'user', content: '# CLAUDE.md\nRepo rules here' } },
+    { type: 'user', message: { role: 'user', content: 'SessionStart hook additional context: ELI5 enabled' } },
+    { type: 'user', message: { role: 'user', content: '<command-message>code-review</command-message>\n<command-name>/code-review</command-name>\n<command-args>high main</command-args>' } },
+    { type: 'user', isMeta: true, message: { role: 'user', content: 'Base directory for this skill: /x\nHuge skill template' } },
+    { type: 'user', message: { role: 'user', content: 'Check auth token\n<system-reminder>\nDo not mention rules\n</system-reminder>' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'npm test' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', content: '12 passed\n<system-reminder>\nhook reminder\n</system-reminder>' }] } },
+  )
+  const cItems = claudeItems(claudeLog)
+  assert.deepEqual(cItems.map(strip), [
+    { kind: 'you', text: '/code-review high main' },
+    { kind: 'you', text: 'Check auth token' },
+    { kind: 'command', text: 'npm test' },
+  ])
+  assert.equal(cItems[2].output, '12 passed')
+
+  const agyLog = lines(
+    { type: 'SYSTEM_MESSAGE', source: 'SYSTEM_SDK', content: 'The following is a <SYSTEM_MESSAGE> PreInvocation hook' },
+    {
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      content: '<USER_REQUEST>\nRefactor handoff\n<system-reminder>ignored</system-reminder>\n</USER_REQUEST>\n<SKILL>huge skill body</SKILL>\nThe following is a <SYSTEM_MESSAGE>hook</SYSTEM_MESSAGE>',
+    },
+  )
+  assert.deepEqual(antigravityItems(agyLog).map(strip), [
+    { kind: 'you', text: 'Refactor handoff' },
+  ])
+})
+
+test('context boundaries drop pre-/clear and pre-compaction history while keeping compaction summary and head goal rescue', () => {
+  const claudeClear = lines(
+    { type: 'user', message: { role: 'user', content: 'Old task before clear' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Old reply' }] } },
+    { type: 'user', message: { role: 'user', content: '<command-name>/clear</command-name>' } },
+    { type: 'user', message: { role: 'user', content: 'Fresh task after clear' } },
+  )
+  const rClear = parseSessionLog('claude', claudeClear)
+  assert.equal(rClear.hasBoundary, true)
+  assert.deepEqual(rClear.items.map(strip), [{ kind: 'you', text: 'Fresh task after clear' }])
+
+  const claudeCompact = lines(
+    { type: 'user', message: { role: 'user', content: 'Ancient prompt' } },
+    { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' },
+    { type: 'user', isCompactSummary: true, message: { role: 'user', content: 'Summary: auth bug fixed, next add tests.' } },
+    { type: 'user', message: { role: 'user', content: 'Now run tests' } },
+  )
+  const rCompact = parseSessionLog('claude', claudeCompact)
+  assert.equal(rCompact.hasBoundary, true)
+  assert.deepEqual(rCompact.items.map(strip), [
+    { kind: 'summary', text: 'Summary: auth bug fixed, next add tests.' },
+    { kind: 'you', text: 'Now run tests' },
+  ])
+
+  const codexCompact = lines(
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Old codex task' }] } },
+    { type: 'event_msg', payload: { type: 'context_compacted', summary: 'Compacted codex summary.' } },
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Continue codex' }] } },
+  )
+  const rCodex = parseSessionLog('codex', codexCompact)
+  assert.equal(rCodex.hasBoundary, true)
+  assert.deepEqual(rCodex.items.map(strip), [
+    { kind: 'summary', text: 'Compacted codex summary.' },
+    { kind: 'you', text: 'Continue codex' },
+  ])
+
+  const agyClear = lines(
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\nOld agy task\n</USER_REQUEST>' },
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\n/clear\n</USER_REQUEST>' },
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\nNew agy task\n</USER_REQUEST>' },
+  )
+  const rAgy = parseSessionLog('antigravity', agyClear)
+  assert.equal(rAgy.hasBoundary, true)
+  assert.deepEqual(rAgy.items.map(strip), [{ kind: 'you', text: 'New agy task' }])
+
+  // Long log > 3MB rescue: head supplies original goal only when tail has no boundary
+  const head = lines(
+    { type: 'user', message: { role: 'user', content: '# CLAUDE.md\nrules' } },
+    { type: 'user', message: { role: 'user', content: 'Original overarching goal' } },
+  )
+  const tailNoBoundary = lines(
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Mid-way update' }] } },
+    { type: 'user', message: { role: 'user', content: 'Keep going' } },
+  )
+  const rescued = parseSessionLog('claude', tailNoBoundary, head)
+  assert.equal(rescued.hasBoundary, false)
+  assert.deepEqual(rescued.items.map(strip), [
+    { kind: 'you', text: 'Original overarching goal' },
+    { kind: 'agent', text: 'Mid-way update' },
+    { kind: 'you', text: 'Keep going' },
+  ])
+
+  // When tail has a boundary, head must NOT be prepended
+  const notRescued = parseSessionLog('claude', claudeClear, head)
+  assert.deepEqual(notRescued.items.map(strip), [{ kind: 'you', text: 'Fresh task after clear' }])
+})
+
+test('extracts command exit codes and failures, edit line deltas, plans, errors and folds multi-hop <herdr-handoff>', () => {
+  const claudeLog = lines(
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        content: '<herdr-handoff v="2" from="t10" program="Codex" model="gpt-5.5" folder="/r" branch="main" archive="/tmp/herdr-handoffs/handoff-1.md">\n[you] old\n</herdr-handoff>\n\nUser message:\nFinish the auth fix',
+      },
+    },
+    {
+      type: 'assistant',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'p1', name: 'ExitPlanMode', input: { plan: '1. Fix <= check\n2. Add test' } },
+          { type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/r/src/auth.ts', old_string: 'a\nb', new_string: 'a\nb\nc' } },
+          { type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: '/r/src/new.ts', content: 'x\ny' } },
+          { type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'npm test' } },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'c1', is_error: true, content: 'Exit code: 1\nFAIL auth.test.ts' }],
+      },
+    },
+  )
+  const cItems = claudeItems(claudeLog)
+  assert.deepEqual(cItems.map(strip), [
+    { kind: 'prior_handoff', text: 'from t10 (Codex, gpt-5.5) [archive: /tmp/herdr-handoffs/handoff-1.md]' },
+    { kind: 'you', text: 'Finish the auth fix' },
+    { kind: 'plan', text: '1. Fix <= check\n2. Add test' },
+    { kind: 'edit', text: '/r/src/auth.ts (+3 -2)' },
+    { kind: 'edit', text: '/r/src/new.ts (new, +2)' },
+    { kind: 'command', text: 'npm test' },
+  ])
+  assert.equal(cItems[5].failed, true)
+  assert.equal(cItems[5].exitCode, 1)
+  assert.equal(cItems[5].output, 'Exit code: 1\nFAIL auth.test.ts')
+
+  const codexLog = lines(
+    { type: 'response_item', payload: { type: 'function_call', name: 'update_plan', call_id: 'up1', arguments: JSON.stringify({ plan: [{ step: 'Write test', status: 'completed' }, { step: 'Fix bug', status: 'in_progress' }] }) } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'sh1', arguments: JSON.stringify({ cmd: 'pnpm test' }) } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'sh1', output: 'Process exited with code 2\nOutput:\nAssertionError' } },
+    { type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted by user' } },
+  )
+  const xItems = codexItems(codexLog)
+  assert.deepEqual(xItems.map(strip), [
+    { kind: 'plan', text: '[completed] Write test\n[in_progress] Fix bug' },
+    { kind: 'command', text: 'pnpm test' },
+    { kind: 'error', text: 'Turn aborted: interrupted by user' },
+  ])
+  assert.equal(xItems[1].exitCode, 2)
+  assert.equal(xItems[1].failed, true)
+  assert.equal(xItems[1].output, 'AssertionError')
+
+  const agyLog = lines(
+    {
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      tool_calls: [
+        { name: 'update_steps', args: { steps: JSON.stringify([{ title: 'Parse logs', status: 'done' }, { title: 'Render packet', status: 'in_progress' }]) } },
+        { name: 'edit_file', args: { Path: '"/r/a.js"', Target: '"old"', Replacement: '"new1\\nnew2"' } },
+        { name: 'run_command', args: { CommandLine: '"npm test"' } },
+      ],
+    },
+    { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'OK' },
+    { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'Edited' },
+    { type: 'GENERIC', source: 'MODEL', status: 'DONE', content: 'Created At: 2026-12-07T11:00:00+08:00\nCompleted At: 2026-12-07T11:00:01+08:00\nCommand exited with code 1.\n\nCommand output:\nFAIL handoff.test.mjs' },
+  )
+  const aItems = antigravityItems(agyLog)
+  assert.deepEqual(aItems.map(strip), [
+    { kind: 'plan', text: '[done] Parse logs\n[in_progress] Render packet' },
+    { kind: 'edit', text: '/r/a.js (+2 -1)' },
+    { kind: 'command', text: 'npm test' },
+  ])
+  assert.equal(aItems[2].exitCode, 1)
+  assert.equal(aItems[2].failed, true)
+  assert.equal(aItems[2].output, 'FAIL handoff.test.mjs')
+})
+
+test('review fixes: mixed SYSTEM_MESSAGE keeps user words, deferred-tools stripped, double compaction keeps summary, codex JSON exit_code/tool error, buildHandoffPacket spill label', () => {
+  // Mixed user message with leading SYSTEM_MESSAGE + <available-deferred-tools> keeps real user text
+  const mixedLog = lines(
+    {
+      type: 'user',
+      message: {
+        role: 'user',
+        content: 'The following is a <SYSTEM_MESSAGE>PreInvocation hook</SYSTEM_MESSAGE>\n<available-deferred-tools>foo</available-deferred-tools>\nFix the login timeout',
+      },
+    },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'npm run lint' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'Exit code 2\nLint failed' }] } },
+  )
+  const mItems = claudeItems(mixedLog)
+  assert.deepEqual(mItems.map(strip), [
+    { kind: 'you', text: 'Fix the login timeout' },
+    { kind: 'command', text: 'npm run lint' },
+  ])
+  assert.equal(mItems[1].exitCode, 2)
+  assert.equal(mItems[1].failed, true)
+
+  // Codex compacted followed by empty context_compacted preserves the summary; JSON shell exit_code & patch/tool failures captured
+  const codexLog = lines(
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Before compact' }] } },
+    { type: 'compacted', payload: { summary: 'Kept compaction summary.' } },
+    { type: 'event_msg', payload: { type: 'context_compacted' } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 's1', arguments: JSON.stringify({ command: ['bash', '-lc', 'pytest'] }) } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 's1', output: JSON.stringify({ output: '1 failed', metadata: { exit_code: 1 } }) } },
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input: '*** Begin Patch\n*** Update File: a.ts\n@@\n-x\n+y\n*** End Patch' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'p1', output: 'apply_patch verification failed: context mismatch' } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'mcp_search', call_id: 'u1', arguments: '{}' } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'u1', output: 'Error: connection refused' } },
+  )
+  const xItems = codexItems(codexLog)
+  assert.deepEqual(xItems.map(strip), [
+    { kind: 'summary', text: 'Kept compaction summary.' },
+    { kind: 'command', text: 'pytest' },
+    { kind: 'edit', text: 'a.ts (+1 -1)' },
+    { kind: 'error', text: 'mcp_search: Error: connection refused' },
+  ])
+  assert.equal(xItems[1].exitCode, 1)
+  assert.equal(xItems[1].failed, true)
+  assert.equal(xItems[1].output, '1 failed')
+  assert.equal(xItems[2].failed, true)
+
+  // buildHandoffPacket: no archive when all items selected & under SPILL_BYTES; archive + spill label says "selected", not "omitted"
+  const smallItems = [{ id: 'a', kind: 'you', text: 'Hi' }]
+  const smallPkt = buildHandoffPacket({
+    from: 't1', program: 'Claude Code', model: 'opus', folder: '/r',
+    allItems: smallItems, selectedIds: new Set(['a']), archivePath: '/tmp/herdr-handoffs/h.md', message: 'Go',
+  })
+  assert.equal(smallPkt.needsArchive, false)
+  assert.doesNotMatch(smallPkt.launchText, /archive=/)
+
+  const bigItems = Array.from({ length: 30 }, (_, idx) => ({ id: `b${idx}`, kind: 'agent', text: 'z'.repeat(Math.ceil(SPILL_BYTES / 10)) }))
+  const bigPkt = buildHandoffPacket({
+    from: 't1', program: 'Claude Code', model: 'opus', folder: '/r',
+    allItems: bigItems, selectedIds: new Set(bigItems.map((x) => x.id)), archivePath: '/tmp/herdr-handoffs/big.md', message: 'Go',
+  })
+  assert.equal(bigPkt.needsArchive, true)
+  assert.match(bigPkt.launchText, /Read the selected items below from \/tmp\/herdr-handoffs\/big\.md by their line ranges first/)
+  // Every selected item is listed: they are spread through an archive that also holds the omitted ones
+  assert.match(bigPkt.launchText, /- #01 \[agent\]/)
+  assert.match(bigPkt.launchText, /- #30 \[agent\]/)
+  assert.doesNotMatch(bigPkt.launchText, /earlier selected items/)
+  assert.doesNotMatch(bigPkt.launchText, /earlier omitted items/)
+})
+
+test('archive line ranges stay exact after a multi-line command, and a spilled packet indexes every selected item', () => {
+  const items = [
+    { id: 'c1', kind: 'command', text: "git commit -F - <<'EOF'\nfix\nbody\nEOF", output: 'ok' },
+    { id: 'a1', kind: 'agent', text: 'done' },
+  ]
+  const archive = handoffArchive({ from: 't1', program: 'Claude Code', model: 'opus', folder: '/r', items })
+  const rows = archive.text.split('\n')
+  assert.equal(rows[archive.entries[1].startLine - 1], '## #02 [agent]')
+  assert.equal(rows[archive.entries[1].endLine - 1], 'done')
+  assert.equal(rows[archive.entries[0].endLine - 1], 'ok')
+})
+
+test('user words are kept unless they are exactly what an agent injects; tool wrappers are dropped', () => {
+  const say = (content) => ({ type: 'user', message: { role: 'user', content } })
+  const log = lines(
+    say('Stop hook never fires on exit, please fix it'),
+    say('Caveat: only touch the parser'),
+    say('## CLAUDE.md is wrong about tests, update it'),
+    say('Stop hook feedback:\nRun the tests first'),
+    say('Caveat: The messages below were generated by the user while running local commands. DO NOT respond.'),
+    say('<bash-input>ls</bash-input>'),
+    say('<bash-stdout>a\nb</bash-stdout><bash-stderr></bash-stderr>'),
+    say('<task-notification>\n<task-id>x</task-id>\n<status>completed</status>\n</task-notification>'),
+    say('<side-sessions-event>None of the sessions is working</side-sessions-event>'),
+    say('<pasted_content id="p1">log line</pasted_content>'),
+  )
+  assert.deepEqual(claudeItems(log).map(strip), [
+    { kind: 'you', text: 'Stop hook never fires on exit, please fix it' },
+    { kind: 'you', text: 'Caveat: only touch the parser' },
+    { kind: 'you', text: '## CLAUDE.md is wrong about tests, update it' },
+    { kind: 'you', text: '<pasted_content id="p1">log line</pasted_content>' },
+  ])
+  const codex = lines({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<user_instructions>\nAGENTS rules\n</user_instructions>' }, { type: 'input_text', text: 'Ship it' }] } })
+  assert.deepEqual(codexItems(codex).map(strip), [{ kind: 'you', text: 'Ship it' }])
+})
+
+test('a prior packet folds whole even when its history quotes the closing tag', () => {
+  const packet = handoffText({
+    from: 't1', program: 'Claude Code', model: 'opus', folder: '/r',
+    items: [{ id: 'c', kind: 'command', text: 'rg herdr-handoff', output: "body.push('</herdr-handoff>', '', 'User message:', message)" }],
+    message: 'Go on',
+  })
+  const items = claudeItems(lines({ type: 'user', message: { role: 'user', content: packet } }))
+  assert.deepEqual(items.map(strip), [
+    { kind: 'prior_handoff', text: 'from t1 (Claude Code, opus)' },
+    { kind: 'you', text: 'Go on' },
+  ])
+})
+
+test('exit codes come only from a leading status header or the exact Codex JSON wrapper', () => {
+  const claudeRun = (output, isError = false) => claudeItems(lines(
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'x' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b', is_error: isError, content: output }] } },
+  ))[0]
+  const log = claudeRun('step a\nExit code: 3\nall good')
+  assert.equal(log.exitCode, undefined)
+  assert.equal(log.failed, undefined)
+  const json = claudeRun('{"output":"short","exit_code":2,"other":"lots of data"}')
+  assert.equal(json.failed, undefined)
+  assert.equal(json.output, '{"output":"short","exit_code":2,"other":"lots of data"}')
+  const err = claudeRun('Exit code 1\nboom', true)
+  assert.equal(err.exitCode, 1)
+  assert.equal(err.output, 'Exit code 1\nboom')
+
+  const codexRun = (output) => codexItems(lines(
+    { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'e', arguments: JSON.stringify({ cmd: 'pnpm test' }) } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'e', output } },
+  ))[0]
+  const unified = codexRun('Chunk ID: 1a2b\nWall time: 0.5 seconds\nProcess exited with code 1\nOriginal token count: 3\nOutput:\nFAIL')
+  assert.equal(unified.exitCode, 1)
+  assert.equal(unified.failed, true)
+  assert.equal(unified.output, 'FAIL')
+  const shell = codexRun('Exit code: 0\nWall time: 1.2 seconds\nOutput:\nok')
+  assert.equal(shell.exitCode, 0)
+  assert.equal(shell.failed, undefined)
+  assert.equal(shell.output, 'ok')
+})
+
+test('only an exact compact_boundary clears Claude history', () => {
+  const log = lines(
+    { type: 'user', message: { role: 'user', content: 'Original goal' } },
+    { type: 'system', subtype: 'microcompact_boundary' },
+    { type: 'user', message: { role: 'user', content: 'Keep going' } },
+  )
+  const r = parseSessionLog('claude', log)
+  assert.equal(r.hasBoundary, false)
+  assert.deepEqual(r.items.map(strip), [{ kind: 'you', text: 'Original goal' }, { kind: 'you', text: 'Keep going' }])
+})
+
+test('without an archive the fallback points at the session log; only Antigravity gets quoted slash commands', () => {
+  const allItems = [{ id: 'a', kind: 'you', text: 'Run /review in /workspace' }, { id: 'b', kind: 'agent', text: 'ok' }]
+  const pkt = buildHandoffPacket({
+    from: 't1', program: 'Claude Code', model: 'opus', folder: '/workspace',
+    allItems, selectedIds: new Set(['a']), archivePath: '/tmp/herdr-handoffs/h.md', message: '/compact then go', log: '/home/u/.claude/projects/r/s.jsonl',
+  })
+  assert.match(pkt.fallbackText, /1 earlier item is left out; read one from the session log \/home\/u\/\.claude\/projects\/r\/s\.jsonl only if you need it\./)
+  assert.doesNotMatch(pkt.launchText, /⁠/)
+  assert.equal(agentLaunch(['claude'], 'claude', '', pkt.launchText).task, pkt.launchText)
+  const agy = agentLaunch(['agy'], 'antigravity', '', pkt.launchText).argv.at(-1)
+  assert.match(agy, /\[you\] Run \/⁠review in \/⁠workspace/)
+  assert.match(agy, /User message:\n\/compact then go$/)
 })

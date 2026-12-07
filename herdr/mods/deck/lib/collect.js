@@ -18,6 +18,24 @@ f= name=
 envof() {
   { if [ -r "/proc/$1/environ" ]; then tr '\0' '\n' < "/proc/$1/environ"; else ps -wwE -p "$1" -o command= 2>/dev/null | tr ' ' '\n'; fi; } | grep "^$2=" | head -n 1 | sed "s/^$2=//"
 }
+findfd() {
+  fq=$1 fp=$2 fl=$3 fi=0 fv=
+  while [ -n "$fq" ] && [ -z "$fv" ] && [ "$fi" -lt 4 ]; do
+    fn=
+    for p in $fq; do
+      if [ -d "/proc/$p/fd" ]; then
+        fv=$(ls -l "/proc/$p/fd" 2>/dev/null | sed -n "$fp" | head -n 1)
+      else
+        fv=$(lsof -n -P -Fn -p "$p" 2>/dev/null | sed -n "$fl" | head -n 1)
+      fi
+      if [ -n "$fv" ]; then printf %s "$fv"; return 0; fi
+      fn="$fn $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
+    done
+    fq=$(printf %s "$fn" | tr -s ' ')
+    [ "$fq" = " " ] && fq=
+    fi=$((fi+1))
+  done
+}
 if [ "$kind" = claude ]; then
   cfg= cpid=
   q=$pid i=0
@@ -66,23 +84,9 @@ if [ "$kind" = claude ]; then
   fi
 elif [ "$kind" = antigravity ]; then
   ag="$HOME/.gemini/antigravity-cli"
-  cid= by_pid=
-  q=$pid i=0
-  while [ -n "$q" ] && [ -z "$cid" ] && [ "$i" -lt 4 ]; do
-    next=
-    for p in $q; do
-      if [ -d "/proc/$p/fd" ]; then
-        cid=$(ls -l "/proc/$p/fd" 2>/dev/null | sed -n 's|.*/presence/\([^/ ]*\)\.lock$|\1|p' | head -n 1)
-      else
-        cid=$(lsof -n -P -Fn -p "$p" 2>/dev/null | sed -n 's|^n.*/presence/\([^/]*\)\.lock$|\1|p' | head -n 1)
-      fi
-      if [ -n "$cid" ]; then by_pid=1; break; fi
-      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
-    done
-    q=$(printf %s "$next" | tr -s ' ')
-    [ "$q" = " " ] && q=
-    i=$((i+1))
-  done
+  cid=$(findfd "$pid" 's|.*/presence/\([^/ ]*\)\.lock$|\1|p' 's|^n.*/presence/\([^/]*\)\.lock$|\1|p')
+  by_pid=
+  [ -n "$cid" ] && by_pid=1
   if [ -z "$cid" ] && [ -f "$ag/cache/last_conversations.json" ]; then
     cid=$(awk -v c="$cwd" '{
       s = $0; k = "\"" c "\""
@@ -124,9 +128,13 @@ elif [ "$kind" = antigravity ]; then
     fi
   fi
 else
-  f=$(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 80 | while IFS= read -r g; do
-    head -c 20000 "$g" | head -n 1 | grep -qF "\"cwd\":\"$cwd\"" && { printf %s "$g"; break; }
-  done)
+  cand=$(findfd "$pid" 's|.* -> \(.*/\.codex/sessions/.*/rollout-[^ ]*\.jsonl\)$|\1|p' 's|^n\(.*/\.codex/sessions/.*/rollout-.*\.jsonl\)$|\1|p')
+  [ -n "$cand" ] && [ -f "$cand" ] && f=$cand
+  if [ -z "$f" ]; then
+    f=$(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 80 | while IFS= read -r g; do
+      head -c 20000 "$g" | head -n 1 | grep -qF "\"cwd\":\"$cwd\"" && { printf %s "$g"; break; }
+    done)
+  fi
 fi
 [ -n "$f" ] || exit 0
 size=$(wc -c < "$f" | tr -d ' ')
@@ -257,3 +265,26 @@ export function parseAccountOutput(out) {
   }
   return { claude, codex, antigravity }
 }
+
+/**
+ * Compact live Workspace Snapshot for handoff: status, diff stat and last 3 commits.
+ * Takes no optional locks, so it never collides with the agent's own git commands.
+ * args: cwd. Prints nothing when cwd is missing or not inside a Git repository.
+ */
+export const GIT_SNAPSHOT_SH = String.raw`cd "$1" 2>/dev/null || exit 0
+export GIT_OPTIONAL_LOCKS=0
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+{
+  st=$(git -c core.quotepath=false status --short 2>/dev/null | head -n 40)
+  df=$(git -c core.quotepath=false diff HEAD --stat 2>/dev/null || git -c core.quotepath=false diff --stat 2>/dev/null)
+  df=$(printf '%s\n' "$df" | head -n 30)
+  lg=$(git log --oneline -n 3 2>/dev/null)
+  if [ -n "$st" ]; then
+    printf 'Status:\n%s\n' "$st"
+  else
+    printf 'Status: clean\n'
+  fi
+  [ -n "$df" ] && printf '\nDiff stat:\n%s\n' "$df"
+  [ -n "$lg" ] && printf '\nRecent commits:\n%s\n' "$lg"
+} | head -c 4096
+exit 0`

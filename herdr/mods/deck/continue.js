@@ -1,36 +1,59 @@
 // "Continue in another agent": start a new agent in this agent's folder, in a tab beside it, with
-// its conversation (read from the session log, newest first within a budget) as context.
+// purified conversation items, a live Workspace Snapshot, and a line-indexed Handoff Archive.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeTextFile } from 'herdr'
 import { MONO, label, mono, note, seg, tile, programForAgent, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
 import { enabledMenuAgents } from './lib/entries.js'
+import { GIT_SNAPSHOT_SH } from './lib/collect.js'
 import {
-  BUDGET, SPILL_BYTES, claudeItems, codexItems, antigravityItems, terminalFallbackItems,
-  parseAntigravityModels, pickRecent, handoffText, handoffSpillText, utf8Bytes, agentLaunch, modelChoices, est,
+  BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH,
+  parseSessionLog, terminalFallbackItems, parseAntigravityModels,
+  visibleHandoffItems, selectHandoffItems, buildHandoffPacket,
+  agentLaunch, modelChoices, est,
 } from './lib/handoff.js'
 import { kfmt } from './lib/format.js'
 
 const SHOWN = 40
 const LOG_TAIL = 3_000_000
+const LOG_HEAD = 131_072
 const CHUNK_CHARS = 16_000
+const ARCHIVE_TTL_HOURS = 72
 export const HANDOFFS = 'deck.handoffs'
 
-const kindLabel = (k) => ({ you: tr('You'), agent: tr('Agent'), edit: tr('Edit'), command: tr('Command'), waiting: tr('Waiting'), screen: tr('Screen') })[k] ?? k
-const busy = (a) => a.status === 'working' || a.status === 'blocked'
+const kindLabel = (k) => ({
+  you: tr('You'),
+  agent: tr('Agent'),
+  edit: tr('Edit'),
+  command: tr('Command'),
+  plan: tr('Plan'),
+  error: tr('Error'),
+  summary: tr('Summary'),
+  prior_handoff: tr('Prior'),
+  waiting: tr('Waiting'),
+  screen: tr('Screen'),
+})[k] ?? k
 
-async function writeHandoffFile(text, machine) {
-  const file = `/tmp/herdr-handoff-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`
+const busy = (a) => a.status === 'working' || a.status === 'blocked'
+const makeHandoffId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+async function writeArchiveFile(file, text, machine) {
+  const prep = await exec('sh', ['-c', PRUNE_ARCHIVE_SH, 'deck', HANDOFF_ARCHIVE_DIR, String(ARCHIVE_TTL_HOURS)], { on: machine, timeout: 10_000 })
+  if (prep.code !== 0) throw new Error(prep.stderr.trim() || 'archive dir init failed')
   if (!machine) {
     await writeTextFile(file, text, null)
     return file
   }
   const init = await exec('sh', ['-c', ': > "$1"', 'deck', file], { on: machine, timeout: 10_000 })
   if (init.code !== 0) throw new Error(init.stderr.trim() || 'init failed')
-  for (let i = 0; i < text.length; i += CHUNK_CHARS) {
-    const r = await exec('sh', ['-c', 'printf "%s" "$2" >> "$1"', 'deck', file, text.slice(i, i + CHUNK_CHARS)], { on: machine, timeout: 10_000 })
+  for (let i = 0; i < text.length;) {
+    // Never end a piece between the two halves of a surrogate pair (an emoji), or both halves break.
+    let end = Math.min(i + CHUNK_CHARS, text.length)
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--
+    const r = await exec('sh', ['-c', 'printf "%s" "$2" >> "$1"', 'deck', file, text.slice(i, end)], { on: machine, timeout: 10_000 })
     if (r.code !== 0) throw new Error(r.stderr.trim() || 'write failed')
+    i = end
   }
   return file
 }
@@ -47,7 +70,7 @@ export class ContinueCard {
   constructor() {
     this.known = {} // machine key → installed agents (knownAgents), or 'loading'
     this.agModels = {} // machine key → { ids, labels } or 'loading'
-    this.s = null // the open setup: { address, target, model, modelOpen, items, on, message, stop, preview, loading, error, fallback }
+    this.s = null // the open setup
   }
 
   close() {
@@ -114,38 +137,61 @@ export class ContinueCard {
     const current = usageEntry(a)?.summary?.model ?? null
     const proto = target.protocol ?? target.key
     const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, target.run?.[0], cx) : { ids: [], labels: new Map() }
+    const handoffId = makeHandoffId()
     this.s = {
-      address: a.address, target,
+      address: a.address, target, handoffId, archivePath: handoffArchivePath(handoffId),
       model: proto === a.kind && current && modelChoices(proto, current, agList.ids).includes(current) ? current : '',
       modelOpen: false,
-      items: [], on: new Set(), message, stop: busy(a), preview: false, loading: true, error: null, fallback: false,
+      items: [], on: new Set(), goalId: null, pinnedGoal: false,
+      gitSnapshot: '', includeGit: true,
+      message, stop: busy(a), preview: false, loading: true, error: null, fallback: false,
     }
     const s = this.s
     const entry = usageEntry(a)
     cx.spawn(async (cx) => {
       try {
-        if (entry?.file && (a.kind === 'claude' || a.kind === 'codex' || a.kind === 'antigravity')) {
-          const r = await exec('tail', ['-c', String(LOG_TAIL), entry.file], { on: a.machine, timeout: 20_000 })
-          if (r.code !== 0) throw new Error(r.stderr.trim() || tr("Can't read its log"))
-          s.items = a.kind === 'claude' ? claudeItems(r.stdout) : a.kind === 'codex' ? codexItems(r.stdout) : antigravityItems(r.stdout)
-          const last = s.items[s.items.length - 1]
-          if (a.status === 'blocked' && last?.pending) last.kind = 'waiting'
-          // Picked from the items the list shows, so everything carried can be unticked there.
-          s.on = pickRecent(s.items.slice(-SHOWN), BUDGET)
-        } else {
+        const snapTask = a.cwd
+          ? exec('sh', ['-c', GIT_SNAPSHOT_SH, 'deck', a.cwd], { on: a.machine, timeout: 10_000 }).catch(() => null)
+          : Promise.resolve(null)
+        const logTask = (async () => {
+          if (entry?.file && (a.kind === 'claude' || a.kind === 'codex' || a.kind === 'antigravity')) {
+            const r = await exec('tail', ['-c', String(LOG_TAIL), entry.file], { on: a.machine, timeout: 20_000 })
+            if (r.code !== 0) throw new Error(r.stderr.trim() || tr("Can't read its log"))
+            let parsed = parseSessionLog(a.kind, r.stdout)
+            if (entry.size > LOG_TAIL && !parsed.hasBoundary) {
+              const h = await exec('head', ['-c', String(LOG_HEAD), entry.file], { on: a.machine, timeout: 10_000 }).catch(() => null)
+              if (h?.code === 0 && h.stdout) parsed = parseSessionLog(a.kind, r.stdout, h.stdout)
+            }
+            const items = parsed.items
+            const last = items[items.length - 1]
+            if (a.status === 'blocked' && last?.pending) last.kind = 'waiting'
+            return { items, fallback: false }
+          }
           // Fallback for agents without a readable session log: capture recent terminal screen lines.
           const r = await hc(['read', '--lines', '120', a.address]).catch(() => null)
           if (r?.code === 0 && r.stdout.trim()) {
-            s.items = terminalFallbackItems(r.stdout)
-            s.on = pickRecent(s.items, BUDGET)
-            s.fallback = s.items.length > 0
+            const items = terminalFallbackItems(r.stdout)
+            return { items, fallback: items.length > 0 }
           }
-        }
+          return { items: [], fallback: false }
+        })()
+        const [snapRes, logRes] = await Promise.all([snapTask, logTask])
+        if (this.s !== s) return
+        s.gitSnapshot = snapRes?.code === 0 ? snapRes.stdout.trim() : ''
+        s.items = logRes.items
+        s.fallback = logRes.fallback
+        const vis = visibleHandoffItems(s.items, SHOWN)
+        s.goalId = vis.goalId
+        s.pinnedGoal = vis.pinnedGoal
+        const snapTokens = s.gitSnapshot ? est(s.gitSnapshot) : 0
+        s.on = selectHandoffItems(vis.items, Math.max(2000, BUDGET - snapTokens))
       } catch (e) {
-        s.error = String(e?.message ?? e)
+        if (this.s === s) s.error = String(e?.message ?? e)
       } finally {
-        s.loading = false
-        cx.notify()
+        if (this.s === s) {
+          s.loading = false
+          cx.notify()
+        }
       }
     })
     cx.notify()
@@ -157,38 +203,38 @@ export class ContinueCard {
     cx.notify()
   }
 
-  text(a) {
-    const s = this.s
-    const picked = s.items.filter((i) => s.on.has(i.id))
-    return handoffText({
-      from: a.address, program: a.program?.name ?? a.kind ?? tr('Agent'), model: usageEntry(a)?.summary?.model ?? '',
-      folder: a.cwd ?? '', branch: a.branch, log: usageEntry(a)?.file, items: picked, earlier: s.items.length - picked.length,
+  buildPacket(a, s = this.s) {
+    return buildHandoffPacket({
+      from: a.address,
+      program: a.program?.name ?? a.kind ?? 'Agent',
+      model: usageEntry(a)?.summary?.model ?? '',
+      folder: a.cwd ?? '',
+      branch: a.branch,
+      allItems: s.items,
+      selectedIds: s.on,
+      archivePath: s.archivePath,
+      gitSnapshot: s.includeGit ? s.gitSnapshot : '',
       message: s.message.value().trim(),
-    }, tr)
+      log: s.fallback ? '' : (usageEntry(a)?.file ?? ''),
+    })
   }
 
   start(a, cx) {
     const s = this.s
     const message = s.message.value().trim()
     if (!message) return
-    const text = this.text(a)
+    const packet = this.buildPacket(a, s)
     const model = s.model
-    const sourceModel = usageEntry(a)?.summary?.model ?? ''
     const name = a.tab_name && !/^\d+$/.test(a.tab_name) ? `${a.tab_name} · ${s.target.name}` : s.target.name
     const n = s.on.size
     const stop = s.stop && busy(a)
     const target = s.target
     this.reset()
     cx.spawn(async (cx) => {
-      let launchText = text
-      if (utf8Bytes(text) > SPILL_BYTES) {
-        const file = await writeHandoffFile(text, a.machine).catch(() => null)
-        if (file) {
-          launchText = handoffSpillText(file, {
-            from: a.address, program: a.program?.name ?? a.kind ?? tr('Agent'), model: sourceModel,
-            folder: a.cwd ?? '', branch: a.branch, message,
-          }, tr)
-        }
+      let launchText = packet.launchText
+      if (packet.needsArchive) {
+        const written = await writeArchiveFile(packet.archivePath, packet.archiveText, a.machine).catch(() => null)
+        if (!written) launchText = packet.fallbackText
       }
       const launch = agentLaunch(target.run, target.protocol ?? target.key, model, launchText)
       // `herdr-app do` answers with the new terminal, so the two agents can link to each other.
@@ -248,15 +294,22 @@ export class ContinueCard {
 
   setup(t, a, s, cx) {
     const picked = s.items.filter((i) => s.on.has(i.id))
-    const tokens = picked.reduce((n, i) => n + i.tokens, 0) + est(s.message.value())
+    const snapTokens = s.includeGit && s.gitSnapshot ? est(s.gitSnapshot) : 0
+    const tokens = picked.reduce((n, i) => n + i.tokens, 0) + snapTokens + est(s.message.value())
     const over = tokens > BUDGET
     const sec = () => v_flex().gap(8).pt(12).border_t(1).border_color(t.border)
     const proto = s.target.protocol ?? s.target.key
     const agList = proto === 'antigravity' ? this.agModelsOn(a.machine, s.target.run?.[0], cx) : { ids: [], labels: new Map() }
     const models = modelChoices(proto, s.model || null, agList.ids)
     const modelLabel = (m) => (!m ? tr('default') : (agList.labels.get(m) ?? m))
-    const shown = s.items.slice(-SHOWN).reverse()
+    const vis = visibleHandoffItems(s.items, SHOWN)
+    const shown = vis.pinnedGoal ? [vis.items[0], ...vis.items.slice(1).reverse()] : vis.items.slice().reverse()
     const active = busy(a)
+    const kindColor = (i) =>
+      i.kind === 'you' ? t.done
+        : i.kind === 'waiting' || i.kind === 'error' || i.failed ? t.blocked
+          : i.kind === 'plan' || i.kind === 'summary' ? t.accent
+            : t.muted
     return [
       sec()
         .child(h_flex().gap(7).items_center().font_family(MONO).text_size(11.5).text_color(t.fg2)
@@ -291,18 +344,28 @@ export class ContinueCard {
         .when(s.fallback, (el) => el.child(this.warn(t, tr('No readable session log for {program}; using recent terminal output as context.', { program: a.program?.name ?? tr('this agent') }))))
         .when(s.loading, (el) => el.child(mono(t, tr('Reading the session log…'), 11)))
         .when(Boolean(s.error), (el) => el.child(mono(t, s.error, 11, t.del)))
+        .when(Boolean(s.gitSnapshot), (el) => el.child(h_flex().id('hand-git-snap').h(26).px(6).gap(8).items_center().rounded(5).cursor_pointer().hover((st) => st.bg(t.hover))
+          .tooltip(s.gitSnapshot)
+          .on_click((_e, cx) => { s.includeGit = !s.includeGit; cx.notify() })
+          .child(checkbox(t, s.includeGit))
+          .child(div().w(62).flex_none().font_family(MONO).text_size(10).font_medium().text_color(t.accent).opacity(s.includeGit ? 1 : 0.5).child(tr('Git').toUpperCase()))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(s.includeGit ? t.fg2 : t.dim).when(!s.includeGit, (el) => el.line_through())
+            .child(tr('Workspace Git snapshot (status, diff stat, commits)')))
+          .child(mono(t, kfmt(est(s.gitSnapshot)), 10.5))))
         .child(v_flex().id('hand-items').max_h(232).overflow_y_scrollbar().gap(1)
           .children(shown.map((i) => {
             const on = s.on.has(i.id)
+            const isGoal = i.id === vis.goalId && vis.pinnedGoal
+            const tip = i.output ? `${i.text}\n\n${i.output.slice(0, 400)}` : i.text
             return h_flex().id(`hand-i-${i.id}`).h(26).px(6).gap(8).items_center().rounded(5).cursor_pointer().hover((st) => st.bg(t.hover))
-              .tooltip(i.text).on_click((_e, cx) => this.toggle(i.id, cx))
+              .tooltip(tip).on_click((_e, cx) => this.toggle(i.id, cx))
               .child(checkbox(t, on))
               .child(div().w(62).flex_none().font_family(MONO).text_size(10).font_medium()
-                .text_color(i.kind === 'you' ? t.done : i.kind === 'waiting' ? t.blocked : t.muted).opacity(on ? 1 : 0.5).child(kindLabel(i.kind).toUpperCase()))
+                .text_color(kindColor(i)).opacity(on ? 1 : 0.5).child((isGoal ? tr('Goal') : kindLabel(i.kind)).toUpperCase()))
               .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? t.fg2 : t.dim).when(!on, (el) => el.line_through()).child(i.text))
               .child(mono(t, kfmt(i.tokens), 10.5))
           })))
-        .when(s.items.length > picked.length, (el) => el.child(note(t, tr('{n} earlier items stay in the log. The handoff says where, so {program} can read one when it needs it.', { n: s.items.length - picked.length, program: s.target.name })))),
+        .when(s.items.length > picked.length, (el) => el.child(note(t, tr('{n} omitted items go to the handoff archive with line numbers so {program} can read one only when needed.', { n: s.items.length - picked.length, program: s.target.name })))),
       sec()
         .child(label(t, tr('First message')))
         .child(div().rounded(7).border_1().border_color(t.line2).bg(t.canvas).px(8).py(6)
@@ -318,7 +381,7 @@ export class ContinueCard {
           .on_click((_e, cx) => { s.preview = !s.preview; cx.notify() })
           .child(s.preview ? tr('Hide what {program} receives', { program: s.target.name }) : tr('Show what {program} receives', { program: s.target.name })))
         .when(s.preview, (el) => el.child(div().id('hand-text').max_h(240).overflow_y_scrollbar().rounded(7).border_1().border_color(t.border).bg(t.canvas).p(10)
-          .font_family(MONO).text_size(11).line_height('16px').text_color(t.fg2).whitespace_normal().child(this.text(a)))),
+          .font_family(MONO).text_size(11).line_height('16px').text_color(t.fg2).whitespace_normal().child(this.buildPacket(a, s).launchText))),
       h_flex().gap(8).pt(12).justify_end().border_t(1).border_color(t.border)
         .child(this.button(t, 'hand-cancel', tr('Cancel'), false, (cx) => { this.reset(); cx.notify() }))
         .child(this.button(t, 'hand-start', tr('Start {program}', { program: s.target.name }), true, (cx) => this.start(a, cx), s.loading || !s.message.value().trim())),
