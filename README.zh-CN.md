@@ -5,10 +5,8 @@
 Deck 是 [Herdr](https://herdr.dev) 的一套三栏布局，为同时运行多个编程智能体而设计。左栏是空间和智能体，中间是当前标签页的终端，右栏是 文件 / Git / 智能体 面板。
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="Deck 功能演示：按状态分组的智能体、智能体看板、Claude Code 的对话交给 Codex 接着做、在远程机器上运行的浏览器、Git 历史与主题色" width="100%">
+  <img src="docs/media/demo.gif" alt="Deck：按状态分组的智能体、智能体看板、Claude Code 的对话交给 Codex 接着做、在远程机器上运行的浏览器、Git 历史与主题色" width="100%">
 </p>
-
-演示录自 Deck 的交互式设计原型，使用示例数据。另有[高清 MP4](docs/media/demo.mp4)（12 MB）。
 
 ## 亮点
 

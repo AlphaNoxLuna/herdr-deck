@@ -8,8 +8,6 @@ A three-column layout for the [Herdr](https://herdr.dev) app, built for running 
   <img src="docs/media/demo.gif" alt="A tour of Deck: agents by status, the agent board, a Claude Code conversation continued in Codex, a browser running on a remote machine, Git history and accent colors" width="100%">
 </p>
 
-The demo is recorded from Deck's interactive design prototype with sample data. A [full-resolution MP4](docs/media/demo.mp4) (12 MB) is also available.
-
 ## Highlights
 
 ### Continue an agent's work in another agent
