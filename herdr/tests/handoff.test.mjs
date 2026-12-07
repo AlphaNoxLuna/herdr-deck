@@ -279,11 +279,12 @@ test('noise purification strips CLAUDE.md, AGENTS.md, hooks, reminders and skill
         ],
       },
     },
-    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'await readFile("CLAUDE.md")' } },
-    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'e1', output: '# CLAUDE.md\nsecret rules' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'await tools.exec_command({cmd:`npm test`})' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'e1', output: [{ type: 'input_text', text: 'Script completed\nWall time 0.1 seconds\nOutput:\n' }, { type: 'input_text', text: '# CLAUDE.md\nsecret rules' }] } },
   )
   assert.deepEqual(codexItems(codexLog).map(strip), [
     { kind: 'you', text: 'Fix pagination bug' },
+    { kind: 'command', text: 'npm test' },
   ])
 
   const claudeLog = lines(
@@ -635,4 +636,25 @@ test('without an archive the fallback points at the session log; only Antigravit
   const agy = agentLaunch(['agy'], 'antigravity', '', pkt.launchText).argv.at(-1)
   assert.match(agy, /\[you\] Run \/⁠review in \/⁠workspace/)
   assert.match(agy, /User message:\n\/compact then go$/)
+})
+
+test('Codex code mode: an exec script shows the shell commands it runs, and its output', () => {
+  const out = (head, body) => [{ type: 'input_text', text: `${head}\nWall time 0.1 seconds\nOutput:\n` }, { type: 'input_text', text: body }]
+  const log = lines(
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'x1', input: 'await Promise.allSettled([`git status --short`,`pnpm test`].map(cmd=>tools.exec_command({cmd}))).then(r=>r.forEach(x=>text(x.value?.output)))' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'x1', output: out('Script completed', ' M a.ts\n1 passed') } },
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'x2', input: 'const r=await tools.write_stdin({session_id:1,chars:""});text(r)' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'x2', output: out('Script completed', 'still running') } },
+    { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'x3', input: 'git status' } },
+    { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'x3', output: out('Script failed', 'boom') } },
+  )
+  const items = codexItems(log)
+  assert.deepEqual(items.map(strip), [
+    { kind: 'command', text: 'git status --short\npnpm test' },
+    { kind: 'command', text: 'write_stdin' },
+    { kind: 'command', text: 'git status' },
+  ])
+  assert.equal(items[0].output, 'M a.ts\n1 passed')
+  assert.equal(items[0].pending, undefined)
+  assert.equal(items[2].output, 'boom')
 })

@@ -133,9 +133,9 @@ function purifyToolOutput(raw) {
 // exited with code N`, `Exit code: N`, then `Output:`), Antigravity (`Created At:`, `Command exited
 // with code N.`, then `Command output:`) and Claude Code errors (`Exit code N`). Only the lines at the
 // very start count, so a log that prints "Exit code: 3" further down is left alone.
-const HEAD_LINE_RE = /^(?:Chunk ID|Wall time|Process exited with code|Process running with session ID|Original token count|Total output lines|Exit code|Created At|Completed At|Command exited with code)\b[^\n]*(?:\n|$)/
+const HEAD_LINE_RE = /^(?:Chunk ID|Wall time|Process exited with code|Process running with session ID|Script (?:completed|failed|running with cell ID)|Original token count|Total output lines|Exit code|Created At|Completed At|Command exited with code)\b[^\n]*(?:\n|$)/
 const HEAD_CODE_RE = /^(?:Process exited with code|Exit code:?|Command exited with code)\s*(-?\d+)/
-const HEAD_END_RE = /^\s*(?:Command )?Output:[ \t]*\r?(?:\n|$)/i
+const HEAD_END_RE = /^\s*(?:Command )?Output:[ \t]*\r?(?:\n+|$)/i
 
 function splitCommandHead(raw) {
   let rest = raw
@@ -419,6 +419,56 @@ function parseClaude(text) {
 /** A Claude Code session log (JSONL): the main thread's prompts, replies, edits and shell commands. */
 export const claudeItems = (text) => parseClaude(text).items
 
+// Codex's code mode runs a JavaScript script that calls tools.exec_command({cmd}) (or apply_patch, MCP
+// tools, …). The handoff shows the strings the script hands to the shell: every string literal except
+// those in the arguments of another tool it calls. A script that runs no command is named by its
+// first line.
+export function scriptCommands(script) {
+  const src = String(script ?? '')
+  const tokens = []
+  for (let i = 0; i < src.length;) {
+    const c = src[i]
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1
+      tokens.push({ t: 'str', v: src.slice(i + 1, j) })
+      i = j + 1
+    } else if (/[\w$.@\/-]/.test(c)) {
+      let j = i
+      while (j < src.length && /[\w$.@\/-]/.test(src[j])) j++
+      tokens.push({ t: 'word', v: src.slice(i, j) })
+      i = j
+    } else {
+      if (!/\s/.test(c)) tokens.push({ t: 'p', v: c })
+      i++
+    }
+  }
+  // The call each string sits in, so another tool's arguments are not read as commands.
+  const open = []
+  const owner = new Map()
+  tokens.forEach((tok, i) => {
+    if (tok.t === 'p' && tok.v === '(') open.push(i)
+    else if (tok.t === 'p' && tok.v === ')') open.pop()
+    else if (tok.t === 'str' && open.length) owner.set(i, tokens[open[open.length - 1] - 1]?.v ?? '')
+  })
+  const out = []
+  const runsShell = src.includes('.exec_command')
+  tokens.forEach((tok, i) => {
+    if (tok.t !== 'str' || !runsShell) return
+    const call = owner.get(i) ?? ''
+    if (call.startsWith('tools.') && !call.endsWith('.exec_command')) return
+    const cmd = tok.v.replace(/\\(["'\\`])/g, '$1').replace(/\s+$/, '')
+    if (!cmd.trim() || cmd.includes('${') || out.includes(cmd)) return
+    out.push(cmd.length > 400 ? `${cmd.slice(0, 399)}…` : cmd)
+  })
+  if (out.length) return out.slice(0, 8).join('\n')
+  const line = src.split('\n').find((l) => l.trim()) ?? ''
+  // A short line without code shapes is a stated run; anything longer is plumbing, so name the tool.
+  if (line.length <= 120 && !/[{}()=]/.test(line)) return line
+  const tool = src.match(/tools\.(\w+)\s*\(/)
+  return tool ? tool[1] : line.length > 200 ? `${line.slice(0, 199)}…` : line.trim()
+}
+
 function shellText(args) {
   const c = args?.command ?? args?.cmd
   if (Array.isArray(c)) return c.length >= 3 && /sh$/.test(c[0]) && /^-l?c$/.test(c[1]) ? c[c.length - 1] : c.join(' ')
@@ -468,8 +518,7 @@ function parseCodex(text) {
         if (said) items.push({ id, kind: 'agent', text: said, tokens: est(said) })
       }
     } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
-      if (p.type === 'custom_tool_call' && p.name === 'exec') return
-      if (p.call_id && p.name) allToolNames.set(p.call_id, p.name)
+      if (p.call_id && p.name) allToolNames.set(p.call_id, p.name.replace(/\/exec$/, ''))
       let args = null
       if (p.type === 'function_call') {
         try {
@@ -480,7 +529,10 @@ function parseCodex(text) {
       }
       const patch = p.name === 'apply_patch' ? (p.input ?? args?.input) : null
       let item = null
-      if (patch) item = { id, kind: 'edit', text: parsePatchSummary(patch) }
+      if (p.type === 'custom_tool_call' && p.name === 'exec') {
+        const ran = scriptCommands(p.input)
+        if (ran) item = { id, kind: 'command', text: ran }
+      } else if (patch) item = { id, kind: 'edit', text: parsePatchSummary(patch) }
       else if (p.name === 'update_plan' && args?.plan) {
         const pt = formatPlanSteps(args.plan)
         if (pt) item = { id, kind: 'plan', text: pt }
