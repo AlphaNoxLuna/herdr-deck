@@ -160,3 +160,32 @@ export function withLayoutAccent(tree, id, light = false) {
   else delete next.colors
   return next
 }
+
+/** Reads Herdr's settings.json `appearance` ("light" | "dark" | "system"); returns null if the file is malformed. */
+export function parseAppearanceJson(raw) {
+  if (!raw) return 'system'
+  try {
+    const obj = JSON.parse(raw)
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+    return obj.appearance === 'light' || obj.appearance === 'dark' ? obj.appearance : 'system'
+  } catch {
+    return null
+  }
+}
+
+/** Updates `appearance` in a settings.json string ("system" removes the key); returns null if `raw` is malformed. */
+export function patchAppearanceJson(raw, mode) {
+  let obj = {}
+  if (raw) {
+    try {
+      obj = JSON.parse(raw)
+    } catch {
+      return null
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+  }
+  const next = { ...obj }
+  if (mode === 'light' || mode === 'dark') next.appearance = mode
+  else delete next.appearance
+  return JSON.stringify(next, null, 2) + '\n'
+}

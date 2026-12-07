@@ -942,7 +942,7 @@ export class BrowserTab {
 
   renderImeBar(t) {
     if (!this.imeOpen) return null
-    return h_flex().h(36).flex_none().px(8).gap(6).items_center().bg(t.light ? t.chrome : t.panel2).border_b(1).border_color(t.border)
+    return h_flex().h(36).flex_none().px(8).gap(6).items_center().bg(t.subtle).border_b(1).border_color(t.border)
       .child(mono(t, 'IME', 10.5, t.accent))
       .child(div().flex_1().min_w(0).h(26).px(8).flex().items_center().rounded(5).border_1().border_color(t.line2).bg(t.surface)
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())

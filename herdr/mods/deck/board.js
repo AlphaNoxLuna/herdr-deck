@@ -30,7 +30,7 @@ export class Board {
     const stripe = color + (a.status === 'idle' ? '99' : 'e6')
     return div().id(`board-card-${a.address}`).w_full().flex_none().rounded(8).overflow_hidden()
       .bg(bg).border_1().border_color(border).cursor_pointer()
-      .hover((s) => s.border_color(color).bg(t.light ? t.surface : t.raised))
+      .hover((s) => s.border_color(color).bg(t.elevated))
       .tooltip(`${a.title || title}\n${a.space_name || ''}${a.tab_name ? ` / ${a.tab_name}` : ''} · ${a.address}`)
       .on_click(() => pickAgent(a))
       .child(v_flex().w_full().min_w(0).rounded(7).border_l(3).border_color(stripe)

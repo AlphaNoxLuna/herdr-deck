@@ -74,6 +74,12 @@ export function selectTab(id) {
   run('tab.select', { id })
 }
 
+/** Whether the shown layout's colors or focus border need syncing to the active accent and appearance. */
+export function needsLayoutAccentSync(id = shared(ACCENT_KEY)) {
+  const tree = layout()
+  return Boolean(tree) && !layoutMatchesAccent(tree, id, isLightTheme(theme(), settings()))
+}
+
 /** Syncs layout colors (accent, cursor, selection) and pane focus border to the active accent and appearance when out of sync. */
 export function syncLayoutAccent(id = shared(ACCENT_KEY)) {
   const tree = layout()

@@ -324,7 +324,7 @@ export class ContinueCard {
             .on_click((_e, cx) => { s.modelOpen = !s.modelOpen; cx.notify() })
             .child(div().flex_1().min_w(0).truncate().child(modelLabel(s.model)))
             .child(icon(s.modelOpen ? 'chevron-down' : 'chevron', 10).text_color(t.dim)))))
-        .when(s.modelOpen && models.length > 4, (el) => el.child(v_flex().id('hand-model-list').max_h(176).overflow_y_scrollbar().rounded(7).border_1().border_color(t.line2).bg(t.canvas).p(4).gap(1)
+        .when(s.modelOpen && models.length > 4, (el) => el.child(v_flex().id('hand-model-list').max_h(176).overflow_y_scrollbar().rounded(7).border_1().border_color(t.line2).bg(t.well).p(4).gap(1)
           .children(models.map((m) => {
             const on = m === s.model
             return h_flex().id(`hand-m-${m || 'default'}`).h(24).px(8).gap(8).items_center().rounded(5).cursor_pointer()
@@ -368,7 +368,7 @@ export class ContinueCard {
         .when(s.items.length > picked.length, (el) => el.child(note(t, tr('{n} omitted items go to the handoff archive with line numbers so {program} can read one only when needed.', { n: s.items.length - picked.length, program: s.target.name })))),
       sec()
         .child(label(t, tr('First message')))
-        .child(div().rounded(7).border_1().border_color(t.line2).bg(t.canvas).px(8).py(6)
+        .child(div().rounded(7).border_1().border_color(t.line2).bg(t.well).px(8).py(6)
           .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
           .child(Textarea.new(s.message.state()).w_full().text_size(12.5).text_color(t.foreground)))
         .when(active, (el) => el.child(h_flex().id('hand-stop').gap(8).items_start().cursor_pointer()
@@ -380,7 +380,7 @@ export class ContinueCard {
         .child(div().id('hand-preview').font_family(MONO).text_size(11).text_color(t.muted).cursor_pointer().hover((st) => st.text_color(t.foreground))
           .on_click((_e, cx) => { s.preview = !s.preview; cx.notify() })
           .child(s.preview ? tr('Hide what {program} receives', { program: s.target.name }) : tr('Show what {program} receives', { program: s.target.name })))
-        .when(s.preview, (el) => el.child(div().id('hand-text').max_h(240).overflow_y_scrollbar().rounded(7).border_1().border_color(t.border).bg(t.canvas).p(10)
+        .when(s.preview, (el) => el.child(div().id('hand-text').max_h(240).overflow_y_scrollbar().rounded(7).border_1().border_color(t.border).bg(t.well).p(10)
           .font_family(MONO).text_size(11).line_height('16px').text_color(t.fg2).whitespace_normal().child(this.buildPacket(a, s).launchText))),
       h_flex().gap(8).pt(12).justify_end().border_t(1).border_color(t.border)
         .child(this.button(t, 'hand-cancel', tr('Cancel'), false, (cx) => { this.reset(); cx.notify() }))

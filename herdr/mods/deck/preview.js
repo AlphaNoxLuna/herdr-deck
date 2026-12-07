@@ -12,6 +12,8 @@ const MAX_TEXT = 400_000
 // Travels back as base64 in one argument: keep it well under ARG_MAX (1 MiB on macOS).
 const MAX_REMOTE_IMAGE = 384 * 1024
 
+const themeKey = (t) => `${t.background}:${t.accent}`
+
 function syntax(t) {
   return {
     keyword: t.ansi5, string: t.ansi10, comment: t.dim, function: t.ansi4, type: t.ansi11, number: t.ansi3,
@@ -95,7 +97,7 @@ export class Preview {
 
   makeCode(t) {
     const lang = this.kind === 'markdown' ? 'markdown' : this.kind === 'svg' ? 'xml' : langOf(this.path)
-    this.codeThemeKey = `${t.background}:${t.accent}`
+    this.codeThemeKey = themeKey(t)
     this.code = EditorState.new({ language: lang, readonly: true, value: this.text, soft_wrap: this.wrap, font_family: settings().font_family, syntax: syntax(t) })
   }
 
@@ -107,8 +109,7 @@ export class Preview {
   /** Rebuilds the readonly EditorState outside render() when dark/light theme or accent changes. */
   syncCode(cx, t) {
     if (checking() || !this.code || this.text === null || this.remakingCode) return
-    const key = `${t.background}:${t.accent}`
-    if (this.codeThemeKey === key) return
+    if (this.codeThemeKey === themeKey(t)) return
     this.remakingCode = true
     const path = this.path
     cx.spawn(async (cx) => {
@@ -167,7 +168,7 @@ export class Preview {
     }
     if (this.kind === 'html' && rendered) {
       return v_flex().size_full()
-        .child(h_flex().px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.light ? t.chrome : t.panel2)
+        .child(h_flex().px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.subtle)
           .child(mono(t, tr('Rendered without CSS or scripts'), 11))
           .child(div().flex_1())
           .when(!this.on, (el) => el.child(div().id('pv-browser').px(8).py(3).rounded(5).border_1().border_color(t.line2)

@@ -92,15 +92,27 @@ export function palette() {
   const raw = theme()
   const light = isLightTheme(raw, settings())
   const t = applyAccent(raw, shared(ACCENT_KEY), light)
+  const panel2 = light ? t.surface : mix(t.surface, t.raised, 0.4)
+  const line2 = t.input ?? t.border
   return {
     ...t,
     light,
-    fg2: t.ansi7 ?? t.muted,
-    panel2: light ? t.surface : mix(t.surface, t.raised, 0.4),
-    line2: t.input ?? t.border,
+    fg2: light ? mix(t.foreground, t.muted, 0.38) : (t.ansi7 ?? t.muted),
+    panel2,
+    subtle: light ? t.chrome : panel2,
+    inset: light ? t.chrome : t.surface,
+    well: light ? t.chrome : t.canvas,
+    elevated: light ? t.surface : t.raised,
+    sidebar: light ? mix(t.canvas, t.chrome, 0.5) : panel2,
+    sheet: light ? t.chrome : t.popover,
+    line2,
     add: t.ansi2,
     del: t.ansi1,
     warn: t.ansi3,
+    markBg: light ? t.surface : mix(t.canvas, t.surface, 0.2),
+    markCellBg: light ? mix(t.canvas, t.chrome, 0.5) : mix(t.surface, t.raised, 0.55),
+    markCellBorder: light ? line2 : mix(line2, t.muted, 0.35),
+    markPrompt: light ? t.surface : t.canvas,
   }
 }
 
@@ -183,6 +195,12 @@ export function blockedNote(t, text, { size = 11, px = 6 } = {}) {
     .font_family(MONO).text_size(size).text_color(t.blocked).truncate().child(text)
 }
 
+function tileBox(t, size, radius, bg, tip) {
+  return h_flex().size(size).flex_none().items_center().justify_center().rounded(radius).bg(bg).overflow_hidden()
+    .when(t.light, (el) => el.border_1().border_color(t.foreground + '1f'))
+    .when(Boolean(tip), (el) => el.tooltip(tip))
+}
+
 /** Renders a custom AgentIconSpec ({ kind: 'preset' | 'text' | 'image', color, ... }) inside a rounded tile. */
 export function iconSpecTile(t, spec, size = 18, tip = '') {
   const bg = spec?.color ?? t.raised
@@ -199,10 +217,7 @@ export function iconSpecTile(t, spec, size = 18, tip = '') {
     const preset = spec?.preset || 'terminal'
     glyph = svg(`mods/deck/icons/agent-${preset}.svg`).size(Math.round(size * 0.66)).flex_none().text_color(fg)
   }
-  return h_flex().size(size).flex_none().items_center().justify_center().rounded(radius).bg(bg).overflow_hidden()
-    .when(t.light, (el) => el.border_1().border_color(t.foreground + '1f'))
-    .when(Boolean(tip), (el) => el.tooltip(tip))
-    .child(glyph)
+  return tileBox(t, size, radius, bg, tip).child(glyph)
 }
 
 /** The program's tile (custom iconSpec when set, else programs.json glyph on top). */
@@ -212,9 +227,7 @@ export function tile(t, program, size = 18) {
   const glyph = program?.icon
     ? program.tint ? svg(program.icon).size(size * 0.66).text_color(program.color ?? t.foreground) : image(program.icon).size(size * 0.66)
     : div().font_family(MONO).text_size(size * 0.56).font_bold().text_color(program?.color ?? t.accent).child(program?.shell ? '$' : (program?.name ?? '?')[0])
-  return h_flex().size(size).flex_none().items_center().justify_center().rounded(size * 0.28).bg(bg)
-    .when(t.light, (el) => el.border_1().border_color(t.foreground + '1f'))
-    .when(Boolean(program?.name), (el) => el.tooltip(program.name)).child(glyph)
+  return tileBox(t, size, size * 0.28, bg, program?.name).child(glyph)
 }
 
 /** Machine identity: a colored square and its name. */

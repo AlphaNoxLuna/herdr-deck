@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ACCENTS, ACCENT_KEY, DEFAULT_ACCENT, getAccent, accentTone, accentLabel, isLightTheme, applyAccent, layoutMatchesAccent, withLayoutAccent } from '../mods/deck/lib/theme.js'
+import { ACCENTS, ACCENT_KEY, DEFAULT_ACCENT, getAccent, accentTone, accentLabel, isLightTheme, applyAccent, layoutMatchesAccent, withLayoutAccent, parseAppearanceJson, patchAppearanceJson } from '../mods/deck/lib/theme.js'
 
 test('default accent is lime and unknown or empty ids fall back to it', () => {
   assert.equal(DEFAULT_ACCENT, 'lime')
@@ -188,5 +188,34 @@ test('shipped deck.json layout pairs dark deck and light deck-light themes with 
   assert.equal(isLightTheme(dark), false)
   assert.equal(isLightTheme(light), true)
   assert.equal(light.ansi.length, 16)
+  // Light terminal ANSI keeps black dark (readable on light bg) and bright white light (readable on colored bg).
+  assert.equal(isLightTheme({ background: light.ansi[0] }), false)
+  assert.equal(isLightTheme({ background: light.ansi[7] }), true)
+  assert.equal(isLightTheme({ background: light.ansi[15] }), true)
   assert.deepEqual(Object.keys(light.colors).sort(), Object.keys(dark.colors).sort())
+})
+
+test('parseAppearanceJson and patchAppearanceJson read and update Herdr settings.json appearance safely', () => {
+  assert.equal(parseAppearanceJson(null), 'system')
+  assert.equal(parseAppearanceJson('{}'), 'system')
+  assert.equal(parseAppearanceJson('{"appearance":"light"}'), 'light')
+  assert.equal(parseAppearanceJson('{"appearance":"dark"}'), 'dark')
+  assert.equal(parseAppearanceJson('{"appearance":"bogus"}'), 'system')
+  assert.equal(parseAppearanceJson('{bad json'), null)
+
+  const toLight = patchAppearanceJson('{"zoom":1}\n', 'light')
+  assert.deepEqual(JSON.parse(toLight), { zoom: 1, appearance: 'light' })
+
+  const toDark = patchAppearanceJson(toLight, 'dark')
+  assert.deepEqual(JSON.parse(toDark), { zoom: 1, appearance: 'dark' })
+
+  const toSystem = patchAppearanceJson(toDark, 'system')
+  assert.deepEqual(JSON.parse(toSystem), { zoom: 1 })
+
+  const created = patchAppearanceJson(null, 'light')
+  assert.deepEqual(JSON.parse(created), { appearance: 'light' })
+
+  // Malformed or non-object settings.json is never overwritten.
+  assert.equal(patchAppearanceJson('{broken', 'light'), null)
+  assert.equal(patchAppearanceJson('[]', 'light'), null)
 })

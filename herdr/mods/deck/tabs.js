@@ -1,10 +1,9 @@
 // The center strip: the space's tabs, a new tab, and show buttons for a hidden side column.
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window, layout } from 'herdr'
+import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
-import { boardActive, boardOpen, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
-import { ACCENT_KEY, layoutMatchesAccent } from './lib/theme.js'
+import { boardActive, boardOpen, needsLayoutAccentSync, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
 import { newMenuSpec } from './newmenu.js'
 import { BROWSER_TABS, browserTabKey, openBrowserTab } from './browser.js'
 
@@ -81,7 +80,7 @@ export class Tabs {
 
   render(cx) {
     const t = palette()
-    if (!checking() && !layoutMatchesAccent(layout(), shared(ACCENT_KEY), t.light)) {
+    if (!checking() && needsLayoutAccentSync()) {
       this.scheduleSyncAccent(cx)
     }
     const space = spaces().find((s) => s.active)

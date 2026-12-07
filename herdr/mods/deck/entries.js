@@ -314,7 +314,7 @@ export class AgentEntriesSection {
 
   badge(t, text, tone = 'dim') {
     const fg = tone === 'accent' ? t.accent : tone === 'ok' ? t.add : t.muted
-    const bg = tone === 'accent' ? t.accent + '22' : tone === 'ok' ? t.add + '1c' : t.surface
+    const bg = tone === 'accent' ? t.accent + '22' : tone === 'ok' ? t.add + '1c' : t.inset
     const bd = tone === 'accent' ? t.accent + '52' : tone === 'ok' ? t.add + '40' : t.line2
     return h_flex().h(17).px(6).flex_none().items_center().rounded(4).border_1().border_color(bd).bg(bg)
       .font_family(MONO).text_size(10).font_medium().text_color(fg).child(text)
@@ -331,7 +331,7 @@ export class AgentEntriesSection {
   }
 
   inputBox(t, field, { prefix = '', monoFont = false, width = 0 } = {}) {
-    const box = h_flex().h(30).px(8).gap(6).items_center().rounded(7).border_1().border_color(t.line2).bg(t.canvas)
+    const box = h_flex().h(30).px(8).gap(6).items_center().rounded(7).border_1().border_color(t.line2).bg(t.well)
     if (width) box.w(width).flex_none()
     else box.flex_1().min_w(0)
     return box
@@ -374,9 +374,9 @@ export class AgentEntriesSection {
     const otherMachines = machineList().filter((m) => m !== this.machine)
     const machineLabel = this.machine ?? tr('This computer')
 
-    return v_flex().p(14).gap(12).border_t(1).border_color(t.border).bg(t.surface)
+    return v_flex().p(14).gap(12).border_t(1).border_color(t.border).bg(t.inset)
       // Live + Menu preview
-      .child(h_flex().px(10).py(7).gap(10).items_center().rounded(8).border_1().border_color(t.line2).bg(t.canvas)
+      .child(h_flex().px(10).py(7).gap(10).items_center().rounded(8).border_1().border_color(t.line2).bg(t.well)
         .child(div().flex_none().font_family(MONO).text_size(10).font_medium().text_color(t.dim).child(tr('+ MENU PREVIEW').toUpperCase()))
         .child(h_flex().flex_1().min_w(0).px(8).py(4).gap(8).items_center().rounded(6).border_1().border_color(t.border).bg(t.panel2)
           .child(previewTile)
@@ -417,7 +417,7 @@ export class AgentEntriesSection {
             { value: 'antigravity', label: 'Antigravity' },
           ], ed.protocol, (v, cx) => { ed.protocol = v; cx.notify() }, { h: 24, size: 10.5 }))
           .child(mono(t, tr('Determines session log parsing and handoff flags.'), 10.5)))))
-      .when(isBuiltin, (el) => el.child(div().px(9).py(6).rounded(6).border_1().border_color(t.border).bg(t.canvas)
+      .when(isBuiltin, (el) => el.child(div().px(9).py(6).rounded(6).border_1().border_color(t.border).bg(t.well)
         .font_family(MONO).text_size(10.5).text_color(t.muted)
         .child(tr('Keeps {name} session logs, context meter and handoff support.', { name: ed.entry.defaultName }))))
       // Icon & Badge customizer
@@ -425,7 +425,7 @@ export class AgentEntriesSection {
         .child(h_flex().items_center().justify_between().gap(8)
           .child(label(t, tr('Icon & badge')))
           .child(seg(t, 'ae-imode', iconModes, ed.iconMode, (v, cx) => { ed.iconMode = v; cx.notify() }, { h: 22, size: 10 })))
-        .when(ed.iconMode !== 'default', (el) => el.child(v_flex().p(10).gap(10).rounded(8).border_1().border_color(t.border).bg(t.canvas)
+        .when(ed.iconMode !== 'default', (el) => el.child(v_flex().p(10).gap(10).rounded(8).border_1().border_color(t.border).bg(t.well)
           // Symbol grid (2 rows of 8)
           .when(ed.iconMode === 'preset', (box) => box
             .child(v_flex().gap(5)
@@ -560,7 +560,7 @@ export class AgentEntriesSection {
           .when(!isBuiltin && !isEditing, (el) => el.child(iconButton(t, `ae-del-${entry.id}`, 'trash', tr('Delete'),
             (_e, cx) => this.removeCustom(entry, cx), { size: 22, glyph: 12 })))
           .child(h_flex().id(`ae-ed-${entry.id}`).h(24).px(8).gap(5).items_center().rounded(6).border_1()
-            .border_color(isEditing ? t.accent : t.line2).bg(isEditing ? t.accent + '22' : t.surface)
+            .border_color(isEditing ? t.accent : t.line2).bg(isEditing ? t.accent + '22' : t.inset)
             .font_family(MONO).text_size(11).font_medium().text_color(isEditing ? t.accent : t.muted).cursor_pointer()
             .when(!isEditing, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
             .on_click((_e, cx) => this.openEditor(mode, entry, cx))
@@ -617,7 +617,7 @@ export class AgentEntriesSection {
             .when(info.customized, (el) => el.child(div().size(6).rounded_full().bg(t.accent)))
         })))
       // Machine metadata & Re-detect
-      .child(h_flex().px(10).py(6).mb(14).gap(10).items_center().justify_between().rounded(8).border_1().border_color(t.border).bg(t.canvas)
+      .child(h_flex().px(10).py(6).mb(14).gap(10).items_center().justify_between().rounded(8).border_1().border_color(t.border).bg(t.well)
         .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.muted)
           .child(this.machine
             ? (online ? `${this.machine} · ssh` : `${this.machine} · ${tr('offline')} (${tr('cached')})`)
