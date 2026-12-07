@@ -6,6 +6,7 @@
  *   A ts model usage   one per assistant message (repeated lines of a message count once)
  *   T name file_path   one per tool call
  *   U ts text          one per typed prompt (string content, not tool results)
+ *   $ usd              totalCostUSD from each cost-state record
  */
 export const CLAUDE_AWK = String.raw`{
   line = $0
@@ -51,6 +52,14 @@ export const CLAUDE_AWK = String.raw`{
       fp = ""
       if (match(seg, /"file_path":"[^"]*"/)) fp = substr(seg, RSTART + 13, RLENGTH - 14)
       if (name != "") print "T\t" name "\t" fp
+    }
+    next
+  }
+  if (match(line, /"type"[[:space:]]*:[[:space:]]*"cost-state"/)) {
+    if (match(line, /"totalCostUSD"[[:space:]]*:[[:space:]]*[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/)) {
+      s = substr(line, RSTART, RLENGTH)
+      sub(/^"totalCostUSD"[[:space:]]*:[[:space:]]*/, "", s)
+      print "$\t" s
     }
     next
   }
@@ -207,6 +216,7 @@ export function parseClaudeSummary(out, now = Date.now()) {
   let requests = 0
   let context = 0
   let base = 0
+  let cost = null
   let lastAt = 0
   let firstAt = 0
   const seen = (t) => {
@@ -237,6 +247,9 @@ export function parseClaudeSummary(out, now = Date.now()) {
         const prev = files.get(b)
         if (!prev || RANK[op] > RANK[prev]) files.set(b, op)
       }
+    } else if (kind === '$') {
+      const v = Number(a)
+      if (Number.isFinite(v)) cost = v
     } else if (kind === 'U') {
       const p = prompt(b ?? '', Date.parse(a) || 0)
       seen(Date.parse(a) || 0)
@@ -249,6 +262,7 @@ export function parseClaudeSummary(out, now = Date.now()) {
     tokens,
     context,
     base,
+    cost,
     tools: countTools(tools),
     files: [...files].map(([path, op]) => ({ path, op })),
     prompts: prompts.slice(-8),
@@ -394,16 +408,16 @@ export function codexWindows(limits) {
     .map((w) => ({ label: windowLabel(w.window_minutes), pct: Math.round(w.used_percent), resetsAt: (w.resets_at ?? 0) * 1000 }))
 }
 
-/** claude-hud's heartbeat.json: the last status-line input Claude Code sent, limits included. */
-export function parseHeartbeat(text) {
+/** Claude Code statusLine JSON payload cached in <config>/deck-heartbeat.json. */
+export function parseHeartbeat(text, at = 0) {
   let d
   try {
     d = JSON.parse(text)
   } catch {
     return null
   }
-  const s = d?.stdin ?? {}
-  const rl = s.rate_limits ?? {}
+  if (!d || typeof d !== 'object') return null
+  const rl = d.rate_limits ?? {}
   const reset = (v) => (typeof v === 'number' ? (v > 1e12 ? v : v * 1000) : Date.parse(v) || 0)
   const windows = [
     ['5h session', rl.five_hour],
@@ -411,14 +425,49 @@ export function parseHeartbeat(text) {
   ]
     .filter(([, w]) => w && typeof w.used_percentage === 'number')
     .map(([label, w]) => ({ label, pct: Math.round(w.used_percentage), resetsAt: reset(w.resets_at) }))
+  const cw = d.context_window?.context_window_size
   return {
-    at: Number(d.at) || 0,
-    sessionId: s.session_id ?? null,
-    model: s.model?.id ?? null,
-    contextWindow: s.context_window?.context_window_size ?? null,
-    cost: typeof s.cost?.total_cost_usd === 'number' ? s.cost.total_cost_usd : null,
+    at: Number(d.at) || at || 0,
+    sessionId: d.session_id ?? null,
+    model: d.model?.id ?? null,
+    contextWindow: typeof cw === 'number' && cw > 0 ? cw : null,
+    cost: typeof d.cost?.total_cost_usd === 'number' ? d.cost.total_cost_usd : null,
     windows,
   }
+}
+
+/** Extracts the session id from a transcript path (`.../s1.jsonl` → `s1`). */
+export function sessionIdFromPath(file) {
+  if (!file) return null
+  const base = String(file).replace(/^.*\//, '')
+  return base.endsWith('.jsonl') ? base.slice(0, -6) || null : null
+}
+
+/** Fallback context window when neither logs, heartbeat nor model-catalog supply one. */
+export function guessContextWindow(model, kind = null) {
+  if (!model) return kind === 'antigravity' ? 1_048_576 : 200_000
+  if (/gemini-[34]|gemini-pro-orchestrator/i.test(model)) return 1_048_576
+  if (/\[1m\]|opus-[45]|sonnet-[45]|claude-(?:opus|sonnet)-5/i.test(model)) return 1_000_000
+  return kind === 'antigravity' ? 1_048_576 : 200_000
+}
+
+/** Resolves { used, window, base, compactAt } for a Claude Code agent from log, heartbeat, catalog and settings. */
+export function resolveClaudeContext({ summary, login, sessionId = null, fresh = false }) {
+  const hb = login?.heartbeat ?? null
+  const compactFor = (model, window) => {
+    const raw = (model && login?.autoCompact?.models?.[model]) ?? login?.autoCompact?.default ?? null
+    return raw && raw > 0 ? Math.min(window, raw) : null
+  }
+  if (!summary) {
+    if (!fresh) return null
+    const model = hb?.model ?? null
+    const window = hb?.contextWindow || (model && login?.modelWindows?.[model]) || guessContextWindow(model, 'claude')
+    return { used: 0, window, base: 0, compactAt: compactFor(model, window) }
+  }
+  const hbWindow = hb?.contextWindow && ((sessionId && hb.sessionId === sessionId) || hb.model === summary.model) ? hb.contextWindow : null
+  const catalogWindow = login?.modelWindows?.[summary.model] ?? null
+  const window = hbWindow || catalogWindow || guessContextWindow(summary.model, 'claude')
+  return { used: summary.context, window, base: summary.base ?? 0, compactAt: compactFor(summary.model, window) }
 }
 
 const AGY_BUCKET_META = {

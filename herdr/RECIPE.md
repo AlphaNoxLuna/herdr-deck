@@ -64,6 +64,7 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
 - **Network:** the browser tab loads whatever page is opened (default `https://www.google.com`).
 - **Files outside its folder:**
   - It reads the agents' session logs (`~/.claude`, `~/.codex`, Antigravity's) and the folders shown in Files.
+  - When the person enables Claude Code quota capture on a machine, it installs `~/.claude/deck-statusline.sh` (wrapping any existing `statusLine` command in `deck-statusline-prev.sh`) and updates `statusLine` in `~/.claude/settings.json` to cache telemetry in `~/.claude/deck-heartbeat.json`.
   - It reads and updates `appearance` in `settings.json` when Theme mode is changed in Deck settings.
   - It writes downloads to `~/Downloads`, and handoff text and browser profiles to temp folders.
 - **Art:** 16px stroke SVG icons in `mods/deck/icons/` (`svg()`, tinted by text color), program icons for agents.

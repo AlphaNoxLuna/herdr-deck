@@ -173,23 +173,85 @@ export function parseUsageOutput(out) {
 }
 
 /**
- * Who is signed in on a machine, and the limits Claude Code last reported there (claude-hud's
- * heartbeat). args: Claude config folders ("" for the default ~/.claude). Reads named fields
- * only: tokens and keys never leave their files.
+ * Who is signed in on a machine, and the limits Claude Code last reported there (via Deck's
+ * own statusLine heartbeat). args: Claude config folders ("" for the default ~/.claude). Reads
+ * named fields only: tokens and keys never leave their files.
  */
-export const ACCOUNT_SH = String.raw`for d in "$@"; do
+const CLAUDE_JSON_AWK = String.raw`{ s = s " " $0 }
+END {
+  n = length(s); d = 0; ev = 0; lk = ""; im = 0; mid = ""; mmax = ""
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") continue
+    if (ch == "{") {
+      d++; ctx[d] = ev ? lk : ""; is_obj[d] = 1; ev = 0; lk = ""
+      if (mode == "catalog" && im && d == im + 1) { mid = ""; mmax = "" }
+    } else if (ch == "}") {
+      if (mode == "catalog" && im && d == im + 1 && mid != "" && mmax != "") print "M\t" mid "\t" mmax
+      d--; ev = 0
+    } else if (ch == "[") {
+      d++; ctx[d] = ev ? lk : ""; is_obj[d] = 0; ev = 0; lk = ""
+      if (mode == "catalog" && !im && ctx[d] == "models") im = d
+    } else if (ch == "]") {
+      if (mode == "catalog" && d == im) im = 0
+      d--; ev = 0
+    } else if (ch == ":") { ev = 1 }
+    else if (ch == ",") { ev = 0; lk = "" }
+    else if (ch == "\"") {
+      v = ""; i++
+      while (i <= n) {
+        c2 = substr(s, i, 1)
+        if (c2 == "\\") { i++; v = v substr(s, i, 1) }
+        else if (c2 == "\"") break
+        else v = v c2
+        i++
+      }
+      if (is_obj[d] && !ev) lk = v
+      else {
+        if (mode == "settings" && has_exec == "1" && d == 2 && ctx[2] == "statusLine" && lk == "command" && index(v, "deck-statusline.sh") > 0) print "S\t1"
+        else if (mode == "catalog" && im && d == im + 1 && lk == "id") mid = v
+        ev = 0
+      }
+    } else {
+      v = ch
+      while (i < n && substr(s, i + 1, 1) ~ /[0-9A-Za-z.+-]/) { i++; v = v substr(s, i, 1) }
+      if (v ~ /^[0-9]+$/) {
+        if (mode == "settings") {
+          if (d == 1 && lk == "autoCompactWindow") print "W\t\t" v
+          else if (d == 3 && ctx[2] == "modelSettings" && lk == "autoCompactWindow" && ctx[3] != "") print "W\t" ctx[3] "\t" v
+        } else if (mode == "catalog" && im && d == im + 2 && ctx[d] == "runtime" && lk == "max_input_tokens") {
+          mmax = v
+        }
+      }
+      ev = 0
+    }
+  }
+}`
+
+export const ACCOUNT_SH = `for d in "$@"; do
   if [ -z "$d" ] || [ "$d" = "$HOME/.claude" ]; then dir="$HOME/.claude" c="$HOME/.claude.json"; else dir=$d c="$d/.claude.json"; fi
-  printf 'D\t%s\n' "$d"
+  printf 'D\\t%s\\n' "$d"
   if [ -f "$c" ]; then
-    printf 'J\n'
+    printf 'J\\n'
     for k in accountUuid emailAddress planDisplayName organizationName billingType; do
-      v=$(grep -o "\"$k\": *\"[^\"]*\"" "$c" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
-      [ -n "$v" ] && printf 'C\t%s\t%s\n' "$k" "$v"
+      v=$(grep -o "\\"$k\\": *\\"[^\\"]*\\"" "$c" | head -n 1 | sed 's/^[^:]*: *"\\(.*\\)"$/\\1/')
+      [ -n "$v" ] && printf 'C\\t%s\\t%s\\n' "$k" "$v"
     done
   fi
-  h="$dir/plugins/claude-hud/heartbeat.json"
-  [ -f "$h" ] && printf 'H\t%s\n' "$(tr -d '\n' < "$h")"
-done
+  h="$dir/deck-heartbeat.json"
+  if [ -f "$h" ]; then
+    mt=$(stat -c %Y "$h" 2>/dev/null || stat -f %m "$h" 2>/dev/null || echo 0)
+    printf 'H\\t%s\\t%s\\n' "$mt" "$(tr -d '\\n\\r' < "$h")"
+  fi
+  st="$dir/settings.json"
+  if [ -f "$st" ]; then
+    he=0; [ -x "$dir/deck-statusline.sh" ] && he=1
+    awk -v mode=settings -v has_exec="$he" '${CLAUDE_JSON_AWK}' "$st" 2>/dev/null
+  fi
+  ls -tr "$dir"/cache/model-catalog/*.json 2>/dev/null | while IFS= read -r mc; do
+    [ -f "$mc" ] && awk -v mode=catalog '${CLAUDE_JSON_AWK}' "$mc" 2>/dev/null
+  done
+done` + String.raw`
 a="$HOME/.codex/auth.json"
 if [ -f "$a" ]; then
   m=$(grep -o '"auth_mode": *"[^"]*"' "$a" | head -n 1 | sed 's/^[^:]*: *"\(.*\)"$/\1/')
@@ -231,13 +293,40 @@ export function parseAccountOutput(out) {
     const tab = line.indexOf('\t')
     const kind = tab < 0 ? line : line.slice(0, tab)
     const rest = tab < 0 ? '' : line.slice(tab + 1)
-    if (kind === 'D') cur = claude[rest] = { account: null, heartbeat: null, apiKey: false, config: false }
-    else if (kind === 'J' && cur) cur.config = true
+    if (kind === 'D') {
+      cur = claude[rest] = {
+        account: null,
+        heartbeat: null,
+        apiKey: false,
+        statusLineInstalled: false,
+        modelWindows: {},
+        autoCompact: { default: null, models: {} },
+        config: false,
+      }
+    } else if (kind === 'J' && cur) cur.config = true
     else if (kind === 'C' && cur) {
       const [k, ...v] = rest.split('\t')
       cur.account = { ...cur.account, [k]: v.join('\t') }
-    } else if (kind === 'H' && cur) cur.heartbeat = parseHeartbeat(rest)
-    else if (kind === 'X') {
+    } else if (kind === 'H' && cur) {
+      const t = rest.indexOf('\t')
+      if (t >= 0) {
+        const mt = Number(rest.slice(0, t)) || 0
+        cur.heartbeat = parseHeartbeat(rest.slice(t + 1), mt * 1000)
+      }
+    } else if (kind === 'S' && cur) {
+      cur.statusLineInstalled = rest === '1'
+    } else if (kind === 'M' && cur) {
+      const [id, raw] = rest.split('\t')
+      const n = Number(raw)
+      if (id && n > 0) cur.modelWindows[id] = n
+    } else if (kind === 'W' && cur) {
+      const [id, raw] = rest.split('\t')
+      const n = Number(raw)
+      if (n > 0) {
+        if (id) cur.autoCompact.models[id] = n
+        else cur.autoCompact.default = n
+      }
+    } else if (kind === 'X') {
       const [authMode, accountId] = rest.split('\t')
       codex = { authMode: authMode || null, accountId: accountId || null }
     } else if (kind === 'G') {

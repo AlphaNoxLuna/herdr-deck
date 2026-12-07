@@ -1,13 +1,15 @@
 // What the panels know about agents beyond Herdr's live model: their session logs (tokens,
 // context, tools, prompts) and the accounts and limits on each machine. One store for every
 // copy of the mod; each copy's timer takes the stalest due job, so a closed copy strands nothing.
-import { exec, hc, agents, terminals, panes, window } from 'herdr'
+import { exec, hc, agents, terminals, panes, window, checking } from 'herdr'
 import {
   CLAUDE_AWK, CODEX_AWK, ANTIGRAVITY_AWK,
   parseClaudeSummary, parseCodexSummary, parseAntigravitySummary,
   codexWindows, parseAntigravityUsage, mergeAntigravityWindows,
+  sessionIdFromPath, guessContextWindow, resolveClaudeContext,
 } from './lib/usage.js'
 import { USAGE_SH, ACCOUNT_SH, parseUsageOutput, parseAccountOutput } from './lib/collect.js'
+import { INSTALL_CLAUDE_STATUSLINE_SH, claudeInstallArgs } from './lib/statusline.js'
 import { machineOf } from './lib/format.js'
 import { resolveEntryProtocol } from './lib/entries.js'
 import { agentEntriesConfig, tr } from './ui.js'
@@ -19,6 +21,8 @@ function store() {
   s.usage ??= new Map() // address → { kind, at, cfg, heartbeat, size, file, name, fresh, summary, error, inflight }
   s.machines ??= new Map() // machine key → { at, accounts, error, inflight }
   s.agQuota ??= new Map() // machine key → { at, windows, error, inflight }
+  s.claudeSetup ??= new Map() // `${machineKey}:${cfg}` → { inflight, error }
+  s.machineGen ??= new Map() // machine key → latest loadMachine sequence number
   s.procs ??= new Map() // address → { kind, at, pid, cwd }: the program in the terminal, from hc
   s.rev ??= 0
   return s
@@ -99,6 +103,48 @@ export function claudeLogin(a) {
   return (cfg && claude[cfg]) ?? claude[''] ?? null
 }
 
+/** Whether the agent's Claude config folder (including custom CLAUDE_CONFIG_DIR) has been probed. */
+export const claudeConfigResolved = (a) => Boolean(entryOf(a))
+
+/** The Claude config folder path for an agent ("" for default ~/.claude). */
+export const claudeConfigOf = (a) => entryOf(a)?.cfg ?? ''
+
+/** Live install state for Deck's Claude statusLine collector on a machine + config folder. */
+export const claudeSetupState = (machine, cfg = '') => store().claudeSetup.get(`${key(machine)}:${cfg ?? ''}`) ?? null
+
+/** Installs Deck's own statusLine collector for Claude Code on a machine, keeping any prior command. */
+export function enableClaudeStatusLine(cx, machine, cfg = '') {
+  if (checking()) return
+  const setupKey = `${key(machine)}:${cfg ?? ''}`
+  const prev = store().claudeSetup.get(setupKey)
+  if (prev?.inflight && Date.now() - prev.inflight < JOB_TIMEOUT) return
+  store().claudeSetup.set(setupKey, { inflight: Date.now(), error: null })
+  bump()
+  cx.notify()
+  cx.spawn(async (cx) => {
+    let error = null
+    try {
+      const wr = await exec(
+        'sh',
+        ['-c', INSTALL_CLAUDE_STATUSLINE_SH, 'deck', ...claudeInstallArgs(cfg)],
+        { on: machine, timeout: 15_000 },
+      )
+      if (wr.code !== 0) {
+        const msg = wr.stderr.trim()
+        if (msg.includes('ERR:invalid_json')) error = tr('settings.json has invalid JSON; fix it first.')
+        else if (msg.includes('ERR:no_runtime')) error = tr('Need node or python3 on this machine to update settings.json.')
+        else error = msg || `exit ${wr.code}`
+      }
+    } catch (e) {
+      error = String(e)
+    }
+    if (!error) await refreshMachine(machine ?? null, cfg ? [cfg] : [])
+    store().claudeSetup.set(setupKey, { inflight: 0, error })
+    bump()
+    cx.notify()
+  })
+}
+
 /** The Antigravity login info on the agent's machine. */
 export function antigravityLogin(a) {
   return machineInfo(a.machine)?.accounts?.antigravity ?? null
@@ -131,23 +177,23 @@ export function contextOf(a) {
     const gbWindow = gb?.contextWindow && (!s?.model || !gb.model || normModel(gb.model) === normModel(s.model)) ? gb.contextWindow : null
     if (!s) {
       if (hb?.usedTokens > 0 && hb.contextWindow) return { used: hb.usedTokens, window: hb.contextWindow, base: 0 }
-      if (entry?.fresh) return { used: 0, window: hb?.contextWindow || gbWindow || guessWindow(hb?.model || gb?.model, 'antigravity'), base: 0 }
+      if (entry?.fresh) return { used: 0, window: hb?.contextWindow || gbWindow || guessContextWindow(hb?.model || gb?.model, 'antigravity'), base: 0 }
       return null
     }
-    const window = s.contextWindow || hb?.contextWindow || gbWindow || guessWindow(s.model || hb?.model, 'antigravity')
+    const window = s.contextWindow || hb?.contextWindow || gbWindow || guessContextWindow(s.model || hb?.model, 'antigravity')
     return { used: s.context || hb?.usedTokens || 0, window, base: s.base ?? 0 }
   }
-  const hb = a.kind === 'claude' ? claudeLogin(a)?.heartbeat : null
-  if (!s) return entry?.fresh ? { used: 0, window: hb?.contextWindow || guessWindow(null, a.kind), base: 0 } : null
-  const window = s.contextWindow || (hb?.contextWindow && hb.model === s.model ? hb.contextWindow : null) || guessWindow(s.model, a.kind)
+  if (a.kind === 'claude') {
+    return resolveClaudeContext({
+      summary: s,
+      login: claudeLogin(a),
+      sessionId: sessionIdFromPath(entry?.file),
+      fresh: Boolean(entry?.fresh),
+    })
+  }
+  if (!s) return entry?.fresh ? { used: 0, window: guessContextWindow(null, a.kind), base: 0 } : null
+  const window = s.contextWindow || guessContextWindow(s.model, a.kind)
   return { used: s.context, window, base: s.base ?? 0 }
-}
-
-function guessWindow(model, kind = null) {
-  if (!model) return kind === 'antigravity' ? 1_048_576 : 200_000
-  if (/gemini-[34]|gemini-pro-orchestrator/i.test(model)) return 1_048_576
-  if (/\[1m\]|opus-[45]|sonnet-[45]|claude-(?:opus|sonnet)-5/i.test(model)) return 1_000_000
-  return kind === 'antigravity' ? 1_048_576 : 200_000
 }
 
 function due(entry, ttl, now) {
@@ -219,6 +265,9 @@ function loadUsage(cx, a) {
       else next.summary = a.kind === 'claude' ? parseClaudeSummary(out.body) : a.kind === 'codex' ? parseCodexSummary(out.body) : parseAntigravitySummary(out.body)
       if (out.same && prev?.file !== out.file) next.size = 0 // a different file of the same size: read it next time
       store().usage.set(a.address, next)
+      if (a.kind === 'claude' && next.cfg && !(next.cfg in (machineInfo(a.machine)?.accounts?.claude ?? {}))) {
+        loadMachine(cx, a.machine ?? null)
+      }
     } catch (e) {
       store().usage.set(a.address, { ...prev, kind: a.kind, at: Date.now(), inflight: 0, error: String(e) })
     }
@@ -264,20 +313,31 @@ async function program(a) {
   }
 }
 
-function loadMachine(cx, machine) {
+async function refreshMachine(machine, extraCfgs = []) {
   const h = key(machine)
   const prev = store().machines.get(h)
+  const gen = (store().machineGen.get(h) ?? 0) + 1
+  store().machineGen.set(h, gen)
   store().machines.set(h, { ...prev, inflight: Date.now() })
   // Every Claude config folder in use there (CLAUDE_CONFIG_DIR), and the default one.
   const cfgs = new Set([''])
+  for (const c of extraCfgs) if (c) cfgs.add(c)
   for (const a of agentList()) if (a.kind === 'claude' && key(a.machine) === h && entryOf(a)?.cfg) cfgs.add(entryOf(a).cfg)
-  cx.spawn(async (cx) => {
-    try {
-      const r = await exec('sh', ['-c', ACCOUNT_SH, 'deck', ...cfgs], { on: machine, timeout: 20_000 })
+  try {
+    const r = await exec('sh', ['-c', ACCOUNT_SH, 'deck', ...cfgs], { on: machine, timeout: 20_000 })
+    if (store().machineGen.get(h) === gen) {
       store().machines.set(h, { at: Date.now(), inflight: 0, accounts: parseAccountOutput(r.stdout), error: null })
-    } catch (e) {
+    }
+  } catch (e) {
+    if (store().machineGen.get(h) === gen) {
       store().machines.set(h, { ...prev, at: Date.now(), inflight: 0, error: String(e) })
     }
+  }
+}
+
+function loadMachine(cx, machine) {
+  cx.spawn(async (cx) => {
+    await refreshMachine(machine)
     bump()
     cx.notify()
   })
