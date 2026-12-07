@@ -3,3 +3,5 @@ dist
 .formbench
 herdr/mods/**/*.d.ts
 herdr/mods/**/jsconfig.json
+packages/*/mods/**/*.d.ts
+packages/*/mods/**/jsconfig.json

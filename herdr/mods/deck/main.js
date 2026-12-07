@@ -1,5 +1,6 @@
 // Deck: a three-column layout. Spaces and agents on the left, the tab's terminals in the middle,
-// Files / Git / Agent on the right. One mod; the layout says which part each block shows.
+// Files / Git / Agent on the right. One mod for every part but Git (the deck-git mod); the layout
+// says which part each block shows.
 import { View, div } from 'gpui-kit'
 import { props } from 'herdr'
 import { Agents } from './agents.js'
@@ -7,7 +8,6 @@ import { Tabs } from './tabs.js'
 import { PaneHead } from './pane.js'
 import { PanelTabs } from './rtabs.js'
 import { Files } from './files.js'
-import { Git } from './git.js'
 import { Agent } from './agent.js'
 import { Menu } from './menu.js'
 import { Head, Spaces, Foot } from './side.js'
@@ -18,7 +18,7 @@ import { NewMenu } from './newmenu.js'
 import { BrowserTab } from './browser.js'
 
 const PARTS = {
-  head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, git: Git, agent: Agent,
+  head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, agent: Agent,
   file: FileTab, settings: DeckSettings, board: Board, newmenu: NewMenu, browser: BrowserTab,
 }
 

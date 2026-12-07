@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Deck: a three-column layout, theme and mod for the **Herdr app** (a desktop app for terminals and coding agents, drawn natively with GPUI). Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right. Everything lives under `herdr/`; it does nothing until installed into Herdr's config folder.
+Deck: a three-column layout, theme and mod for the **Herdr app** (a desktop app for terminals and coding agents, drawn natively with GPUI). Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right. The layout lives under `herdr/`; parts that are mods of their own live under `packages/<name>/` (today `packages/deck-git`, the Git page). Nothing does anything until installed into Herdr's config folder.
 
 Herdr's own manual is `~/.config/herdr-app/AGENTS.md` (rewritten by Herdr on every start). Read the relevant sections before changing layouts, keys or mod APIs. The API truth is the generated type files, not memory: `herdr/mods/deck/gpui-kit.d.ts` (elements, `declare module "herdr"` near the end) or `~/.config/herdr-app/herdr.d.ts`. Both `.d.ts` and `jsconfig.json` are generated/untracked; don't edit or commit them.
 
@@ -21,11 +21,13 @@ herdr-app status                                     # layout/mod errors in the 
 herdr-app shot /tmp/x.png                            # screenshot the running window
 ```
 
-Herdr hot-reloads on save, so after `install.sh` the running window picks up changes. `install.sh` uses `rsync --delete`: the installed `mods/deck` is overwritten from this repo.
+Herdr hot-reloads on save, so after `install.sh` the running window picks up changes. `install.sh` uses `rsync --delete`: the installed `mods/deck` and `mods/deck-git` are overwritten from this repo.
 
 ## Architecture
 
-**One mod, many parts.** `herdr/layouts/deck.json` places the `deck` mod in many blocks, each with `props.part` (`head`, `spaces`, `agents`, `foot`, `tabs`, `pane`, `board`, `rtabs`, `files`, `git`, `agent`, …). `mods/deck/main.js` maps the part name to a class (`PARTS`); `props.menu` instead renders `menu.js` (popups opened via `openOverlay({ mod: 'deck', props: { menu: … } })`). File and browser tabs are the same mod opened with `tab.new { mod, props }` (`file` → `preview.js`, `browser` → `browser.js`). Each part is an independent copy with its own lifetime.
+**One mod, many parts.** `herdr/layouts/deck.json` places the `deck` mod in many blocks, each with `props.part` (`head`, `spaces`, `agents`, `foot`, `tabs`, `pane`, `board`, `rtabs`, `files`, `agent`, …). `mods/deck/main.js` maps the part name to a class (`PARTS`); `props.menu` instead renders `menu.js` (popups opened via `openOverlay({ mod: 'deck', props: { menu: … } })`). File and browser tabs are the same mod opened with `tab.new { mod, props }` (`file` → `preview.js`, `browser` → `browser.js`). Each part is an independent copy with its own lifetime.
+
+**Parts that are mods of their own** (`packages/<name>/mods/<name>/`, published to herdr.dev/mods with their own `RECIPE.md` and `preview.png`): the layout block names the mod instead of `{ mod: 'deck', props: { part } }`. A mod loads only from its own folder, so each carries copies of the deck helpers it needs; `herdr/tests/copies.test.mjs` lists them and fails when a copy differs from `mods/deck`'s, so a fix goes into every copy. Each mod has its own `lib/zh.js`, checked by `tests/i18n.test.mjs`. `install.sh` installs every package's mods.
 
 **Talking between parts:**
 - `shared()` / `setShared()` keys under `deck.*` (language, accent, agent entries, Files requests/roots, the agent the Agent panel shows). Changing one re-renders every part.

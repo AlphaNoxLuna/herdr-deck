@@ -113,7 +113,7 @@
               "active": "deck-files",
               "children": [
                 { "id": "deck-files", "type": "block", "content": { "mod": "deck", "props": { "part": "files" } } },
-                { "id": "deck-git", "type": "block", "content": { "mod": "deck", "props": { "part": "git" } } },
+                { "id": "deck-git", "type": "block", "content": { "mod": "deck-git" } },
                 { "id": "deck-agent", "type": "block", "content": { "mod": "deck", "props": { "part": "agent" } } }
               ]
             }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseDiff, pairRows } from '../mods/deck/lib/diff.js'
+import { parseDiff, pairRows } from '../mods/deck-git/lib/diff.js'
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 1..2 100644
