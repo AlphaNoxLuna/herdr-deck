@@ -186,7 +186,8 @@ export class Spaces {
         cx.notify()
       })
       .on_mouse_down('right', () => machineMenu())
-      .child(icon(osKind(this.osOf(m, cx)), 12).text_color(machineColor(m)))
+      // Lifted 1px: the caps sit above the middle of the line box, so a box-centered icon reads low.
+      .child(icon(osKind(this.osOf(m, cx)), 12).relative().top(-1).text_color(machineColor(m)))
       .child(div().min_w(0).truncate().child((m ?? tr('This computer')).toUpperCase()))
       .child(icon(folded ? 'chevron' : 'chevron-down', 10).text_color(t.dim))
       .child(div().flex_1())
