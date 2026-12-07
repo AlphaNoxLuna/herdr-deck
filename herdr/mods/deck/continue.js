@@ -240,8 +240,7 @@ export class ContinueCard {
           .tooltip(`${p.name} · $ ${p.command}`)
           .on_click((_e, cx) => this.pick(a, p, cx))
           .child(tile(t, p, 16))
-          .child(div().flex_1().min_w(0).truncate().child(p.name))
-          .when(p.commandOverridden || p.source === 'custom', (el) => el.child(mono(t, p.command, 10)))))
+          .child(div().flex_1().min_w(0).truncate().child(p.name))))
         .when(!targets.length, (el) => el.child(mono(t, this.known[a.machine ?? ''] === 'loading' ? tr('Looking for agents on this machine…') : tr('No agent program found on this machine.'), 11))))
     if (s) body.children(this.setup(t, a, s, cx))
     return { n, title: tr('Continue in another agent'), body }
