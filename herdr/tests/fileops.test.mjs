@@ -11,6 +11,7 @@ import {
   remapDirEntries,
   isPathOrDescendant,
   targetCreateDir,
+  canMoveEntry,
   CREATE_ENTRY_SH,
   RENAME_ENTRY_SH,
   DELETE_ENTRY_SH,
@@ -72,6 +73,16 @@ test('targetCreateDir targets selected folder, selected file parent, or root fal
   assert.equal(targetCreateDir('', null, rows), null)
 })
 
+test('canMoveEntry blocks no-op parent, self, and descendants, and allows valid folder moves', () => {
+  assert.equal(canMoveEntry('/repo/a.txt', false, '/repo'), false)
+  assert.equal(canMoveEntry('/repo/a.txt', false, '/repo/sub'), true)
+  assert.equal(canMoveEntry('/repo/sub/a.txt', false, '/repo'), true)
+  assert.equal(canMoveEntry('/repo/dir', true, '/repo/dir'), false)
+  assert.equal(canMoveEntry('/repo/dir', true, '/repo/dir/child'), false)
+  assert.equal(canMoveEntry('/repo/dir', true, '/repo/dir2'), true)
+  assert.equal(canMoveEntry('/repo/dir', true, ''), false)
+})
+
 function runSh(script, args, env = {}) {
   return spawnSync('sh', ['-c', script, 'deck', ...args], {
     encoding: 'utf8',
@@ -119,6 +130,15 @@ test('RENAME_ENTRY_SH renames files and folders, allows case-only rename, and re
   writeFileSync(join(d1, 'inside.txt'), 'ok')
   assert.equal(runSh(RENAME_ENTRY_SH, [d1, d2]).status, 0)
   assert.equal(readFileSync(join(d2, 'inside.txt'), 'utf8'), 'ok')
+
+  // Cross-directory move & refusing moving a folder into its own descendant
+  const dest = join(dir, 'dest')
+  mkdirSync(dest)
+  assert.equal(runSh(RENAME_ENTRY_SH, [c, join(dest, 'Alpha.txt')]).status, 0)
+  assert.equal(readFileSync(join(dest, 'Alpha.txt'), 'utf8'), 'content-a')
+  const intoSelf = runSh(RENAME_ENTRY_SH, [dest, join(dest, 'sub')])
+  assert.notEqual(intoSelf.status, 0)
+  assert.match(intoSelf.stderr, /Cannot move a folder into itself/)
 })
 
 test('DELETE_ENTRY_SH removes files and non-empty folders and refuses root or HOME', () => {

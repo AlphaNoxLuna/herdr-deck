@@ -18,6 +18,7 @@ import {
   remapDirEntries,
   isPathOrDescendant,
   targetCreateDir,
+  canMoveEntry,
   CREATE_ENTRY_SH,
   RENAME_ENTRY_SH,
   DELETE_ENTRY_SH,
@@ -59,6 +60,7 @@ function opReason(reason) {
     'Invalid name': tr('Invalid name'),
     'Name cannot contain "/"': tr('Name cannot contain "/"'),
     'Already exists': tr('Already exists'),
+    'Cannot move a folder into itself': tr('Cannot move a folder into itself'),
   })[reason] ?? reason
 }
 
@@ -87,6 +89,10 @@ export class Files {
     this.scroll = ScrollHandle.new()
     this.keys = cx.focus_handle()
     this.op = null
+    this.fileDrag = null
+    this.dropped = false
+    this.hoverExpandDir = null
+    this.hoverExpandToken = 0
     this.pendingConfirm = null
     this.filterInput = new Field('Filter loaded files…').on('change', (_e, cx) => { this.filter = this.filterInput.value(); cx.notify() })
     this.pathInput = new Field('A folder, ~ for home')
@@ -114,6 +120,7 @@ export class Files {
   }
 
   close() {
+    this.cancelFileDrag()
     this.watch?.cancel()
     this.preview.close()
     this.filterInput.release()
@@ -135,6 +142,7 @@ export class Files {
     this.dirs = new Map()
     this.sel = null
     this.op = null
+    this.cancelFileDrag()
     this.git = null
     this.marks = { files: new Map(), dirs: new Set() }
     if (h.on && !(h.on in this.homes)) {
@@ -157,6 +165,7 @@ export class Files {
     this.filter = ''
     this.filterInput.set_value('')
     this.op = null
+    this.cancelFileDrag()
     this.sync(cx)
     cx.notify()
   }
@@ -388,6 +397,159 @@ export class Files {
     cx.notify()
   }
 
+  applyMovedPath(oldPath, target, isDir, on, cx, extraExpanded = null) {
+    this.expanded = new Set([...this.expanded].map((p) => remapPath(p, oldPath, target)))
+    if (extraExpanded && extraExpanded !== this.root) this.expanded.add(extraExpanded)
+    save('files.expanded', [...this.expanded].slice(-300))
+    const nextDirs = new Map()
+    for (const [k, val] of this.dirs) {
+      nextDirs.set(remapPath(k, oldPath, target), remapDirEntries(val, oldPath, target))
+    }
+    this.dirs = nextDirs
+    if (this.sel) this.sel = remapPath(this.sel, oldPath, target)
+    if (this.previewMatches(oldPath, on)) this.preview.renamePath(oldPath, target, cx)
+    syncFileTabPaths('renamed', oldPath, on, target)
+    setShared(FILES_EVENT, { op: 'renamed', path: oldPath, newPath: target, on: on ?? null, at: Date.now() })
+    if (isDir) {
+      for (const d of this.expanded) if (isPathOrDescendant(d, target)) this.load(d, cx, true)
+    }
+  }
+
+  // ---- drag-and-drop move
+
+  clearHoverExpand() {
+    this.hoverExpandDir = null
+    this.hoverExpandToken++
+  }
+
+  scheduleHoverExpand(dir, cx) {
+    if (!dir || dir === this.root || this.expanded.has(dir)) {
+      this.clearHoverExpand()
+      return
+    }
+    if (this.hoverExpandDir === dir) return
+    this.hoverExpandDir = dir
+    const token = ++this.hoverExpandToken
+    cx.timer.after(600, (cx) => {
+      if (this.hoverExpandToken !== token || !this.fileDrag?.started) return
+      this.hoverExpandDir = null
+      this.toggle(dir, cx, true)
+    })
+  }
+
+  clearDropTarget() {
+    this.clearHoverExpand()
+    if (this.fileDrag) this.fileDrag.dropDir = null
+  }
+
+  cancelFileDrag() {
+    this.clearHoverExpand()
+    this.fileDrag = null
+  }
+
+  pressRow(entry, e) {
+    if (this.op) return
+    this.fileDrag = { entry, at: e.position, x: 0, y: 0, started: false, dropDir: null }
+    this.dropped = false
+  }
+
+  dragMoveWindow(e, zoom, cx) {
+    const d = this.fileDrag
+    if (!d) return
+    if (e.pressed_button !== 'left') {
+      this.cancelFileDrag()
+      cx.notify()
+      return
+    }
+    if (!d.started) {
+      if (Math.hypot(e.position.x - d.at.x, e.position.y - d.at.y) < 5) return
+      d.started = true
+      this.sel = d.entry.path
+      this.keys.focus()
+    }
+    if (e.local_position && e.bounds) {
+      d.x = e.local_position.x / zoom
+      d.y = e.local_position.y / zoom
+      if (e.local_position.x < 0 || e.local_position.y < 0 || e.local_position.x > e.bounds.width || e.local_position.y > e.bounds.height) {
+        this.clearDropTarget()
+      }
+    }
+    cx.notify()
+  }
+
+  dragOverRow(entry, cx) {
+    const d = this.fileDrag
+    if (!d?.started) return
+    const target = entry.dir ? entry.path : parentDir(entry.path)
+    if (entry.dir && !this.expanded.has(entry.path) && canMoveEntry(d.entry.path, d.entry.dir, entry.path)) {
+      this.scheduleHoverExpand(entry.path, cx)
+    } else {
+      this.clearHoverExpand()
+    }
+    const next = canMoveEntry(d.entry.path, d.entry.dir, target) ? target : null
+    if (d.dropDir !== next) {
+      d.dropDir = next
+      cx.notify()
+    }
+  }
+
+  dragOverRoot(cx) {
+    const d = this.fileDrag
+    if (!d?.started || !this.root) return
+    this.clearHoverExpand()
+    const next = canMoveEntry(d.entry.path, d.entry.dir, this.root) ? this.root : null
+    if (d.dropDir !== next) {
+      d.dropDir = next
+      cx.notify()
+    }
+  }
+
+  finishFileDrag(cx) {
+    const d = this.fileDrag
+    if (!d) return
+    this.cancelFileDrag()
+    this.dropped = d.started
+    if (d.started && d.dropDir && canMoveEntry(d.entry.path, d.entry.dir, d.dropDir)) {
+      this.moveEntry(d.entry, d.dropDir, cx)
+    }
+    cx.notify()
+  }
+
+  moveEntry(entry, destDir, cx) {
+    if (!canMoveEntry(entry.path, entry.dir, destDir)) return
+    const srcParent = parentDir(entry.path)
+    const target = joinPath(destDir, entry.name)
+    const destLabel = destDir === this.root ? `${basename(this.root)}/` : `${relative(this.root, destDir)}/`
+    const destEntries = this.dirs.get(destDir)
+    if (Array.isArray(destEntries) && destEntries.some((s) => s.name === entry.name)) {
+      this.say(tr('Cannot move: "{name}" already exists in {dest}', { name: entry.name, dest: destLabel }), cx)
+      return
+    }
+    const key = this.key
+    const on = this.on
+    cx.spawn(async (cx) => {
+      const r = await exec('sh', ['-c', RENAME_ENTRY_SH, 'deck', entry.path, target], { on })
+        .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }))
+      if (r.code !== 0) {
+        notify({ title: tr('Move failed'), body: opReason(r.stderr.trim() || tr('Move failed')), level: 'error' })
+        return
+      }
+      if (this.key !== key) return
+      this.applyMovedPath(entry.path, target, entry.dir, on, cx, destDir)
+      this.sel = target
+      this.load(srcParent, cx, true)
+      this.load(destDir, cx, true)
+      this.loadGit(cx)
+      const label = entry.dir ? `${entry.name}/` : entry.name
+      this.say(
+        on
+          ? tr('Moved {name} to {dest} on {machine}', { name: label, dest: destLabel, machine: on })
+          : tr('Moved {name} to {dest}', { name: label, dest: destLabel }),
+        cx,
+      )
+    })
+  }
+
   submitTreeOp(cx) {
     const op = this.op
     if (!op || op.busy) return
@@ -418,21 +580,8 @@ export class Files {
             this.showHidden = true
             save('files.hidden', true)
           }
-          this.expanded = new Set([...this.expanded].map((p) => remapPath(p, op.entry.path, target)))
-          save('files.expanded', [...this.expanded].slice(-300))
-          const nextDirs = new Map()
-          for (const [k, val] of this.dirs) {
-            nextDirs.set(remapPath(k, op.entry.path, target), remapDirEntries(val, op.entry.path, target))
-          }
-          this.dirs = nextDirs
-          if (this.sel) this.sel = remapPath(this.sel, op.entry.path, target)
-          if (this.previewMatches(op.entry.path, on)) this.preview.renamePath(op.entry.path, target, cx)
-          syncFileTabPaths('renamed', op.entry.path, on, target)
-          setShared(FILES_EVENT, { op: 'renamed', path: op.entry.path, newPath: target, on: on ?? null, at: Date.now() })
+          this.applyMovedPath(op.entry.path, target, op.entry.dir, on, cx)
           this.load(parent, cx, true)
-          if (op.entry.dir) {
-            for (const d of this.expanded) if (isPathOrDescendant(d, target)) this.load(d, cx, true)
-          }
           this.loadGit(cx)
           this.say(on ? tr('Renamed to {name} on {machine}', { name: v.name, machine: on }) : tr('Renamed to {name}', { name: v.name }), cx)
         } else {
@@ -661,6 +810,12 @@ export class Files {
   }
 
   onKey(e, rows, cx) {
+    if (this.fileDrag?.started && e.key === 'escape') {
+      this.cancelFileDrag()
+      cx.stop_propagation()
+      cx.notify()
+      return
+    }
     if (this.op) return
     const i = rows.findIndex((r) => r.e.path === this.sel)
     const cur = rows[i]
@@ -776,16 +931,52 @@ export class Files {
       .when(Boolean(err), (el) => el.child(div().pl(44 + depth * 14).pr(10).py(2).child(mono(t, err, 10.5, t.del))))
   }
 
+  dragBubble(t) {
+    const d = this.fileDrag
+    if (!d?.started) return null
+    const w = this.width ?? 480
+    const h = this.height ?? 800
+    const ready = Boolean(d.dropDir)
+    const flipX = d.x > w - 210
+    const flipY = d.y > h - 44
+    const badge = fileBadge(d.entry.name, t.light)
+    return h_flex().id('f-drag-bubble').absolute().h(26).max_w(220).px(10).gap(6).items_center()
+      .rounded_full().bg(t.popover).border_1().border_color(ready ? t.accent : t.line2).shadow_lg()
+      .when(flipX, (el) => el.right(Math.max(8, Math.round(w - d.x + 12))))
+      .when(!flipX, (el) => el.left(Math.max(8, Math.round(d.x + 14))))
+      .when(flipY, (el) => el.top(Math.max(8, Math.round(d.y - 34))))
+      .when(!flipY, (el) => el.top(Math.max(8, Math.round(d.y + 12))))
+      .child(d.entry.dir
+        ? icon('folder', 13).text_color(ready ? t.accent : t.muted)
+        : div().font_family(MONO).text_size(8.5).font_bold().text_color(badge.color).child(badge.label))
+      .child(div().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child(d.entry.name))
+  }
+
   row(t, { e, depth, open }, cx) {
     const mark = this.marks.files.get(e.path)
     const markColor = mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : mark === 'R' ? t.done : t.muted
     const st = e.dir ? this.dirs.get(e.path) : null
     const sel = this.sel === e.path
+    const fd = this.fileDrag
+    const isDragged = Boolean(fd?.started && (e.path === fd.entry.path || (fd.entry.dir && isPathOrDescendant(e.path, fd.entry.path))))
+    const isDropTarget = Boolean(fd?.started && fd.dropDir && fd.dropDir !== this.root && e.path === fd.dropDir)
+    const isDropScope = Boolean(fd?.started && fd.dropDir && fd.dropDir !== this.root && e.path.startsWith(fd.dropDir + '/'))
+    const bg = isDropTarget ? t.accent + '24' : isDropScope ? t.accent + '10' : sel ? t.selected : '#00000000'
     return h_flex().id(`f-${e.path}`).h(24).flex_none().pl(8 + depth * 14).pr(10).gap(6).items_center()
-      .bg(sel ? t.selected : '#00000000').hover((s) => s.bg(sel ? t.selected : t.hover))
-      .when(sel && this.keys.is_focused(), (el) => el.border_l(2).border_color(t.accent))
+      .bg(bg).when(!isDropTarget && !isDropScope, (el) => el.hover((s) => s.bg(sel ? t.selected : t.hover)))
+      .when(isDropTarget, (el) => el.border_1().border_color(t.accent))
+      .when(!isDropTarget && sel && this.keys.is_focused(), (el) => el.border_l(2).border_color(t.accent))
+      .when(isDragged, (el) => el.opacity(0.4))
+      .on_mouse_down('left', (ev) => { if (!this.op) this.pressRow(e, ev) })
+      .on_mouse_move((_ev, cx) => {
+        if (this.fileDrag?.started) {
+          cx.stop_propagation()
+          this.dragOverRow(e, cx)
+        }
+      })
       .on_click((ev, cx) => {
         cx.stop_propagation()
+        if (this.dropped || this.fileDrag?.started) { this.dropped = false; return }
         this.keys.focus()
         this.sel = e.path
         if (e.dir && ev.click_count === 2) this.goRoot(e.path, cx)
@@ -793,17 +984,18 @@ export class Files {
         else this.openFile(e.path, cx)
         cx.notify()
       })
-      .on_mouse_down('right', (_ev, cx) => { cx.stop_propagation(); this.sel = e.path; this.menu(e); cx.notify() })
+      .on_mouse_down('right', (_ev, cx) => { cx.stop_propagation(); this.cancelFileDrag(); this.sel = e.path; this.menu(e); cx.notify() })
       .children(entryLeading(t, e.dir, open, e.name))
       .child(div().min_w(0).truncate().text_size(12.5)
-        .text_color(mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : e.hidden ? t.dim : t.fg2)
+        .text_color(isDropTarget ? t.accent : mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : e.hidden ? t.dim : t.fg2)
         .when(mark === 'D', (el) => el.line_through())
         .child(e.name))
       .when(e.link, (el) => el.child(mono(t, '↪', 10)))
       .when(st === 'loading', (el) => el.child(mono(t, '…', 11)))
       .child(div().flex_1())
-      .when(Boolean(mark), (el) => el.child(div().font_family(MONO).text_size(10.5).font_semibold().text_color(markColor).child(mark)))
-      .when(!mark && e.dir && this.marks.dirs.has(e.path), (el) => el.child(div().size(6).rounded_full().bg(t.warn).opacity(0.8)))
+      .when(isDropTarget, (el) => el.child(mono(t, tr('Move here'), 10, t.accent)))
+      .when(!isDropTarget && Boolean(mark), (el) => el.child(div().font_family(MONO).text_size(10.5).font_semibold().text_color(markColor).child(mark)))
+      .when(!isDropTarget && !mark && e.dir && this.marks.dirs.has(e.path), (el) => el.child(div().size(6).rounded_full().bg(t.warn).opacity(0.8)))
   }
 
   render(cx) {
@@ -817,6 +1009,9 @@ export class Files {
     const rootSt = this.root ? this.dirs.get(this.root) : null
     const zoom = settings().zoom ?? 1
     const toastOn = this.toast && Date.now() - this.toastAt < 2000
+    const fd = this.fileDrag
+    const dropRoot = Boolean(fd?.started && fd.dropDir === this.root)
+    const bubble = this.dragBubble(t)
     const creatingInRoot = (this.op?.kind === 'new-file' || this.op?.kind === 'new-folder') && this.op.parent === this.root
     const treeChildren = [
       ...(creatingInRoot ? [this.inlineRow(t, 0, this.op.kind === 'new-folder', false)] : []),
@@ -829,23 +1024,39 @@ export class Files {
     ]
     const tree = v_flex().id('f-tree').flex_1().min_h(0).pt(2).pb(10).overflow_y_scrollbar().track_scroll(this.scroll)
       .track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, rows, cx))
-      .on_click((_e, cx) => { if (this.sel) { this.sel = null; cx.notify() } })
-      .on_mouse_down('right', (_e, cx) => this.root && this.rootMenu())
+      .when(dropRoot, (el) => el.bg(t.accent + '0c').border_1().border_color(t.accent + '73'))
+      .on_mouse_move((_e, cx) => { if (this.fileDrag?.started) this.dragOverRoot(cx) })
+      .on_hover((hovered, cx) => { if (!hovered && this.fileDrag?.started) { this.clearDropTarget(); cx.notify() } })
+      .on_click((_e, cx) => {
+        if (this.dropped) { this.dropped = false; return }
+        if (this.sel) { this.sel = null; cx.notify() }
+      })
+      .on_mouse_down('right', (_e, cx) => { this.cancelFileDrag(); if (this.root) this.rootMenu() })
       .children(treeChildren)
       .when(!this.root, (el) => el.child(div().p(20).child(mono(t, tr('No folder: focus a terminal.'), 12))))
       .when(rootSt === 'loading', (el) => el.child(div().p(20).child(mono(t, tr('Loading…'), 12))))
       .when(Boolean(rootSt?.error), (el) => el.child(div().p(20).child(mono(t, rootSt.error, 12, t.del))))
       .when(Array.isArray(rootSt) && !rows.length && !creatingInRoot, (el) => el.child(div().p(20).child(mono(t, this.filter ? tr('No loaded file matches.') : tr('Empty folder.'), 12))))
     return v_flex().id('deck-files').size_full().min_h(0).bg(t.chrome).text_color(t.foreground).relative()
-      .on_size_change((size, cx) => { this.height = size.height / zoom; cx.notify() })
-      .on_window_mouse_move((e, cx) => {
-        if (!this.drag) return
-        if (e.pressed_button !== 'left') { this.drag = null; return }
-        const max = Math.max(140, (this.height ?? 800) - 180)
-        this.previewH = Math.max(140, Math.min(max, this.drag.h - (e.position.y - this.drag.y) / zoom))
+      .on_size_change((size, cx) => {
+        this.width = size.width / zoom
+        this.height = size.height / zoom
         cx.notify()
       })
-      .on_window_mouse_up('left', () => { if (this.drag) { this.drag = null; save('files.previewH', this.previewH) } })
+      .on_window_mouse_move((e, cx) => {
+        if (this.drag) {
+          if (e.pressed_button !== 'left') { this.drag = null; return }
+          const max = Math.max(140, (this.height ?? 800) - 180)
+          this.previewH = Math.max(140, Math.min(max, this.drag.h - (e.position.y - this.drag.y) / zoom))
+          cx.notify()
+          return
+        }
+        if (this.fileDrag) this.dragMoveWindow(e, zoom, cx)
+      })
+      .on_window_mouse_up('left', (_e, cx) => {
+        if (this.drag) { this.drag = null; save('files.previewH', this.previewH) }
+        if (this.fileDrag) this.finishFileDrag(cx)
+      })
       .child(this.toolbar(t, rows, cx))
       .when(Boolean(this.pathError) && this.editing, (el) => el.child(div().px(12).py(4).child(mono(t, this.pathError, 11, t.del))))
       .child(h_flex().h(28).flex_none().mx(8).my(6).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
@@ -871,6 +1082,7 @@ export class Files {
             // A previewed page's browser stops streaming frames while Files is off screen.
             shown: () => activePanel() === 'files',
           }))))
+      .when(Boolean(bubble), (el) => el.child(bubble))
       .when(Boolean(toastOn), (el) => el.child(div().absolute().bottom(14).left(0).right(0).flex().justify_center()
         .child(div().max_w(360).truncate().px(12).py(8).rounded(8).bg(t.foreground).text_color(t.canvas).font_family(MONO).text_size(12).child(this.toast))))
   }

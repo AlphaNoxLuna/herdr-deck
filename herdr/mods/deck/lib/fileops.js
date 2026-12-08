@@ -52,6 +52,14 @@ export function targetCreateDir(root, sel, rows) {
   return hit.e.dir ? hit.e.path : parentDir(hit.e.path)
 }
 
+/** Whether `srcPath` can be moved directly into `targetDir` (rejects same parent, self, or own child). */
+export function canMoveEntry(srcPath, srcIsDir, targetDir) {
+  if (!srcPath || !targetDir) return false
+  if (parentDir(srcPath) === targetDir) return false
+  if (srcIsDir && isPathOrDescendant(targetDir, srcPath)) return false
+  return true
+}
+
 /** sh -c CREATE_ENTRY_SH deck <path> <1: folder, 0: file> */
 export const CREATE_ENTRY_SH = [
   'if [ -e "$1" ] || [ -L "$1" ]; then echo "Already exists" >&2; exit 17; fi',
@@ -64,6 +72,7 @@ export const RENAME_ENTRY_SH = [
   'src=$1 dst=$2',
   '[ "$src" = "$dst" ] && exit 0',
   'if ! [ -e "$src" ] && ! [ -L "$src" ]; then echo "No such file or directory" >&2; exit 2; fi',
+  'case "$dst" in "$src"/*) echo "Cannot move a folder into itself" >&2; exit 22 ;; esac',
   'sdir=$(dirname -- "$src") ddir=$(dirname -- "$dst")',
   'sbase=$(basename -- "$src" | tr "[:upper:]" "[:lower:]")',
   'dbase=$(basename -- "$dst" | tr "[:upper:]" "[:lower:]")',
