@@ -4,8 +4,9 @@
 // work area (Files' "Open in a tab").
 import { div, image } from 'gpui-kit'
 import { h_flex, v_flex, Editor, EditorState, TextView } from 'gpui-base'
-import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared, openOverlay, checking } from 'herdr'
+import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shared, setShared, checking } from 'herdr'
 import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
+import { openUnsavedDialog } from './confirm.js'
 import { selectTab } from './nav.js'
 import { BrowserTab } from './browser.js'
 import { fileUrl } from './lib/browser.js'
@@ -17,6 +18,15 @@ const MAX_TEXT = 400_000
 const MAX_REMOTE_IMAGE = 384 * 1024
 
 const themeKey = (t) => `${t.background}:${t.accent}`
+
+function saveReason(msg) {
+  return ({
+    'Cannot start saving this file': tr('Cannot start saving this file'),
+    'Cannot create temp file': tr('Cannot create temp file'),
+    'Write failed': tr('Write failed'),
+    'Cannot finish saving this file': tr('Cannot finish saving this file'),
+  })[msg] ?? msg
+}
 
 function syntax(t) {
   return {
@@ -56,6 +66,7 @@ export class Preview {
     this.savedText = null
     this.editable = false
     this.saving = false
+    this.saveSeq = 0
     this.picRev = 0
     // An HTML file in "Rendered" mode is drawn by a headless Chromium of its own (see startBrowser).
     this.browser = null
@@ -65,6 +76,10 @@ export class Preview {
 
   isDirty() {
     return Boolean(this.editable && this.text !== null && this.savedText !== null && this.text !== this.savedText)
+  }
+
+  codeLang() {
+    return this.kind === 'markdown' ? 'markdown' : this.kind === 'svg' ? 'xml' : langOf(this.path)
   }
 
   release() {
@@ -83,6 +98,7 @@ export class Preview {
 
   close() {
     this.gone = true
+    this.saveSeq++
     this.disposeBrowser()
     this.release()
     this.path = null
@@ -102,6 +118,7 @@ export class Preview {
       }
       return
     }
+    this.saveSeq++
     this.release()
     this.disposeBrowser()
     this.gone = false
@@ -158,12 +175,25 @@ export class Preview {
     cx.notify()
   }
 
-  /** Updates the open file's path in place after a tree rename without closing or dropping edits. */
+  /** Updates the open file's path, kind and syntax after a tree rename without closing or dropping edits. */
   renamePath(oldPath, newPath, cx) {
     if (!this.path) return
     const next = remapPath(this.path, oldPath, newPath)
     if (next === this.path) return
+    const prevLang = this.codeLang()
+    const nextKind = fileKind(next)
     this.path = next
+    this.kind = nextKind
+    const renderable = nextKind === 'markdown' || nextKind === 'html' || nextKind === 'svg'
+    if (!renderable && this.mode === 'rendered') {
+      this.disposeBrowser()
+      this.mode = 'raw'
+    } else if (nextKind !== 'html' && this.browser) {
+      this.disposeBrowser()
+    }
+    if (this.code && this.codeLang() !== prevLang) {
+      this.rebuildCode(palette())
+    }
     cx.notify()
   }
 
@@ -185,10 +215,9 @@ export class Preview {
   }
 
   makeCode(t) {
-    const lang = this.kind === 'markdown' ? 'markdown' : this.kind === 'svg' ? 'xml' : langOf(this.path)
     this.codeThemeKey = themeKey(t)
     const code = EditorState.new({
-      language: lang,
+      language: this.codeLang(),
       readonly: !this.editable,
       value: this.text ?? '',
       soft_wrap: this.wrap,
@@ -208,6 +237,18 @@ export class Preview {
     this.code = code
   }
 
+  rebuildCode(t) {
+    const sel = this.code ? this.code.selected_range() : null
+    if (this.code) {
+      this.text = this.code.value()
+      this.oldCodes.push(this.code)
+    }
+    this.makeCode(t)
+    if (sel && this.code) {
+      try { this.code.set_selected_range(sel) } catch {}
+    }
+  }
+
   setText(text) {
     this.text = text
     this.makeCode(palette())
@@ -222,15 +263,7 @@ export class Preview {
     cx.spawn(async (cx) => {
       this.remakingCode = false
       if (this.path !== path || this.text === null) return
-      const sel = this.code ? this.code.selected_range() : null
-      if (this.code) {
-        this.text = this.code.value()
-        this.oldCodes.push(this.code)
-      }
-      this.makeCode(palette())
-      if (sel && this.code) {
-        try { this.code.set_selected_range(sel) } catch {}
-      }
+      this.rebuildCode(palette())
       cx.notify()
     })
   }
@@ -244,11 +277,17 @@ export class Preview {
     if (next === this.savedText) return true
     const target = this.path
     const on = this.on
+    const seq = ++this.saveSeq
     this.saving = true
     cx.notify()
     try {
       const res = await writeFileText(exec, target, next, { on })
-      if (this.path !== target || this.gone) return false
+      if (this.saveSeq !== seq || this.gone) return false
+      if (this.path !== target) {
+        this.saving = false
+        cx.notify()
+        return false
+      }
       this.savedText = next
       this.size = res.size
       this.saving = false
@@ -262,11 +301,15 @@ export class Preview {
       cx.notify()
       return true
     } catch (e) {
-      if (this.path === target) {
+      if (this.saveSeq === seq && !this.gone) {
         this.saving = false
         cx.notify()
       }
-      notify({ title: tr("Couldn't save {name}", { name: basename(target) }), body: String(e?.message ?? e), level: 'error' })
+      notify({
+        title: tr("Couldn't save {name}", { name: basename(target) }),
+        body: saveReason(String(e?.message ?? e)),
+        level: 'error',
+      })
       return false
     }
   }
@@ -416,7 +459,7 @@ export function openFileTab(path, on, root) {
   const taken = tabs.some((tb) => tb.name === basename(path) && holds(tb))
   const name = taken ? `${basename(path)} · ${basename(parentDir(path))}` : basename(path)
   setShared(FILE_TABS, Object.fromEntries([...Object.entries(known), [`${space?.id}\0${name}`, { path, on: on ?? null }]].slice(-50)))
-  run('tab.new', { name, mod: 'deck', props: { part: 'file', path, on: on ?? null, root } })
+  run('tab.new', { name, mod: 'deck', props: { part: 'file', path, on: on ?? null, root, space: space?.id ?? null, tabName: name } })
 }
 
 /** A tab whose only pane shows one file: props { path, on, root }. A linked file opens in a tab of its own. */
@@ -434,6 +477,34 @@ export class FileTab {
     this.preview.close()
   }
 
+  /** Finds this FileTab's own tab id so background events never close an unrelated active tab. */
+  findTabId() {
+    const holds = (tab) => panes().some((p) => p.tab === tab.id && p.mod === 'deck')
+    const all = spaces()
+    const targetSpace = this.p.space ? all.find((s) => s.id === this.p.space) : null
+    if (targetSpace && this.p.tabName) {
+      const hit = targetSpace.tabs.find((tb) => tb.name === this.p.tabName && holds(tb))
+      if (hit) return hit.id
+    }
+    const known = shared(FILE_TABS) ?? {}
+    const on = this.p.on ?? null
+    for (const s of all) {
+      if ((s.machine ?? null) !== on) continue
+      for (const tb of s.tabs) {
+        if (!holds(tb)) continue
+        const rec = known[`${s.id}\0${tb.name}`]
+        if (rec && rec.path === this.p.path && (rec.on ?? null) === on) return tb.id
+      }
+    }
+    return null
+  }
+
+  closeOwnTab(allowActiveFallback = false) {
+    const id = this.findTabId()
+    if (id) run('tab.close', { id })
+    else if (allowActiveFallback) run('tab.close')
+  }
+
   handleShared(cx) {
     const ev = shared(FILE_EVENTS)
     if (ev?.at > this.eventAt) {
@@ -441,8 +512,15 @@ export class FileTab {
       const on = this.p.on ?? null
       if ((ev.on ?? null) === on && this.p.path && isPathOrDescendant(this.p.path, ev.path)) {
         cx.timer.after(0, (cx) => {
-          if (ev.op === 'deleted') run('tab.close')
-          else if (ev.op === 'renamed' && ev.newPath) {
+          if (ev.op === 'deleted') {
+            const id = this.findTabId()
+            if (id) run('tab.close', { id })
+            else {
+              this.preview.error = tr('This file is no longer there')
+              this.preview.editable = false
+              cx.notify()
+            }
+          } else if (ev.op === 'renamed' && ev.newPath) {
             this.p.path = remapPath(this.p.path, ev.path, ev.newPath)
             this.preview.renamePath(ev.path, ev.newPath, cx)
           }
@@ -455,11 +533,11 @@ export class FileTab {
       if (this.confirmToken && rep.token === this.confirmToken) {
         this.confirmToken = null
         cx.timer.after(0, (cx) => {
-          if (rep.value === 'discard') run('tab.close')
+          if (rep.value === 'discard') this.closeOwnTab(true)
           else if (rep.value === 'save') {
             cx.spawn(async (cx) => {
               const ok = await this.preview.save(cx, (p) => this.onSaved(p))
-              if (ok) run('tab.close')
+              if (ok) this.closeOwnTab(true)
             })
           }
         })
@@ -478,27 +556,14 @@ export class FileTab {
   }
 
   requestClose() {
-    if (!this.preview.isDirty()) return run('tab.close')
+    if (!this.preview.isDirty()) return this.closeOwnTab(true)
     this.confirmToken = `ft-${Date.now().toString(36)}`
-    openOverlay({
-      mod: 'deck',
-      kind: 'dialog',
-      width: 400,
-      height: 178,
-      props: {
-        part: 'confirm',
-        title: tr('Unsaved changes'),
-        target: basename(this.p.path),
-        machine: this.p.on ?? null,
-        body: tr('Save your changes before closing this tab?'),
-        replyKey: FILETAB_CONFIRM,
-        token: this.confirmToken,
-        actions: [
-          { label: tr('Cancel'), value: 'cancel' },
-          { label: tr('Discard'), value: 'discard', tone: 'danger' },
-          { label: tr('Save'), value: 'save', tone: 'primary', default: true },
-        ],
-      },
+    openUnsavedDialog({
+      path: this.p.path,
+      on: this.p.on ?? null,
+      body: tr('Save your changes before closing this tab?'),
+      replyKey: FILETAB_CONFIRM,
+      token: this.confirmToken,
     })
   }
 

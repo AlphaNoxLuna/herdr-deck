@@ -57,9 +57,8 @@ export class Menu {
       if (item.header) return div().px(8).pt(7).pb(5).font_family(MONO).text_size(10).font_medium().text_color(t.dim).truncate().child(item.header.toUpperCase())
       const k = actionable.indexOf(item) === this.at
       const danger = Boolean(item.danger)
-      const dangerFg = t.light ? t.surface : t.canvas
       const activeBg = danger ? t.del : t.accent
-      const activeFg = danger ? dangerFg : t.accent_foreground
+      const activeFg = danger ? t.dangerFg : t.accent_foreground
       return h_flex().id(`mi-${n}`).h(28).px(8).gap(10).items_center().rounded(5).cursor_pointer()
         .bg(k ? activeBg : '#00000000').text_color(k ? activeFg : danger ? t.del : t.fg2)
         .hover((s) => s.bg(activeBg).text_color(activeFg))

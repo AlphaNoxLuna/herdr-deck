@@ -5,6 +5,7 @@ import { div } from 'gpui-kit'
 import { h_flex, v_flex, Input, ScrollHandle } from 'gpui-base'
 import { exec, watchFolder, home, shared, setShared, openOverlay, settings, window, checking, notify } from 'herdr'
 import { palette, MONO, icon, iconButton, mono, machineTag, load, save, tr, Field } from './ui.js'
+import { openUnsavedDialog } from './confirm.js'
 import { Preview, openFileTab, syncFileTabPaths } from './preview.js'
 import { here, pickedRoot, pickRoot, activePanel } from './nav.js'
 import { DOWNLOAD_SH } from './lib/download.js'
@@ -14,6 +15,7 @@ import {
   validateEntryName,
   stemEndOffset,
   remapPath,
+  remapDirEntries,
   isPathOrDescendant,
   targetCreateDir,
   CREATE_ENTRY_SH,
@@ -60,6 +62,16 @@ function opReason(reason) {
   })[reason] ?? reason
 }
 
+function entryLeading(t, isDir, isOpen, name) {
+  const badge = fileBadge(name, t.light)
+  return [
+    isDir ? icon(isOpen ? 'chevron-down' : 'chevron', 12).text_color(t.dim) : div().w(12).flex_none(),
+    isDir
+      ? icon(isOpen ? 'folder-open' : 'folder', 14).text_color(t.muted)
+      : div().w(18).flex_none().font_family(MONO).text_size(8.5).font_bold().text_center().text_color(badge.color).child(badge.label),
+  ]
+}
+
 export class Files {
   constructor(cx) {
     this.dirs = new Map()
@@ -75,21 +87,21 @@ export class Files {
     this.scroll = ScrollHandle.new()
     this.keys = cx.focus_handle()
     this.op = null
-    this.opVal = ''
-    this.opError = null
-    this.opBusy = false
-    this.opDone = false
-    this.opStartedAt = 0
     this.pendingConfirm = null
     this.filterInput = new Field('Filter loaded files…').on('change', (_e, cx) => { this.filter = this.filterInput.value(); cx.notify() })
     this.pathInput = new Field('A folder, ~ for home')
       .on('submit', (_e, cx) => this.submitPath(cx))
       .on('blur', (_e, cx) => { this.editing = false; cx.notify() })
     this.opInput = new Field('Name…')
-      .on('change', (_e, cx) => { this.opVal = this.opInput.value(); this.opError = null; cx.notify() })
+      .on('change', (_e, cx) => {
+        if (!this.op) return
+        this.op.val = this.opInput.value()
+        this.op.error = null
+        cx.notify()
+      })
       .on('submit', (_e, cx) => this.submitTreeOp(cx))
       .on('blur', (_e, cx) => {
-        if (this.op && !this.opBusy && !this.opDone && Date.now() - this.opStartedAt >= 180) this.cancelTreeOp(cx)
+        if (this.op && !this.op.busy && Date.now() - this.op.startedAt >= 180) this.cancelTreeOp(cx)
       })
     this.cmdAt = shared('deck.files.cmd')?.at ?? 0
     this.requestAt = shared('deck.files.request')?.at ?? 0
@@ -123,8 +135,6 @@ export class Files {
     this.dirs = new Map()
     this.sel = null
     this.op = null
-    this.opError = null
-    this.opBusy = false
     this.git = null
     this.marks = { files: new Map(), dirs: new Set() }
     if (h.on && !(h.on in this.homes)) {
@@ -255,29 +265,20 @@ export class Files {
     cx.notify()
   }
 
+  previewMatches(path, on) {
+    return Boolean(this.preview.path) && (this.preview.on ?? null) === (on ?? null) && isPathOrDescendant(this.preview.path, path)
+  }
+
   guardDirty(cx, action) {
     if (!this.preview.isDirty()) return action(cx)
     const token = `unsaved-${Date.now().toString(36)}`
     this.pendingConfirm = { kind: 'unsaved', token, action }
-    openOverlay({
-      mod: 'deck',
-      kind: 'dialog',
-      width: 400,
-      height: 178,
-      props: {
-        part: 'confirm',
-        title: tr('Unsaved changes'),
-        target: basename(this.preview.path),
-        machine: this.preview.on ?? null,
-        body: tr('Save your changes before leaving this file?'),
-        replyKey: FILES_CONFIRM,
-        token,
-        actions: [
-          { label: tr('Cancel'), value: 'cancel' },
-          { label: tr('Discard'), value: 'discard', tone: 'danger' },
-          { label: tr('Save'), value: 'save', tone: 'primary', default: true },
-        ],
-      },
+    openUnsavedDialog({
+      path: this.preview.path,
+      on: this.preview.on ?? null,
+      body: tr('Save your changes before leaving this file?'),
+      replyKey: FILES_CONFIRM,
+      token,
     })
   }
 
@@ -336,6 +337,15 @@ export class Files {
 
   // ---- file / folder create, rename, delete
 
+  scrollOpIntoView(op) {
+    if (!op) return
+    if (op.kind !== 'rename' && op.parent === this.root) return this.scroll.scroll_to_item(0)
+    const rows = this.rows()
+    const target = op.kind === 'rename' ? op.entry.path : op.parent
+    const i = rows.findIndex((r) => r.e.path === target)
+    if (i >= 0) this.scroll.scroll_to_item(op.kind === 'rename' ? i : i + 1)
+  }
+
   startCreate(parent, dir, cx) {
     if (!parent) return
     if (this.filter) {
@@ -343,33 +353,28 @@ export class Files {
       this.filterInput.set_value('')
     }
     if (parent !== this.root) this.toggle(parent, cx, true)
-    this.op = { kind: dir ? 'new-folder' : 'new-file', parent }
-    this.opVal = ''
-    this.opError = null
-    this.opBusy = false
-    this.opDone = false
-    this.opStartedAt = Date.now()
+    this.op = { kind: dir ? 'new-folder' : 'new-file', parent, val: '', error: null, busy: false, startedAt: Date.now() }
     this.opInput.set_value('')
     this.opInput.focus()
+    this.scrollOpIntoView(this.op)
     cx.timer.after(30, () => {
-      if (this.op && !this.opBusy) this.opInput.focus()
+      if (this.op && !this.op.busy) {
+        this.opInput.focus()
+        this.scrollOpIntoView(this.op)
+      }
     })
     cx.notify()
   }
 
   startRename(entry, cx) {
     this.sel = entry.path
-    this.op = { kind: 'rename', entry }
-    this.opVal = entry.name
-    this.opError = null
-    this.opBusy = false
-    this.opDone = false
-    this.opStartedAt = Date.now()
+    this.op = { kind: 'rename', entry, val: entry.name, error: null, busy: false, startedAt: Date.now() }
     this.opInput.set_value(entry.name)
     this.opInput.focus()
     this.opInput.state().set_selected_range({ start: 0, end: stemEndOffset(entry.name, entry.dir) })
+    this.scrollOpIntoView(this.op)
     cx.timer.after(30, () => {
-      if (this.op?.kind === 'rename' && !this.opBusy) {
+      if (this.op?.kind === 'rename' && !this.op.busy) {
         this.opInput.focus()
         this.opInput.state().set_selected_range({ start: 0, end: stemEndOffset(entry.name, entry.dir) })
       }
@@ -379,30 +384,25 @@ export class Files {
 
   cancelTreeOp(cx) {
     this.op = null
-    this.opVal = ''
-    this.opError = null
-    this.opBusy = false
-    this.opDone = false
     this.keys.focus()
     cx.notify()
   }
 
   submitTreeOp(cx) {
-    if (!this.op || this.opBusy || this.opDone) return
     const op = this.op
+    if (!op || op.busy) return
     const parent = op.kind === 'rename' ? parentDir(op.entry.path) : op.parent
     const currentName = op.kind === 'rename' ? op.entry.name : null
     const siblings = this.dirs.get(parent)
     const v = validateEntryName(this.opInput.value(), Array.isArray(siblings) ? siblings : [], currentName)
     if (v.empty || v.unchanged) return this.cancelTreeOp(cx)
     if (!v.ok) {
-      this.opError = opReason(v.reason)
+      op.error = opReason(v.reason)
       cx.notify()
       return
     }
-    this.opBusy = true
-    this.opDone = true
-    this.opError = null
+    op.busy = true
+    op.error = null
     const target = joinPath(parent, v.name)
     const key = this.key
     const on = this.on
@@ -414,25 +414,25 @@ export class Files {
           if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Rename failed'))
           if (this.key !== key) return
           this.op = null
-          this.opBusy = false
           if (v.name.startsWith('.') && !this.showHidden) {
             this.showHidden = true
             save('files.hidden', true)
           }
-          const wasExpanded = this.expanded.has(op.entry.path)
           this.expanded = new Set([...this.expanded].map((p) => remapPath(p, op.entry.path, target)))
           save('files.expanded', [...this.expanded].slice(-300))
           const nextDirs = new Map()
-          for (const [k, val] of this.dirs) nextDirs.set(remapPath(k, op.entry.path, target), val)
+          for (const [k, val] of this.dirs) {
+            nextDirs.set(remapPath(k, op.entry.path, target), remapDirEntries(val, op.entry.path, target))
+          }
           this.dirs = nextDirs
           if (this.sel) this.sel = remapPath(this.sel, op.entry.path, target)
-          if (this.preview.path && isPathOrDescendant(this.preview.path, op.entry.path)) {
-            this.preview.renamePath(op.entry.path, target, cx)
-          }
+          if (this.previewMatches(op.entry.path, on)) this.preview.renamePath(op.entry.path, target, cx)
           syncFileTabPaths('renamed', op.entry.path, on, target)
           setShared(FILES_EVENT, { op: 'renamed', path: op.entry.path, newPath: target, on: on ?? null, at: Date.now() })
           this.load(parent, cx, true)
-          if (op.entry.dir && wasExpanded) this.load(target, cx, true)
+          if (op.entry.dir) {
+            for (const d of this.expanded) if (isPathOrDescendant(d, target)) this.load(d, cx, true)
+          }
           this.loadGit(cx)
           this.say(on ? tr('Renamed to {name} on {machine}', { name: v.name, machine: on }) : tr('Renamed to {name}', { name: v.name }), cx)
         } else {
@@ -441,7 +441,6 @@ export class Files {
           if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Create failed'))
           if (this.key !== key) return
           this.op = null
-          this.opBusy = false
           if (v.name.startsWith('.') && !this.showHidden) {
             this.showHidden = true
             save('files.hidden', true)
@@ -454,10 +453,9 @@ export class Files {
           if (!isDir && !this.preview.isDirty()) this.preview.open(cx, target, on, { focus: true })
         }
       } catch (e) {
-        if (this.key !== key) return
-        this.opBusy = false
-        this.opDone = false
-        this.opError = opReason(String(e?.message ?? e))
+        if (this.key !== key || this.op !== op) return
+        op.busy = false
+        op.error = opReason(String(e?.message ?? e))
         this.opInput.focus()
         cx.notify()
       }
@@ -506,7 +504,7 @@ export class Files {
       save('files.expanded', [...this.expanded].slice(-300))
       for (const k of [...this.dirs.keys()]) if (isPathOrDescendant(k, entry.path)) this.dirs.delete(k)
       if (this.sel && isPathOrDescendant(this.sel, entry.path)) this.sel = null
-      if (this.preview.path && isPathOrDescendant(this.preview.path, entry.path)) this.preview.close()
+      if (this.previewMatches(entry.path, on)) this.preview.close()
       syncFileTabPaths('deleted', entry.path, on)
       setShared(FILES_EVENT, { op: 'deleted', path: entry.path, on: on ?? null, at: Date.now() })
       this.load(parent, cx, true)
@@ -600,8 +598,9 @@ export class Files {
 
   /** Moves the preview to a tab of its own in the work area (the file's tab, when one is open). */
   openInTab(path, cx) {
+    const on = this.preview.on ?? null
     this.guardDirty(cx, (cx) => {
-      openFileTab(path, this.on, this.root)
+      openFileTab(path, on, this.root)
       this.preview.close()
       cx.notify()
     })
@@ -609,8 +608,9 @@ export class Files {
 
   onFileSaved(path, cx) {
     const name = basename(path)
-    this.loadGit(cx)
-    this.say(this.on ? tr('Saved {name} on {machine}', { name, machine: this.on }) : tr('Saved {name}', { name }), cx)
+    const on = this.preview.on ?? null
+    if ((on ?? null) === (this.on ?? null)) this.loadGit(cx)
+    this.say(on ? tr('Saved {name} on {machine}', { name, machine: on }) : tr('Saved {name}', { name }), cx)
   }
 
   /**
@@ -669,7 +669,9 @@ export class Files {
       const r = rows[n]
       if (!r) return
       this.sel = r.e.path
-      if (!r.e.dir && this.preview.path && !this.preview.isDirty()) this.preview.open(cx, r.e.path, this.on)
+      if (!r.e.dir && this.preview.path && !this.preview.isDirty() && (this.preview.on ?? null) === (this.on ?? null)) {
+        this.preview.open(cx, r.e.path, this.on)
+      }
       this.scroll.scroll_to_item(n)
     }
     if (e.key === 'down') move(i < 0 ? 0 : Math.min(rows.length - 1, i + 1))
@@ -757,8 +759,9 @@ export class Files {
       .child(text)
   }
 
-  inlineRow(t, depth, isDir, isOpen, cx) {
-    const badge = fileBadge(this.opVal.trim() || 'file', t.light)
+  inlineRow(t, depth, isDir, isOpen) {
+    const val = this.op?.val ?? ''
+    const err = this.op?.error ?? null
     return v_flex().id('f-inline-op').flex_none()
       .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
       .on_mouse_down('right', (_e, cx) => cx.stop_propagation())
@@ -766,19 +769,15 @@ export class Files {
         if (e.key === 'escape') { cx.stop_propagation(); this.cancelTreeOp(cx) }
       })
       .child(h_flex().h(26).pl(8 + depth * 14).pr(10).gap(6).items_center().bg(t.selected)
-        .child(isDir ? icon(isOpen ? 'chevron-down' : 'chevron', 12).text_color(t.dim) : div().w(12).flex_none())
-        .child(isDir
-          ? icon(isOpen ? 'folder-open' : 'folder', 14).text_color(t.muted)
-          : div().w(18).flex_none().font_family(MONO).text_size(8.5).font_bold().text_center().text_color(badge.color).child(badge.label))
+        .children(entryLeading(t, isDir, isOpen, val.trim() || 'file'))
         .child(div().flex_1().min_w(0).h(22).px(6).flex().items_center().rounded(4).border_1()
-          .border_color(this.opError ? t.del : t.accent).bg(t.well)
+          .border_color(err ? t.del : t.accent).bg(t.well)
           .child(Input.new(this.opInput.state()).h_full().text_size(12.5).text_color(t.foreground))))
-      .when(Boolean(this.opError), (el) => el.child(div().pl(44 + depth * 14).pr(10).py(2).child(mono(t, this.opError, 10.5, t.del))))
+      .when(Boolean(err), (el) => el.child(div().pl(44 + depth * 14).pr(10).py(2).child(mono(t, err, 10.5, t.del))))
   }
 
   row(t, { e, depth, open }, cx) {
     const mark = this.marks.files.get(e.path)
-    const badge = fileBadge(e.name, t.light)
     const markColor = mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : mark === 'R' ? t.done : t.muted
     const st = e.dir ? this.dirs.get(e.path) : null
     const sel = this.sel === e.path
@@ -795,10 +794,7 @@ export class Files {
         cx.notify()
       })
       .on_mouse_down('right', (_ev, cx) => { cx.stop_propagation(); this.sel = e.path; this.menu(e); cx.notify() })
-      .child(e.dir ? icon(open ? 'chevron-down' : 'chevron', 12).text_color(t.dim) : div().w(12).flex_none())
-      .child(e.dir
-        ? icon(open ? 'folder-open' : 'folder', 14).text_color(t.muted)
-        : div().w(18).flex_none().font_family(MONO).text_size(8.5).font_bold().text_center().text_color(badge.color).child(badge.label))
+      .children(entryLeading(t, e.dir, open, e.name))
       .child(div().min_w(0).truncate().text_size(12.5)
         .text_color(mark === 'M' ? t.warn : mark === 'A' || mark === 'U' ? t.add : mark === 'D' ? t.del : e.hidden ? t.dim : t.fg2)
         .when(mark === 'D', (el) => el.line_through())
@@ -823,12 +819,12 @@ export class Files {
     const toastOn = this.toast && Date.now() - this.toastAt < 2000
     const creatingInRoot = (this.op?.kind === 'new-file' || this.op?.kind === 'new-folder') && this.op.parent === this.root
     const treeChildren = [
-      ...(creatingInRoot ? [this.inlineRow(t, 0, this.op.kind === 'new-folder', false, cx)] : []),
+      ...(creatingInRoot ? [this.inlineRow(t, 0, this.op.kind === 'new-folder', false)] : []),
       ...rows.flatMap((r) => {
         const isRenaming = this.op?.kind === 'rename' && this.op.entry.path === r.e.path
         const creatingChild = (this.op?.kind === 'new-file' || this.op?.kind === 'new-folder') && this.op.parent === r.e.path
-        const main = isRenaming ? this.inlineRow(t, r.depth, r.e.dir, r.open, cx) : this.row(t, r, cx)
-        return creatingChild ? [main, this.inlineRow(t, r.depth + 1, this.op.kind === 'new-folder', false, cx)] : [main]
+        const main = isRenaming ? this.inlineRow(t, r.depth, r.e.dir, r.open) : this.row(t, r, cx)
+        return creatingChild ? [main, this.inlineRow(t, r.depth + 1, this.op.kind === 'new-folder', false)] : [main]
       }),
     ]
     const tree = v_flex().id('f-tree').flex_1().min_h(0).pt(2).pb(10).overflow_y_scrollbar().track_scroll(this.scroll)

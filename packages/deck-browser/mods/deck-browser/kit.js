@@ -94,6 +94,7 @@ export function palette() {
     line2,
     add: t.ansi2,
     del: t.ansi1,
+    dangerFg: light ? t.surface : t.canvas,
     warn: t.ansi3,
     markBg: light ? t.surface : mix(t.canvas, t.surface, 0.2),
     markCellBg: light ? mix(t.canvas, t.chrome, 0.5) : mix(t.surface, t.raised, 0.55),

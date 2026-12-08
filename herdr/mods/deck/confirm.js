@@ -2,8 +2,33 @@
 // value to `props.replyKey` via shared() and closes itself.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
-import { props, closeOverlay, setShared } from 'herdr'
-import { palette, MONO, machineTag } from './ui.js'
+import { props, openOverlay, closeOverlay, setShared } from 'herdr'
+import { palette, MONO, machineTag, tr } from './ui.js'
+import { basename } from './lib/format.js'
+
+/** Opens the shared Save / Discard / Cancel prompt for an unsaved file. */
+export function openUnsavedDialog({ path, on, body, replyKey, token }) {
+  openOverlay({
+    mod: 'deck',
+    kind: 'dialog',
+    width: 400,
+    height: 178,
+    props: {
+      part: 'confirm',
+      title: tr('Unsaved changes'),
+      target: basename(path),
+      machine: on ?? null,
+      body,
+      replyKey,
+      token,
+      actions: [
+        { label: tr('Cancel'), value: 'cancel' },
+        { label: tr('Discard'), value: 'discard', tone: 'danger' },
+        { label: tr('Save'), value: 'save', tone: 'primary', default: true },
+      ],
+    },
+  })
+}
 
 export class ConfirmDialog {
   constructor(cx, p = {}) {
@@ -22,11 +47,10 @@ export class ConfirmDialog {
   }
 
   actionButton(t, a, i) {
-    const dangerFg = t.light ? t.surface : t.canvas
     const primary = a.tone === 'primary'
     const danger = a.tone === 'danger'
     const bg = primary ? t.accent : danger ? t.del : '#00000000'
-    const fg = primary ? t.accent_foreground : danger ? dangerFg : t.fg2
+    const fg = primary ? t.accent_foreground : danger ? t.dangerFg : t.fg2
     const border = primary ? t.accent : danger ? t.del : t.line2
     return h_flex().id(`confirm-act-${i}`).h(30).px(12).items_center().justify_center().rounded(7).border_1()
       .border_color(border).bg(bg).text_size(12.5).font_medium().text_color(fg).cursor_pointer()

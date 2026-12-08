@@ -8,6 +8,7 @@ import {
   validateEntryName,
   stemEndOffset,
   remapPath,
+  remapDirEntries,
   isPathOrDescendant,
   targetCreateDir,
   CREATE_ENTRY_SH,
@@ -46,6 +47,15 @@ test('remapPath and isPathOrDescendant match exact paths and children without ma
   assert.equal(isPathOrDescendant('/a/src', '/a/src'), true)
   assert.equal(isPathOrDescendant('/a/src/x.js', '/a/src'), true)
   assert.equal(isPathOrDescendant('/a/src2/x.js', '/a/src'), false)
+  const nested = [
+    { name: 'deep.js', path: '/a/src/sub/deep.js', dir: false },
+    { name: 'other.js', path: '/a/src-old/other.js', dir: false },
+  ]
+  assert.deepEqual(remapDirEntries(nested, '/a/src', '/a/lib'), [
+    { name: 'deep.js', path: '/a/lib/sub/deep.js', dir: false },
+    { name: 'other.js', path: '/a/src-old/other.js', dir: false },
+  ])
+  assert.equal(remapDirEntries('loading', '/a/src', '/a/lib'), 'loading')
 })
 
 test('targetCreateDir targets selected folder, selected file parent, or root fallback', () => {

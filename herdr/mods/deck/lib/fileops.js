@@ -31,6 +31,12 @@ export function remapPath(path, oldPrefix, newPrefix) {
   return path
 }
 
+/** Rewrites cached directory entries' paths after an ancestor folder is renamed. */
+export function remapDirEntries(entries, oldPrefix, newPrefix) {
+  if (!Array.isArray(entries)) return entries
+  return entries.map((e) => ({ ...e, path: remapPath(e.path, oldPrefix, newPrefix) }))
+}
+
 /** True when `path` is `target` itself or sits inside `target/`. */
 export function isPathOrDescendant(path, target) {
   return Boolean(path && target) && (path === target || path.startsWith(target + '/'))
