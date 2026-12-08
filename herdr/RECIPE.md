@@ -29,7 +29,7 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
 - **Agents:** clicking an agent focuses its pane, switching space and tab. A helper opens as a peek over its parent. Rows can be dragged to reorder. Machine grouping shows one group per machine. The filter, grouping and folds persist.
 - **Board:** BOARD pins an "Agent board" tab first in every space's strip. It shows four columns (Needs you, Working, Done, Idle) of cards with program, machine tag, title, space and time, as 4 columns wide, 2×2 medium or 1 column narrow. Clicking a card goes to that agent's tab.
 - **Spaces:** machine groups fold, and machines reorder by drag. `+` starts a space on that machine, and an offline machine offers Reconnect. A space's menu is Herdr's own.
-- **New menu** (`+` in the strip): Terminal, Browser, the agents installed on the space's machine (keys 1–9, ↑↓, Enter), New space, New worktree…, Open worktree…, and Configure for that machine's agent entries.
+- **New menu** (`+` in the strip): Terminal, Browser, the agents installed on the space's machine (keys 1–9, ↑↓, Enter), New space, New worktree…, Open worktree…, and Configure for that machine's agent entries. Newly opened tabs of any kind (terminal, browser, agent, file preview or handoff) are moved to the end of their space's tab strip.
 - **Files:** a tree of the focused terminal's folder, local or remote, with git marks. It has a filter, toolbar buttons for new file / new folder, drag-and-drop moving with a cursor bubble and hover-expand, a dotfiles toggle, an editable preview below (code with save button and `⌘S`, Markdown rendered or raw, HTML drawn by an embedded headless Chromium or raw, images) or in a tab of its own, and a menu (new file, new folder, rename, delete, copy path, open terminal here, reveal, download from a remote machine).
 - **Git:** follows the focused tab's repository. Changes are grouped staged, unstaged and untracked, with unified or side-by-side diffs and wrap. History is a lane graph with ref chips, filters (first parent, current branch), commit details with files, and double-click to check out.
 - **Agent:** the focused tab's agent: terminal, machine, account, space, folder, session, log. Tokens, cost, cache read and write. A context-window bar (system/tools, conversation, free) with the auto-compact mark. Continue in another agent. Account and limits (5-hour and weekly, per login across machines).
@@ -50,7 +50,7 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
 - **`herdr` functions:** `spaces`, `panes`, `agents`, `terminals`, `machines`, `layout`, `focused`, `props`, `run`, `shared`, `setShared`, `theme`, `settings`, `keys`, `updates`, `window`, `nextCommand` (only in the `tabs` part), `openOverlay`, `closeOverlay`, `notify`, `exec`, `hc`, `knownAgents`, `readTextFile`, `writeTextFile`, `watchFolder`, `pickFiles`, `setAgentOrder`, `home`, `appHome` and `checking`.
 - **Commands it runs:**
   - `layout.select` (the `deck-stage` and `deck-panel` stacks), `layout.show`, `layout.toggle`, and `layout.set` (writes the accent into the layout's colors and focus border)
-  - `tab.new`, `tab.close`, `tab.select`, `tab.rename`
+  - `tab.new`, `tab.close`, `tab.select`, `tab.rename`, `tab.move`
   - `space.new`, `space.move`
   - `pane.focus`, `pane.split`, `pane.zoom`, `pane.close`
   - `terminal.peek`, `terminal.paste`

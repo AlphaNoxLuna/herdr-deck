@@ -1,11 +1,12 @@
 // The center strip: the space's tabs, a new tab, and show buttons for a hidden side column.
 import { div } from 'gpui-kit'
-import { h_flex } from 'gpui-base'
-import { spaces, panes, agents, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
+import { h_flex, ScrollHandle } from 'gpui-base'
+import { spaces, panes, agents, machines, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
 import { boardActive, boardOpen, needsLayoutAccentSync, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
 import { newMenuSpec } from './newmenu.js'
 import { BROWSER_TABS, browserTabKey, openBrowserTab } from './browser.js'
+import { reconcileNewTabs } from './lib/order.js'
 
 // Strong colors per sheet-side swatch, readable under a white letter.
 const STRONG = { ansi6: '#1b8a7e', ansi3: '#c8653a', ansi4: '#3f74d9', ansi5: '#7461e0', ansi2: '#2f8f55', ansi1: '#c24f84' }
@@ -42,6 +43,12 @@ export class Tabs {
     this.lastTab = null
     this.leavingBoard = false
     this.syncingAccent = false
+    this.tabOrder = checking() ? null : reconcileNewTabs(null, spaces(), machines()).state
+    this.pendingTabMoves = []
+    this.flushingTabMoves = false
+    this.scroll = ScrollHandle.new()
+    this.scrolledTab = null
+    this.scrolledIndex = -1
     if (checking()) return
     // Keep layout-level colors (cursor, selection, dividers, focus border) aligned with saved accent after reloads/reinstalls.
     cx.spawn(async () => syncLayoutAccent())
@@ -78,14 +85,47 @@ export class Tabs {
     })
   }
 
+  /** Defers moving newly created tabs to the end of their space out of render(). */
+  scheduleTabMoves(moves, cx) {
+    if (!moves.length) return
+    this.pendingTabMoves.push(...moves)
+    if (this.flushingTabMoves) return
+    this.flushingTabMoves = true
+    cx.spawn(async () => {
+      this.flushingTabMoves = false
+      const batch = this.pendingTabMoves.splice(0)
+      const bySpace = new Map(spaces().map((s) => [s.id, s]))
+      const countBySpace = new Map()
+      for (const m of batch) countBySpace.set(m.spaceId, (countBySpace.get(m.spaceId) ?? 0) + 1)
+      for (const m of batch) {
+        const tabs = bySpace.get(m.spaceId)?.tabs
+        if (!tabs?.length || !tabs.some((tb) => tb.id === m.id)) continue
+        if (countBySpace.get(m.spaceId) === 1 && tabs[tabs.length - 1]?.id === m.id) continue
+        run('tab.move', { id: m.id, index: tabs.length })
+      }
+    })
+  }
+
   render(cx) {
     const t = palette()
     if (!checking() && needsLayoutAccentSync()) {
       this.scheduleSyncAccent(cx)
     }
-    const space = spaces().find((s) => s.active)
+    const allSpaces = spaces()
+    if (!checking()) {
+      const reconciled = reconcileNewTabs(this.tabOrder, allSpaces, machines())
+      this.tabOrder = reconciled.state
+      if (reconciled.moves.length) this.scheduleTabMoves(reconciled.moves, cx)
+    }
+    const space = allSpaces.find((s) => s.active)
     const tabs = space?.tabs ?? []
-    const activeTabId = tabs.find((tb) => tb.active)?.id ?? null
+    const activeIndex = tabs.findIndex((tb) => tb.active)
+    const activeTabId = activeIndex >= 0 ? tabs[activeIndex].id : null
+    if (!checking() && (activeTabId !== this.scrolledTab || activeIndex !== this.scrolledIndex)) {
+      this.scrolledTab = activeTabId
+      this.scrolledIndex = activeIndex
+      if (activeIndex >= 0) this.scroll.scroll_to_item(activeIndex)
+    }
     const isBoardOpen = boardOpen()
     const onBoard = onBoardStage()
     let isBoardActive = isBoardOpen && onBoard
@@ -151,7 +191,9 @@ export class Tabs {
     return h_flex().id('deck-tabs').size_full().items_center().bg(t.chrome).border_b(1).border_color(t.border).overflow_hidden()
       .when(showLeft, (el) => el.pl(lightsRoom()).child(sideButton('tabs-show-left', 'panel-left', tr('Show sidebar'), () => toggle('deck-left')).border_r(1)))
       .when(isBoardOpen, (el) => el.child(boardTab()))
-      .child(h_flex().id('deck-tab-scroll').h_full().min_w(0).overflow_x_scroll().children(tabs.map(item)))
+      .child(h_flex().id('deck-tab-scroll').h_full().min_w(0).overflow_x_scroll().track_scroll(this.scroll)
+        .on_size_change((_size, cx) => { if (activeIndex >= 0) { this.scroll.scroll_to_item(activeIndex); cx.notify() } })
+        .children(tabs.map(item)))
       .child(h_flex().id('tab-new').h_full().px(12).flex_none().items_center().border_r(1).border_color(t.border)
         .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tr('New tab'))
         .on_mouse_down('left', stop)
