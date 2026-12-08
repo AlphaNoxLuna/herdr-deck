@@ -16,11 +16,12 @@ import { DeckSettings } from './settings.js'
 import { Board } from './board.js'
 import { NewMenu } from './newmenu.js'
 import { BrowserTab } from './browser.js'
+import { ConfirmDialog } from './confirm.js'
 
 // `browser` keeps tabs opened before the browser became the deck-browser mod; new ones open there.
 const PARTS = {
   head: Head, spaces: Spaces, foot: Foot, agents: Agents, tabs: Tabs, pane: PaneHead, rtabs: PanelTabs, files: Files, agent: Agent,
-  file: FileTab, settings: DeckSettings, board: Board, newmenu: NewMenu, browser: BrowserTab,
+  file: FileTab, settings: DeckSettings, board: Board, newmenu: NewMenu, browser: BrowserTab, confirm: ConfirmDialog,
 }
 
 export default class Deck extends View {

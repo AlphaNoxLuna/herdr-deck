@@ -56,9 +56,13 @@ export class Menu {
       if (item.sep) return div().h(1).mx(2).my(4).bg(t.line2)
       if (item.header) return div().px(8).pt(7).pb(5).font_family(MONO).text_size(10).font_medium().text_color(t.dim).truncate().child(item.header.toUpperCase())
       const k = actionable.indexOf(item) === this.at
+      const danger = Boolean(item.danger)
+      const dangerFg = t.light ? t.surface : t.canvas
+      const activeBg = danger ? t.del : t.accent
+      const activeFg = danger ? dangerFg : t.accent_foreground
       return h_flex().id(`mi-${n}`).h(28).px(8).gap(10).items_center().rounded(5).cursor_pointer()
-        .bg(k ? t.accent : '#00000000').text_color(k ? t.accent_foreground : t.fg2)
-        .hover((s) => s.bg(t.accent).text_color(t.accent_foreground))
+        .bg(k ? activeBg : '#00000000').text_color(k ? activeFg : danger ? t.del : t.fg2)
+        .hover((s) => s.bg(activeBg).text_color(activeFg))
         .on_click((_e, cx) => this.pick(item, cx))
         .when('check' in item, (el) => el.child(div().w(14).flex_none().when(Boolean(item.check), (el) => el.child(icon('check', 14)))))
         .when(Boolean(item.icon), (el) => el.child(icon(item.icon, 14).opacity(0.85)))

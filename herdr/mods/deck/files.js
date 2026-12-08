@@ -1,17 +1,30 @@
 // The Files page: a lazy tree of the focused terminal's folder (or one picked), git marks,
-// a filter, keyboard moves, a context menu for paths, and a preview below (or in a tab of its own).
-// Another machine's files and folders download to this computer.
+// a filter, keyboard moves, file/folder creation, rename and delete, a context menu, and an
+// editable preview below (or in a tab of its own). Works on this computer and remote machines.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Input, ScrollHandle } from 'gpui-base'
-import { exec, watchFolder, home, shared, openOverlay, settings, window, checking, notify } from 'herdr'
+import { exec, watchFolder, home, shared, setShared, openOverlay, settings, window, checking, notify } from 'herdr'
 import { palette, MONO, icon, iconButton, mono, machineTag, load, save, tr, Field } from './ui.js'
-import { Preview, openFileTab } from './preview.js'
+import { Preview, openFileTab, syncFileTabPaths } from './preview.js'
 import { here, pickedRoot, pickRoot, activePanel } from './nav.js'
 import { DOWNLOAD_SH } from './lib/download.js'
 import { parseStatusZ } from './lib/gitparse.js'
 import { basename, parentDir, joinPath, relative, tildify, fileBadge, natural, pathCrumbs, foldCrumbs } from './lib/format.js'
+import {
+  validateEntryName,
+  stemEndOffset,
+  remapPath,
+  isPathOrDescendant,
+  targetCreateDir,
+  CREATE_ENTRY_SH,
+  RENAME_ENTRY_SH,
+  DELETE_ENTRY_SH,
+} from './lib/fileops.js'
 
 const PER_FOLDER = 2000
+const FILES_CONFIRM = 'deck.files.confirm'
+const FILES_EVENT = 'deck.files.event'
+
 const LIST_SH = [
   'n=0',
   'for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do',
@@ -39,6 +52,14 @@ async function list(dir, on) {
   return out.sort((a, b) => Number(b.dir) - Number(a.dir) || natural(a.name, b.name))
 }
 
+function opReason(reason) {
+  return ({
+    'Invalid name': tr('Invalid name'),
+    'Name cannot contain "/"': tr('Name cannot contain "/"'),
+    'Already exists': tr('Already exists'),
+  })[reason] ?? reason
+}
+
 export class Files {
   constructor(cx) {
     this.dirs = new Map()
@@ -53,12 +74,26 @@ export class Files {
     this.homes = {}
     this.scroll = ScrollHandle.new()
     this.keys = cx.focus_handle()
+    this.op = null
+    this.opVal = ''
+    this.opError = null
+    this.opBusy = false
+    this.opDone = false
+    this.opStartedAt = 0
+    this.pendingConfirm = null
     this.filterInput = new Field('Filter loaded files…').on('change', (_e, cx) => { this.filter = this.filterInput.value(); cx.notify() })
     this.pathInput = new Field('A folder, ~ for home')
       .on('submit', (_e, cx) => this.submitPath(cx))
       .on('blur', (_e, cx) => { this.editing = false; cx.notify() })
+    this.opInput = new Field('Name…')
+      .on('change', (_e, cx) => { this.opVal = this.opInput.value(); this.opError = null; cx.notify() })
+      .on('submit', (_e, cx) => this.submitTreeOp(cx))
+      .on('blur', (_e, cx) => {
+        if (this.op && !this.opBusy && !this.opDone && Date.now() - this.opStartedAt >= 180) this.cancelTreeOp(cx)
+      })
     this.cmdAt = shared('deck.files.cmd')?.at ?? 0
     this.requestAt = shared('deck.files.request')?.at ?? 0
+    this.confirmAt = shared(FILES_CONFIRM)?.at ?? 0
     if (checking()) return
     cx.timer.every(10_000, (cx) => {
       // Another machine can't be watched: look again while shown.
@@ -71,6 +106,7 @@ export class Files {
     this.preview.close()
     this.filterInput.release()
     this.pathInput.release()
+    this.opInput.release()
   }
 
   // ---- where
@@ -86,6 +122,9 @@ export class Files {
     this.space = h.space
     this.dirs = new Map()
     this.sel = null
+    this.op = null
+    this.opError = null
+    this.opBusy = false
     this.git = null
     this.marks = { files: new Map(), dirs: new Set() }
     if (h.on && !(h.on in this.homes)) {
@@ -107,12 +146,7 @@ export class Files {
     pickRoot(this.space, path)
     this.filter = ''
     this.filterInput.set_value('')
-    this.sync(cx)
-    cx.notify()
-  }
-
-  follow(cx) {
-    pickRoot(this.space, null)
+    this.op = null
     this.sync(cx)
     cx.notify()
   }
@@ -174,6 +208,7 @@ export class Files {
   loadGit(cx) {
     const key = this.key
     const root = this.root
+    if (!root) return
     cx.spawn(async (cx) => {
       const top = await exec('git', ['rev-parse', '--show-toplevel'], { cwd: root, on: this.on }).catch(() => null)
       if (this.key !== key) return
@@ -220,9 +255,51 @@ export class Files {
     cx.notify()
   }
 
-  openFile(path, cx) {
-    this.sel = path
-    this.preview.open(cx, path, this.on)
+  guardDirty(cx, action) {
+    if (!this.preview.isDirty()) return action(cx)
+    const token = `unsaved-${Date.now().toString(36)}`
+    this.pendingConfirm = { kind: 'unsaved', token, action }
+    openOverlay({
+      mod: 'deck',
+      kind: 'dialog',
+      width: 400,
+      height: 178,
+      props: {
+        part: 'confirm',
+        title: tr('Unsaved changes'),
+        target: basename(this.preview.path),
+        machine: this.preview.on ?? null,
+        body: tr('Save your changes before leaving this file?'),
+        replyKey: FILES_CONFIRM,
+        token,
+        actions: [
+          { label: tr('Cancel'), value: 'cancel' },
+          { label: tr('Discard'), value: 'discard', tone: 'danger' },
+          { label: tr('Save'), value: 'save', tone: 'primary', default: true },
+        ],
+      },
+    })
+  }
+
+  openFile(path, cx, { focus = false } = {}) {
+    if (this.preview.path === path && (this.preview.on ?? null) === (this.on ?? null)) {
+      this.sel = path
+      if (focus) this.preview.open(cx, path, this.on, { focus: true })
+      cx.notify()
+      return
+    }
+    this.guardDirty(cx, (cx) => {
+      this.sel = path
+      this.preview.open(cx, path, this.on, { focus })
+      cx.notify()
+    })
+  }
+
+  closePreview(cx) {
+    this.guardDirty(cx, (cx) => {
+      this.preview.close()
+      cx.notify()
+    })
   }
 
   /** A path asked for elsewhere (Git's Open in Files): show its folder and open it. */
@@ -257,6 +334,188 @@ export class Files {
     return this.root ? walk(this.root, 0) : []
   }
 
+  // ---- file / folder create, rename, delete
+
+  startCreate(parent, dir, cx) {
+    if (!parent) return
+    if (this.filter) {
+      this.filter = ''
+      this.filterInput.set_value('')
+    }
+    if (parent !== this.root) this.toggle(parent, cx, true)
+    this.op = { kind: dir ? 'new-folder' : 'new-file', parent }
+    this.opVal = ''
+    this.opError = null
+    this.opBusy = false
+    this.opDone = false
+    this.opStartedAt = Date.now()
+    this.opInput.set_value('')
+    this.opInput.focus()
+    cx.timer.after(30, () => {
+      if (this.op && !this.opBusy) this.opInput.focus()
+    })
+    cx.notify()
+  }
+
+  startRename(entry, cx) {
+    this.sel = entry.path
+    this.op = { kind: 'rename', entry }
+    this.opVal = entry.name
+    this.opError = null
+    this.opBusy = false
+    this.opDone = false
+    this.opStartedAt = Date.now()
+    this.opInput.set_value(entry.name)
+    this.opInput.focus()
+    this.opInput.state().set_selected_range({ start: 0, end: stemEndOffset(entry.name, entry.dir) })
+    cx.timer.after(30, () => {
+      if (this.op?.kind === 'rename' && !this.opBusy) {
+        this.opInput.focus()
+        this.opInput.state().set_selected_range({ start: 0, end: stemEndOffset(entry.name, entry.dir) })
+      }
+    })
+    cx.notify()
+  }
+
+  cancelTreeOp(cx) {
+    this.op = null
+    this.opVal = ''
+    this.opError = null
+    this.opBusy = false
+    this.opDone = false
+    this.keys.focus()
+    cx.notify()
+  }
+
+  submitTreeOp(cx) {
+    if (!this.op || this.opBusy || this.opDone) return
+    const op = this.op
+    const parent = op.kind === 'rename' ? parentDir(op.entry.path) : op.parent
+    const currentName = op.kind === 'rename' ? op.entry.name : null
+    const siblings = this.dirs.get(parent)
+    const v = validateEntryName(this.opInput.value(), Array.isArray(siblings) ? siblings : [], currentName)
+    if (v.empty || v.unchanged) return this.cancelTreeOp(cx)
+    if (!v.ok) {
+      this.opError = opReason(v.reason)
+      cx.notify()
+      return
+    }
+    this.opBusy = true
+    this.opDone = true
+    this.opError = null
+    const target = joinPath(parent, v.name)
+    const key = this.key
+    const on = this.on
+    cx.notify()
+    cx.spawn(async (cx) => {
+      try {
+        if (op.kind === 'rename') {
+          const r = await exec('sh', ['-c', RENAME_ENTRY_SH, 'deck', op.entry.path, target], { on })
+          if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Rename failed'))
+          if (this.key !== key) return
+          this.op = null
+          this.opBusy = false
+          if (v.name.startsWith('.') && !this.showHidden) {
+            this.showHidden = true
+            save('files.hidden', true)
+          }
+          const wasExpanded = this.expanded.has(op.entry.path)
+          this.expanded = new Set([...this.expanded].map((p) => remapPath(p, op.entry.path, target)))
+          save('files.expanded', [...this.expanded].slice(-300))
+          const nextDirs = new Map()
+          for (const [k, val] of this.dirs) nextDirs.set(remapPath(k, op.entry.path, target), val)
+          this.dirs = nextDirs
+          if (this.sel) this.sel = remapPath(this.sel, op.entry.path, target)
+          if (this.preview.path && isPathOrDescendant(this.preview.path, op.entry.path)) {
+            this.preview.renamePath(op.entry.path, target, cx)
+          }
+          syncFileTabPaths('renamed', op.entry.path, on, target)
+          setShared(FILES_EVENT, { op: 'renamed', path: op.entry.path, newPath: target, on: on ?? null, at: Date.now() })
+          this.load(parent, cx, true)
+          if (op.entry.dir && wasExpanded) this.load(target, cx, true)
+          this.loadGit(cx)
+          this.say(on ? tr('Renamed to {name} on {machine}', { name: v.name, machine: on }) : tr('Renamed to {name}', { name: v.name }), cx)
+        } else {
+          const isDir = op.kind === 'new-folder'
+          const r = await exec('sh', ['-c', CREATE_ENTRY_SH, 'deck', target, isDir ? '1' : '0'], { on })
+          if (r.code !== 0) throw new Error(r.stderr.trim() || tr('Create failed'))
+          if (this.key !== key) return
+          this.op = null
+          this.opBusy = false
+          if (v.name.startsWith('.') && !this.showHidden) {
+            this.showHidden = true
+            save('files.hidden', true)
+          }
+          this.sel = target
+          this.load(parent, cx, true)
+          this.loadGit(cx)
+          const label = isDir ? `${v.name}/` : v.name
+          this.say(on ? tr('Created {name} on {machine}', { name: label, machine: on }) : tr('Created {name}', { name: label }), cx)
+          if (!isDir && !this.preview.isDirty()) this.preview.open(cx, target, on, { focus: true })
+        }
+      } catch (e) {
+        if (this.key !== key) return
+        this.opBusy = false
+        this.opDone = false
+        this.opError = opReason(String(e?.message ?? e))
+        this.opInput.focus()
+        cx.notify()
+      }
+    })
+  }
+
+  requestDelete(entry) {
+    const token = `del-${Date.now().toString(36)}`
+    this.pendingConfirm = { kind: 'delete', token, entry }
+    const rel = relative(this.root ?? '', entry.path) + (entry.dir ? '/' : '')
+    openOverlay({
+      mod: 'deck',
+      kind: 'dialog',
+      width: 400,
+      height: 184,
+      props: {
+        part: 'confirm',
+        title: entry.dir ? tr('Delete folder?') : tr('Delete file?'),
+        target: rel,
+        machine: this.on ?? null,
+        body: entry.dir
+          ? tr('This permanently deletes the folder and everything inside it.')
+          : tr('This permanently deletes the file and cannot be undone.'),
+        replyKey: FILES_CONFIRM,
+        token,
+        actions: [
+          { label: tr('Cancel'), value: 'cancel' },
+          { label: tr('Delete'), value: 'delete', tone: 'danger', default: true },
+        ],
+      },
+    })
+  }
+
+  performDelete(entry, cx) {
+    const parent = parentDir(entry.path)
+    const key = this.key
+    const on = this.on
+    cx.spawn(async (cx) => {
+      const r = await exec('sh', ['-c', DELETE_ENTRY_SH, 'deck', entry.path], { on }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }))
+      if (r.code !== 0) {
+        notify({ title: tr("Couldn't delete {name}", { name: entry.name }), body: r.stderr.trim() || tr('Delete failed'), level: 'error' })
+        return
+      }
+      if (this.key !== key) return
+      for (const d of [...this.expanded]) if (isPathOrDescendant(d, entry.path)) this.expanded.delete(d)
+      save('files.expanded', [...this.expanded].slice(-300))
+      for (const k of [...this.dirs.keys()]) if (isPathOrDescendant(k, entry.path)) this.dirs.delete(k)
+      if (this.sel && isPathOrDescendant(this.sel, entry.path)) this.sel = null
+      if (this.preview.path && isPathOrDescendant(this.preview.path, entry.path)) this.preview.close()
+      syncFileTabPaths('deleted', entry.path, on)
+      setShared(FILES_EVENT, { op: 'deleted', path: entry.path, on: on ?? null, at: Date.now() })
+      this.load(parent, cx, true)
+      this.loadGit(cx)
+      const label = entry.dir ? `${entry.name}/` : entry.name
+      this.say(on ? tr('Deleted {name} on {machine}', { name: label, machine: on }) : tr('Deleted {name}', { name: label }), cx)
+    })
+  }
+
   // ---- actions
 
   copy(text, cx) {
@@ -282,7 +541,19 @@ export class Files {
     const rel = relative(this.root, e.path)
     const items = [
       { header: e.dir ? `${e.name}/` : e.name },
-      ...(e.dir ? [] : [{ label: tr('Open preview'), icon: 'open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'open', path: e.path } } }, { sep: true }]),
+      ...(e.dir
+        ? [
+            { label: tr('New file'), icon: 'file-plus', do: { shared: 'deck.files.cmd', value: { op: 'new-file', parent: e.path } } },
+            { label: tr('New folder'), icon: 'folder-plus', do: { shared: 'deck.files.cmd', value: { op: 'new-folder', parent: e.path } } },
+            { sep: true },
+          ]
+        : [
+            { label: tr('Open preview'), icon: 'open', shortcut: '⏎', do: { shared: 'deck.files.cmd', value: { op: 'open', path: e.path } } },
+            { sep: true },
+          ]),
+      { label: tr('Rename'), icon: 'edit', shortcut: 'F2', do: { shared: 'deck.files.cmd', value: { op: 'rename', path: e.path, name: e.name, dir: e.dir } } },
+      { label: tr('Delete'), icon: 'trash', danger: true, do: { shared: 'deck.files.cmd', value: { op: 'delete', path: e.path, name: e.name, dir: e.dir } } },
+      { sep: true },
       { label: tr('Copy path'), icon: 'copy', shortcut: '⌘C', do: { copy: e.path } },
       { label: tr('Copy relative path'), icon: 'copy', shortcut: '⌥⌘C', do: { copy: rel } },
       { label: tr('Copy name'), icon: 'copy', do: { copy: e.name } },
@@ -296,6 +567,9 @@ export class Files {
   rootMenu() {
     this.openMenu([
       { header: `${basename(this.root)}/` },
+      { label: tr('New file'), icon: 'file-plus', do: { shared: 'deck.files.cmd', value: { op: 'new-file', parent: this.root } } },
+      { label: tr('New folder'), icon: 'folder-plus', do: { shared: 'deck.files.cmd', value: { op: 'new-folder', parent: this.root } } },
+      { sep: true },
       { label: tr('Copy folder path'), icon: 'copy', do: { copy: this.root } },
       { label: tr('Open terminal here'), icon: 'terminal', do: { run: 'tab.new', args: { folder: this.root } } },
       ...this.machineItems(this.root, true),
@@ -326,9 +600,17 @@ export class Files {
 
   /** Moves the preview to a tab of its own in the work area (the file's tab, when one is open). */
   openInTab(path, cx) {
-    openFileTab(path, this.on, this.root)
-    this.preview.close()
-    cx.notify()
+    this.guardDirty(cx, (cx) => {
+      openFileTab(path, this.on, this.root)
+      this.preview.close()
+      cx.notify()
+    })
+  }
+
+  onFileSaved(path, cx) {
+    const name = basename(path)
+    this.loadGit(cx)
+    this.say(this.on ? tr('Saved {name} on {machine}', { name, machine: this.on }) : tr('Saved {name}', { name }), cx)
   }
 
   /**
@@ -343,7 +625,12 @@ export class Files {
         if (cmd.op === 'open') this.openFile(cmd.path, cx)
         else if (cmd.op === 'root') this.goRoot(cmd.path, cx)
         else if (cmd.op === 'refresh') this.refresh(cx)
+        else if (cmd.op === 'refresh-git') this.loadGit(cx)
         else if (cmd.op === 'download') this.download(cmd.path, cmd.dir, cmd.on, cx)
+        else if (cmd.op === 'new-file') this.startCreate(cmd.parent, false, cx)
+        else if (cmd.op === 'new-folder') this.startCreate(cmd.parent, true, cx)
+        else if (cmd.op === 'rename') this.startRename({ path: cmd.path, name: cmd.name, dir: cmd.dir }, cx)
+        else if (cmd.op === 'delete') this.requestDelete({ path: cmd.path, name: cmd.name, dir: cmd.dir })
       })
     }
     const req = shared('deck.files.request')
@@ -351,9 +638,30 @@ export class Files {
       this.requestAt = req.at
       cx.timer.after(0, (cx) => this.reveal(req.path, req.on, cx))
     }
+    const rep = shared(FILES_CONFIRM)
+    if (rep?.at > this.confirmAt) {
+      this.confirmAt = rep.at
+      const pending = this.pendingConfirm
+      if (pending && rep.token === pending.token) {
+        this.pendingConfirm = null
+        cx.timer.after(0, (cx) => {
+          if (pending.kind === 'delete' && rep.value === 'delete') this.performDelete(pending.entry, cx)
+          else if (pending.kind === 'unsaved') {
+            if (rep.value === 'discard') pending.action(cx)
+            else if (rep.value === 'save') {
+              cx.spawn(async (cx) => {
+                const ok = await this.preview.save(cx, (p, cx) => this.onFileSaved(p, cx))
+                if (ok) pending.action(cx)
+              })
+            }
+          }
+        })
+      }
+    }
   }
 
   onKey(e, rows, cx) {
+    if (this.op) return
     const i = rows.findIndex((r) => r.e.path === this.sel)
     const cur = rows[i]
     const mod = e.modifiers.platform || e.modifiers.control
@@ -361,7 +669,7 @@ export class Files {
       const r = rows[n]
       if (!r) return
       this.sel = r.e.path
-      if (!r.e.dir && this.preview.path) this.preview.open(cx, r.e.path, this.on)
+      if (!r.e.dir && this.preview.path && !this.preview.isDirty()) this.preview.open(cx, r.e.path, this.on)
       this.scroll.scroll_to_item(n)
     }
     if (e.key === 'down') move(i < 0 ? 0 : Math.min(rows.length - 1, i + 1))
@@ -377,8 +685,9 @@ export class Files {
         if (up >= 0) move(up)
       }
     } else if (e.key === 'enter') cur.e.dir ? this.toggle(cur.e.path, cx) : this.openFile(cur.e.path, cx)
+    else if (e.key === 'f2') this.startRename(cur.e, cx)
     else if (e.key === 'c' && mod) this.copy(e.modifiers.alt ? relative(this.root, cur.e.path) : cur.e.path, cx)
-    else if (e.key === 'escape' && this.preview.path) this.preview.close()
+    else if (e.key === 'escape' && this.preview.path) this.closePreview(cx)
     else return
     cx.stop_propagation()
     cx.notify()
@@ -386,10 +695,11 @@ export class Files {
 
   // ---- view
 
-  toolbar(t, cx) {
+  toolbar(t, rows, cx) {
     const root = this.root ?? '/'
     const homeDir = this.on ? this.homes[this.on] : home()
-    const following = pickedRoot(this.space) === null
+    const createDir = targetCreateDir(this.root, this.sel, rows)
+    const createRel = createDir && createDir !== this.root ? `${relative(this.root, createDir)}/` : null
     // The crumbs are mono: each character is 0.6em wide, so what fits is known before drawing.
     const ch = 11.5 * 0.6
     const fixed = 8 + (this.on ? [...this.on].length * 10.5 * 0.6 + 33 : 0)
@@ -416,6 +726,7 @@ export class Files {
           this.pathInput.focus()
           cx.notify()
         })
+        .on_mouse_down('right', (_e, cx) => { cx.stop_propagation(); if (this.root) this.rootMenu() })
         .when(Boolean(this.on), (el) => el.child(machineTag(t, this.on).mr(4)))
         .children(shown.flatMap((c, i) => {
           const last = i === shown.length - 1
@@ -428,7 +739,10 @@ export class Files {
     return h_flex().h(40).flex_none().px(8).gap(4).items_center().border_b(1).border_color(t.border)
       .child(iconButton(t, 'f-up', 'up', tr('Parent folder'), (_e, cx) => this.root && this.root !== '/' && this.goRoot(parentDir(this.root), cx)))
       .child(crumbs)
-      .child(iconButton(t, 'f-follow', 'terminal', following ? tr('Following the terminal’s folder') : tr('Follow the terminal’s folder'), (_e, cx) => this.follow(cx), { on: following }))
+      .child(iconButton(t, 'f-new-file', 'file-plus', createRel ? tr('New file in {dir}', { dir: createRel }) : tr('New file'),
+        (_e, cx) => createDir && this.startCreate(createDir, false, cx), { disabled: !createDir }))
+      .child(iconButton(t, 'f-new-folder', 'folder-plus', createRel ? tr('New folder in {dir}', { dir: createRel }) : tr('New folder'),
+        (_e, cx) => createDir && this.startCreate(createDir, true, cx), { disabled: !createDir }))
       .child(iconButton(t, 'f-hidden', this.showHidden ? 'eye' : 'eye-off', this.showHidden ? tr('Hide dotfiles') : tr('Show dotfiles'),
         (_e, cx) => { this.showHidden = !this.showHidden; save('files.hidden', this.showHidden); cx.notify() }, { on: this.showHidden }))
       .child(iconButton(t, 'f-refresh', 'refresh', tr('Refresh'), (_e, cx) => this.refresh(cx)))
@@ -443,6 +757,25 @@ export class Files {
       .child(text)
   }
 
+  inlineRow(t, depth, isDir, isOpen, cx) {
+    const badge = fileBadge(this.opVal.trim() || 'file', t.light)
+    return v_flex().id('f-inline-op').flex_none()
+      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+      .on_mouse_down('right', (_e, cx) => cx.stop_propagation())
+      .on_key_down((e, cx) => {
+        if (e.key === 'escape') { cx.stop_propagation(); this.cancelTreeOp(cx) }
+      })
+      .child(h_flex().h(26).pl(8 + depth * 14).pr(10).gap(6).items_center().bg(t.selected)
+        .child(isDir ? icon(isOpen ? 'chevron-down' : 'chevron', 12).text_color(t.dim) : div().w(12).flex_none())
+        .child(isDir
+          ? icon(isOpen ? 'folder-open' : 'folder', 14).text_color(t.muted)
+          : div().w(18).flex_none().font_family(MONO).text_size(8.5).font_bold().text_center().text_color(badge.color).child(badge.label))
+        .child(div().flex_1().min_w(0).h(22).px(6).flex().items_center().rounded(4).border_1()
+          .border_color(this.opError ? t.del : t.accent).bg(t.well)
+          .child(Input.new(this.opInput.state()).h_full().text_size(12.5).text_color(t.foreground))))
+      .when(Boolean(this.opError), (el) => el.child(div().pl(44 + depth * 14).pr(10).py(2).child(mono(t, this.opError, 10.5, t.del))))
+  }
+
   row(t, { e, depth, open }, cx) {
     const mark = this.marks.files.get(e.path)
     const badge = fileBadge(e.name, t.light)
@@ -453,6 +786,7 @@ export class Files {
       .bg(sel ? t.selected : '#00000000').hover((s) => s.bg(sel ? t.selected : t.hover))
       .when(sel && this.keys.is_focused(), (el) => el.border_l(2).border_color(t.accent))
       .on_click((ev, cx) => {
+        cx.stop_propagation()
         this.keys.focus()
         this.sel = e.path
         if (e.dir && ev.click_count === 2) this.goRoot(e.path, cx)
@@ -481,19 +815,31 @@ export class Files {
     this.handleShared(cx)
     this.filterInput.sync(cx)
     this.pathInput.sync(cx)
+    this.opInput.sync(cx)
     const t = palette()
     const rows = this.rows()
     const rootSt = this.root ? this.dirs.get(this.root) : null
     const zoom = settings().zoom ?? 1
     const toastOn = this.toast && Date.now() - this.toastAt < 2000
+    const creatingInRoot = (this.op?.kind === 'new-file' || this.op?.kind === 'new-folder') && this.op.parent === this.root
+    const treeChildren = [
+      ...(creatingInRoot ? [this.inlineRow(t, 0, this.op.kind === 'new-folder', false, cx)] : []),
+      ...rows.flatMap((r) => {
+        const isRenaming = this.op?.kind === 'rename' && this.op.entry.path === r.e.path
+        const creatingChild = (this.op?.kind === 'new-file' || this.op?.kind === 'new-folder') && this.op.parent === r.e.path
+        const main = isRenaming ? this.inlineRow(t, r.depth, r.e.dir, r.open, cx) : this.row(t, r, cx)
+        return creatingChild ? [main, this.inlineRow(t, r.depth + 1, this.op.kind === 'new-folder', false, cx)] : [main]
+      }),
+    ]
     const tree = v_flex().id('f-tree').flex_1().min_h(0).pt(2).pb(10).overflow_y_scrollbar().track_scroll(this.scroll)
       .track_focus(this.keys).on_key_down((e, cx) => this.onKey(e, rows, cx))
+      .on_click((_e, cx) => { if (this.sel) { this.sel = null; cx.notify() } })
       .on_mouse_down('right', (_e, cx) => this.root && this.rootMenu())
-      .children(rows.map((r) => this.row(t, r, cx)))
+      .children(treeChildren)
       .when(!this.root, (el) => el.child(div().p(20).child(mono(t, tr('No folder: focus a terminal.'), 12))))
       .when(rootSt === 'loading', (el) => el.child(div().p(20).child(mono(t, tr('Loading…'), 12))))
       .when(Boolean(rootSt?.error), (el) => el.child(div().p(20).child(mono(t, rootSt.error, 12, t.del))))
-      .when(Array.isArray(rootSt) && !rows.length, (el) => el.child(div().p(20).child(mono(t, this.filter ? tr('No loaded file matches.') : tr('Empty folder.'), 12))))
+      .when(Array.isArray(rootSt) && !rows.length && !creatingInRoot, (el) => el.child(div().p(20).child(mono(t, this.filter ? tr('No loaded file matches.') : tr('Empty folder.'), 12))))
     return v_flex().id('deck-files').size_full().min_h(0).bg(t.chrome).text_color(t.foreground).relative()
       .on_size_change((size, cx) => { this.height = size.height / zoom; cx.notify() })
       .on_window_mouse_move((e, cx) => {
@@ -504,7 +850,7 @@ export class Files {
         cx.notify()
       })
       .on_window_mouse_up('left', () => { if (this.drag) { this.drag = null; save('files.previewH', this.previewH) } })
-      .child(this.toolbar(t, cx))
+      .child(this.toolbar(t, rows, cx))
       .when(Boolean(this.pathError) && this.editing, (el) => el.child(div().px(12).py(4).child(mono(t, this.pathError, 11, t.del))))
       .child(h_flex().h(28).flex_none().mx(8).my(6).px(8).gap(6).items_center().rounded(6).border_1().border_color(t.line2).bg(t.panel2)
         .child(icon('search', 13).text_color(t.dim))
@@ -523,9 +869,9 @@ export class Files {
           .child(this.preview.render(cx, {
             root: this.root,
             onExpand: (cx) => this.openInTab(this.preview.path, cx),
-            onClose: (cx) => { this.preview.close(); cx.notify() },
+            onClose: (cx) => this.closePreview(cx),
             onOpen: (p, cx) => this.reveal(p, this.on, cx),
-            onCopy: (p, cx) => this.copy(p, cx),
+            onSaved: (p, cx) => this.onFileSaved(p, cx),
             // A previewed page's browser stops streaming frames while Files is off screen.
             shown: () => activePanel() === 'files',
           }))))
