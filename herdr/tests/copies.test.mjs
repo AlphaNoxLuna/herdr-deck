@@ -7,11 +7,14 @@ import { readFileSync } from 'node:fs'
 const DECK = new URL('../mods/deck/', import.meta.url)
 const PACKAGE = (name) => new URL(`../../packages/${name}/mods/${name}/`, import.meta.url)
 const COPIES = {
+  'kit.js': ['deck-git', 'deck-browser'],
   'menu.js': ['deck-git'],
+  'browser.js': ['deck-browser'],
+  'lib/browser.js': ['deck-browser'],
   'lib/format.js': ['deck-git'],
   'lib/gitparse.js': ['deck-git'],
-  'lib/i18n.js': ['deck-git'],
-  'lib/theme.js': ['deck-git'],
+  'lib/i18n.js': ['deck-git', 'deck-browser'],
+  'lib/theme.js': ['deck-git', 'deck-browser'],
 }
 
 for (const [file, mods] of Object.entries(COPIES)) {

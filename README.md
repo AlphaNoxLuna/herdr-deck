@@ -96,7 +96,7 @@ herdr-app do layout.switch --name deck
 
 To update, pull and run `sh herdr/install.sh` again. Herdr reloads the files live.
 
-> The installer replaces `~/.config/herdr-app/mods/deck` and `mods/deck-git` with this repo's copies, so local edits made there are lost on update.
+> The installer replaces `~/.config/herdr-app/mods/deck`, `mods/deck-git` and `mods/deck-browser` with this repo's copies, so local edits made there are lost on update.
 
 ## Keys
 
@@ -112,7 +112,7 @@ The command palette has a `Deck:` entry for each of these, plus `Deck: Browser`.
 
 Switch to another layout (`ctrl-shift-l`), then delete these files from `~/.config/herdr-app`:
 
-- `mods/deck/` and `mods/deck-git/`
+- `mods/deck/`, `mods/deck-git/` and `mods/deck-browser/`
 - `layouts/deck.json` and `layouts/deck.svg`
 - `themes/deck.json`
 - the `layout:deck` section in `keys.json`
@@ -129,6 +129,7 @@ herdr/
   tests/              node:test suites
 packages/
   deck-git/           the Git page, a mod of its own (mods/deck-git/, its RECIPE.md, tests/)
+  deck-browser/       the browser tab, a mod of its own (mods/deck-browser/, its RECIPE.md)
 ```
 
 ```sh

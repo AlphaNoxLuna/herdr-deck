@@ -96,7 +96,7 @@ herdr-app do layout.switch --name deck
 
 更新时，拉取最新代码后再运行一次 `sh herdr/install.sh`，Herdr 会实时重新加载。
 
-> 安装脚本会用仓库里的版本整个替换 `~/.config/herdr-app/mods/deck` 和 `mods/deck-git`，你在那里做的本地修改，更新时会丢失。
+> 安装脚本会用仓库里的版本整个替换 `~/.config/herdr-app/mods/deck`、`mods/deck-git` 和 `mods/deck-browser`，你在那里做的本地修改，更新时会丢失。
 
 ## 快捷键
 
@@ -112,7 +112,7 @@ herdr-app do layout.switch --name deck
 
 先切换到其他布局（`ctrl-shift-l`），再从 `~/.config/herdr-app` 删除：
 
-- `mods/deck/` 和 `mods/deck-git/`
+- `mods/deck/`、`mods/deck-git/` 和 `mods/deck-browser/`
 - `layouts/deck.json` 和 `layouts/deck.svg`
 - `themes/deck.json`
 - `keys.json` 里的 `layout:deck` 一节
@@ -129,6 +129,7 @@ herdr/
   tests/              node:test 测试
 packages/
   deck-git/           Git 页，一个独立的 mod（mods/deck-git/、它的 RECIPE.md、tests/）
+  deck-browser/       浏览器标签页，一个独立的 mod（mods/deck-browser/、它的 RECIPE.md）
 ```
 
 ```sh
