@@ -25,12 +25,16 @@ export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Work
 
 export const STATUS_ORDER = ['blocked', 'working', 'done', 'idle']
 
-export function iconButton(t, id, name, tip, onClick, { on = false, size = 28, glyph = 15 } = {}) {
+export function iconButton(t, id, name, tip, onClick, { on = false, disabled = false, highlight = false, size = 28, glyph = 15 } = {}) {
   return h_flex().id(id).size(size).flex_none().items_center().justify_center().rounded(6)
-    .text_color(on ? t.accent : t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(on ? t.accent : t.foreground))
+    .text_color(disabled ? t.dim : (on || highlight) ? t.accent : t.muted)
+    .when(disabled, (el) => el.opacity(0.35))
+    .when(!disabled && highlight, (el) => el.bg(t.accent + '24'))
+    .when(!disabled, (el) => el.cursor_pointer()
+      .hover((s) => (highlight ? s.bg(t.accent).text_color(t.accent_foreground) : s.bg(t.hover).text_color(on ? t.accent : t.foreground)))
+      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+      .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx) }))
     .when(Boolean(tip), (el) => el.tooltip(tip))
-    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-    .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx) })
     .child(icon(name, glyph))
 }
 
