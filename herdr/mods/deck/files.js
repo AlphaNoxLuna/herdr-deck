@@ -134,11 +134,11 @@ export class Files {
     const h = here()
     const root = pickedRoot(h.space) ?? h.cwd
     const key = JSON.stringify([h.on, root])
+    this.space = h.space
     if (key === this.key) return
     this.key = key
     this.root = root
     this.on = h.on
-    this.space = h.space
     this.dirs = new Map()
     this.sel = null
     this.op = null
@@ -161,7 +161,10 @@ export class Files {
   }
 
   goRoot(path, cx) {
-    pickRoot(this.space, path)
+    const space = here().space ?? this.space
+    this.space = space
+    pickRoot(space, path)
+    this.editing = false
     this.filter = ''
     this.filterInput.set_value('')
     this.op = null
@@ -910,6 +913,7 @@ export class Files {
     return div().id(id).px(3).py(4).rounded(4).cursor_pointer()
       .when(shrink, (el) => el.min_w(0).truncate()).when(!shrink, (el) => el.flex_none())
       .text_color(last ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); onPick(cx) })
       .child(text)
   }
