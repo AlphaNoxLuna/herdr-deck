@@ -117,10 +117,10 @@ export function pickAgent(a) {
 
 /** Where the focused terminal is: its space, machine and folder. */
 export function here() {
-  const space = spaces().find((s) => s.active)
   const f = focused()
+  const space = spaces().find((s) => s.active) ?? (f?.space ? spaces().find((s) => s.id === f.space) : null)
   const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null
-  return { space: space?.id ?? null, on: space?.machine ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null }
+  return { space: space?.id ?? f?.space ?? null, on: space?.machine ?? null, cwd: pane?.cwd || f?.cwd || space?.folder || null }
 }
 
 /** The folder picked in Files for a space, or null: the terminal's folder. Git always shows the terminal's. */
