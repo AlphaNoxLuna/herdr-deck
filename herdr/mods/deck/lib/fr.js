@@ -155,7 +155,6 @@ export const FR = {
   "Couldn't download {name}": 'Impossible de télécharger {name}',
   'Copying from {machine} failed.': 'Échec de la copie depuis {machine}.',
   'Click to type a path': 'Cliquez pour saisir un chemin',
-  'Parent folder': 'Dossier parent',
   'Following the terminal’s folder': 'Suit le dossier du terminal',
   'Follow the terminal’s folder': 'Suivre le dossier du terminal',
   'Hide dotfiles': 'Masquer les fichiers cachés',

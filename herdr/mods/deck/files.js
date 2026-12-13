@@ -897,7 +897,6 @@ export class Files {
           return [...(sepBefore(shown, i) ? [div().flex_none().text_color(t.dim).child('/')] : []), crumb]
         }))
     return h_flex().h(40).flex_none().px(8).gap(4).items_center().border_b(1).border_color(t.border)
-      .child(iconButton(t, 'f-up', 'up', tr('Parent folder'), (_e, cx) => this.root && this.root !== '/' && this.goRoot(parentDir(this.root), cx)))
       .child(crumbs)
       .child(iconButton(t, 'f-new-file', 'file-plus', createRel ? tr('New file in {dir}', { dir: createRel }) : tr('New file'),
         (_e, cx) => createDir && this.startCreate(createDir, false, cx), { disabled: !createDir }))

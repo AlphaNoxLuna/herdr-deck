@@ -155,7 +155,6 @@ export const ZH = {
   "Couldn't download {name}": '无法下载 {name}',
   'Copying from {machine} failed.': '从 {machine} 复制失败。',
   'Click to type a path': '点击输入路径',
-  'Parent folder': '上级文件夹',
   'Following the terminal’s folder': '正在跟随终端所在文件夹',
   'Follow the terminal’s folder': '跟随终端所在文件夹',
   'Hide dotfiles': '隐藏点文件',

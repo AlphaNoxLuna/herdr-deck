@@ -155,7 +155,6 @@ export const RU = {
   "Couldn't download {name}": 'Не удалось скачать {name}',
   'Copying from {machine} failed.': 'Не удалось скопировать с машины «{machine}».',
   'Click to type a path': 'Нажмите, чтобы ввести путь',
-  'Parent folder': 'Родительская папка',
   'Following the terminal’s folder': 'Следует за папкой терминала',
   'Follow the terminal’s folder': 'Следовать за папкой терминала',
   'Hide dotfiles': 'Скрыть dot-файлы',

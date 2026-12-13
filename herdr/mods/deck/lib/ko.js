@@ -155,7 +155,6 @@ export const KO = {
   "Couldn't download {name}": '{name}을(를) 다운로드할 수 없습니다',
   'Copying from {machine} failed.': '{machine}에서 복사하지 못했습니다.',
   'Click to type a path': '클릭하여 경로 입력',
-  'Parent folder': '상위 폴더',
   'Following the terminal’s folder': '터미널 폴더를 따라가는 중',
   'Follow the terminal’s folder': '터미널 폴더 따라가기',
   'Hide dotfiles': '점 파일 숨기기',

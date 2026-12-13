@@ -155,7 +155,6 @@ export const DE = {
   "Couldn't download {name}": '{name} konnte nicht heruntergeladen werden',
   'Copying from {machine} failed.': 'Kopieren von {machine} fehlgeschlagen.',
   'Click to type a path': 'Klicken, um Pfad einzugeben',
-  'Parent folder': 'Übergeordneter Ordner',
   'Following the terminal’s folder': 'Folgt dem Terminal-Ordner',
   'Follow the terminal’s folder': 'Dem Terminal-Ordner folgen',
   'Hide dotfiles': 'Dotfiles ausblenden',

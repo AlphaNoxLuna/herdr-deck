@@ -155,7 +155,6 @@ export const ES = {
   "Couldn't download {name}": 'No se pudo descargar {name}',
   'Copying from {machine} failed.': 'Error al copiar desde {machine}.',
   'Click to type a path': 'Haz clic para escribir una ruta',
-  'Parent folder': 'Carpeta superior',
   'Following the terminal’s folder': 'Siguiendo la carpeta del terminal',
   'Follow the terminal’s folder': 'Seguir la carpeta del terminal',
   'Hide dotfiles': 'Ocultar dotfiles',
