@@ -23,7 +23,8 @@ test('offers eight distinct accents with valid six-digit hex values and labels',
     assert.match(tone.working, /^#[0-9a-f]{6}$/i)
     assert.match(tone.focus, /^#[0-9a-f]{6}$/i)
     assert.match(tone.selection, /^#[0-9a-f]{6}$/i)
-    for (const { value } of LANGS) assert.ok(accentLabel(a, value).trim(), `${a.id} in ${value}`)
+    assert.deepEqual(Object.keys(a.name), LANGS.map((l) => l.value), a.id)
+    for (const { value } of LANGS) assert.ok(a.name[value].trim(), `${a.id} in ${value}`)
     assert.equal(accentLabel(a, 'xx'), accentLabel(a, 'en'))
   }
   assert.deepEqual(ACCENTS.map((a) => accentLabel(a, 'en')), ['Lime', 'Sage', 'Mist', 'Fjord', 'Iris', 'Sand', 'Clay', 'Stone'])

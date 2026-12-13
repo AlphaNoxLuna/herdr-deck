@@ -36,6 +36,7 @@ test('a saved language the deck does not offer reads as English', () => {
   assert.equal(knownLang('xx'), 'en')
   assert.equal(knownLang(undefined), 'en')
   assert.equal(knownLang(null), 'en')
+  assert.equal(knownLang('toString'), 'en')
 })
 
 test('the browser gets a full locale for the picked language', () => {
@@ -70,7 +71,8 @@ for (const dir of MODS) {
   }
   for (const { value } of LANGS.filter((l) => l.value !== 'en')) {
     test(`every tr() text in ${mod} has a ${value} translation`, async () => {
-      const dict = Object.values(await import(join(dir, `lib/${value}.js`)))[0]
+      const dict = (await import(join(dir, `lib/${value}.js`)))[value.toUpperCase()]
+      assert.ok(dict, `lib/${value}.js exports ${value.toUpperCase()}`)
       assert.ok(keys.size > 20, `found ${keys.size} texts`)
       const missing = [...keys].filter((k) => !(k in dict))
       assert.deepEqual(missing, [])

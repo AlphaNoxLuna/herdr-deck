@@ -65,7 +65,7 @@ export function getAccent(id) {
 
 export const accentTone = (a, light = false) => (light ? a.light : a.dark)
 
-/** The accent's name in `language` (English for one it lacks); a few languages name the light tone differently. */
+/** The accent's name in `language` (English for one it lacks); `lightName` holds a separate light-tone name where a language has one (Chinese, for Stone). */
 export const accentLabel = (a, language, light = false) => (
   (light && a.lightName?.[language]) || a.name[language] || a.name.en
 )
