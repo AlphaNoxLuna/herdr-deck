@@ -1,6 +1,6 @@
 # Deck
 
-[English](README.md) · **中文**
+[English](README.md) · **中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md)
 
 Deck 是 [Herdr](https://herdr.dev) 的一套三栏布局，为同时运行多个编程智能体而设计。左栏是空间和智能体，中间是当前标签页的终端，右栏是 文件 / Git / 智能体 面板。
 
