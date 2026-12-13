@@ -51,10 +51,10 @@ export const RU = {
   'Herdr’s own menus and dialogs follow Herdr, not this setting.': 'Собственные меню и диалоги Herdr следуют языку Herdr, а не этой настройке.',
   'Close (Esc)': 'Закрыть (Esc)',
   // ---- agents column, statuses
-  'Needs you': 'Ждёт вас',
+  'Needs you': 'Ждёт',
   Working: 'Работает',
   Done: 'Готово',
-  Idle: 'Простаивает',
+  Idle: 'Простой',
   All: 'Все',
   Status: 'Статус',
   Machine: 'Машина',

@@ -51,8 +51,8 @@ export const DE = {
   'Herdr’s own menus and dialogs follow Herdr, not this setting.': 'Herdrs eigene Menüs und Dialoge folgen Herdr, nicht dieser Einstellung.',
   'Close (Esc)': 'Schließen (Esc)',
   // ---- agents column, statuses
-  'Needs you': 'Braucht Sie',
-  Working: 'Arbeitet',
+  'Needs you': 'Wartet',
+  Working: 'Aktiv',
   Done: 'Fertig',
   Idle: 'Inaktiv',
   All: 'Alle',
