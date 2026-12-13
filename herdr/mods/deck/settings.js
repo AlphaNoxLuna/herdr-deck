@@ -81,7 +81,7 @@ export class DeckSettings {
       .child(v_flex().flex_grow(1).flex_basis(130).min_w(0).gap(3)
         .child(div().text_size(13.5).text_color(t.foreground).child(title))
         .child(div().text_size(12).line_height('17px').text_color(t.muted).child(about)))
-      .child(div().flex_none().child(control))
+      .when(control != null, (el) => el.child(div().flex_none().child(control)))
   }
 
   swatch(t, a, current, language) {
@@ -131,12 +131,26 @@ export class DeckSettings {
           .child(tr('Reset')))))
   }
 
+  // One language in the grid, drawn like an accent swatch: its own name, the picked one outlined in the accent.
+  langTile(t, l, current) {
+    const active = l.value === current
+    return h_flex().id(`ds-lang-${l.value}`).flex_1().min_w(0).h(38).px(10).items_center().rounded(8).border_1()
+      .border_color(active ? t.accent : t.line2).bg(active ? t.accent + '24' : t.inset)
+      .text_size(12).font_medium().text_color(active ? t.foreground : t.fg2).cursor_pointer()
+      .when(!active, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .on_click(() => setShared('deck.lang', l.value))
+      .child(div().flex_1().min_w(0).truncate().child(l.label))
+  }
+
   languageBody(t) {
+    const current = lang()
     return v_flex().w_full()
       .child(div().px(2).pb(8).text_size(13).font_semibold().text_color(t.foreground).child(tr('Language')))
       .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.surface)
-        .child(this.row(t, tr('Display language'), tr('The language the deck’s panels and dialogs use.'),
-          seg(t, 'ds-lang', LANGS, lang(), (v) => setShared('deck.lang', v), { h: 28, size: 12 }))))
+        .child(this.row(t, tr('Display language'), tr('The language the deck’s panels and dialogs use.')))
+        .child(v_flex().w_full().px(16).pt(14).pb(16).gap(8).border_t(1).border_color(t.border)
+          .child(h_flex().w_full().gap(8).children(LANGS.slice(0, 4).map((l) => this.langTile(t, l, current))))
+          .child(h_flex().w_full().gap(8).children(LANGS.slice(4, 8).map((l) => this.langTile(t, l, current))))))
       .child(div().px(2).pt(8).text_size(12).line_height('17px').text_color(t.muted)
         .child(tr('Herdr’s own menus and dialogs follow Herdr, not this setting.')))
   }

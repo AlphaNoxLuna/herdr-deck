@@ -9,59 +9,51 @@ const LIGHT_SOFT_WORKING = '#2e7d47'
 export const ACCENTS = [
   {
     id: 'lime',
-    en: 'Lime',
-    zh: '青柠',
+    name: { en: 'Lime', zh: '青柠', ja: 'ライム', ko: '라임', fr: 'Citron vert', de: 'Limette', es: 'Lima', ru: 'Лайм' },
     isDefault: true,
     dark: { hex: '#c8f25a', fg: DARK_FG, working: '#c8f25a', focus: '#3a4a1c', selection: '#2e3b14' },
     light: { hex: '#4d7c0f', fg: LIGHT_FG, working: '#4d7c0f', focus: '#9ec16a', selection: '#dcecc4' },
   },
   {
     id: 'sage',
-    en: 'Sage',
-    zh: '鼠尾草',
+    name: { en: 'Sage', zh: '鼠尾草', ja: 'セージ', ko: '세이지', fr: 'Sauge', de: 'Salbei', es: 'Salvia', ru: 'Шалфей' },
     dark: { hex: '#8fb996', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#2d3d30', selection: '#253228' },
     light: { hex: '#3b7a52', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#8dbca0', selection: '#d5eadc' },
   },
   {
     id: 'mist',
-    en: 'Mist',
-    zh: '雾青',
+    name: { en: 'Mist', zh: '雾青', ja: 'ミスト', ko: '미스트', fr: 'Brume', de: 'Nebel', es: 'Bruma', ru: 'Туман' },
     dark: { hex: '#7fb5b5', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#283b3b', selection: '#213031' },
     light: { hex: '#2c7375', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#81b6b8', selection: '#d1e8e9' },
   },
   {
     id: 'fjord',
-    en: 'Fjord',
-    zh: '雾蓝',
+    name: { en: 'Fjord', zh: '雾蓝', ja: 'フィヨルド', ko: '피오르', fr: 'Fjord', de: 'Fjord', es: 'Fiordo', ru: 'Фьорд' },
     dark: { hex: '#89a8c9', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#2b3643', selection: '#242d37' },
     light: { hex: '#34618f', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#8aa9cb', selection: '#d4e3f2' },
   },
   {
     id: 'iris',
-    en: 'Iris',
-    zh: '暮紫',
+    name: { en: 'Iris', zh: '暮紫', ja: 'アイリス', ko: '아이리스', fr: 'Iris', de: 'Iris', es: 'Iris', ru: 'Ирис' },
     dark: { hex: '#a99fd1', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#363345', selection: '#2c2a38' },
     light: { hex: '#5f5299', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#a79dd0', selection: '#e0dcf3' },
   },
   {
     id: 'sand',
-    en: 'Sand',
-    zh: '暖沙',
+    name: { en: 'Sand', zh: '暖沙', ja: 'サンド', ko: '샌드', fr: 'Sable', de: 'Sand', es: 'Arena', ru: 'Песок' },
     dark: { hex: '#d4b483', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#443a29', selection: '#372f23' },
     light: { hex: '#926728', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#c9ab7c', selection: '#f1e4ce' },
   },
   {
     id: 'clay',
-    en: 'Clay',
-    zh: '陶粉',
+    name: { en: 'Clay', zh: '陶粉', ja: 'クレイ', ko: '클레이', fr: 'Argile', de: 'Ton', es: 'Arcilla', ru: 'Глина' },
     dark: { hex: '#cf928a', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#432f2c', selection: '#362725' },
     light: { hex: '#9e4c44', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#cf9690', selection: '#f2dad7' },
   },
   {
     id: 'stone',
-    en: 'Stone',
-    zh: '石白',
-    zhLight: '石墨',
+    name: { en: 'Stone', zh: '石白', ja: 'ストーン', ko: '스톤', fr: 'Pierre', de: 'Stein', es: 'Piedra', ru: 'Камень' },
+    lightName: { zh: '石墨' },
     dark: { hex: '#c4c8ce', fg: DARK_FG, working: DARK_SOFT_WORKING, focus: '#3c3f43', selection: '#303337' },
     light: { hex: '#4b5360', fg: LIGHT_FG, working: LIGHT_SOFT_WORKING, focus: '#9ba3b0', selection: '#dde1e7' },
   },
@@ -73,8 +65,9 @@ export function getAccent(id) {
 
 export const accentTone = (a, light = false) => (light ? a.light : a.dark)
 
+/** The accent's name in `language` (English for one it lacks); a few languages name the light tone differently. */
 export const accentLabel = (a, language, light = false) => (
-  language === 'zh' ? (light && a.zhLight ? a.zhLight : a.zh) : a.en
+  (light && a.lightName?.[language]) || a.name[language] || a.name.en
 )
 
 /** Whether a theme palette is light, by its background/surface luminance (falling back to settings.dark). */

@@ -27,6 +27,7 @@ import {
   FrameSlots,
   InputGate,
 } from './lib/browser.js'
+import { localeOf } from './lib/i18n.js'
 
 // Tracks browser tabs by "space::tab name" so PaneHead and Tabs can show the globe icon and machine tag.
 export const BROWSER_TABS = 'deck.browserTabs'
@@ -203,7 +204,7 @@ export class BrowserTab {
         await fs.mkdir(this.frameDir, { recursive: true })
         if (this.closed) return
 
-        const blang = lang() === 'zh' ? 'zh-CN' : 'en-US'
+        const blang = localeOf(lang())
         const wsize = `${this.viewport.width},${this.viewport.height}`
         const launch = await exec('sh', ['-c', buildLaunchScript(), `deck-launch:${this.tag}`, this.initialUrl, blang, wsize, String(this.remotePid ?? ''), this.remoteDir ?? '', this.tag], {
           on: this.on,

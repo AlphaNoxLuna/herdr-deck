@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { LANGS } from '../mods/deck/lib/i18n.js'
 import { ACCENTS, ACCENT_KEY, DEFAULT_ACCENT, getAccent, accentTone, accentLabel, isLightTheme, applyAccent, layoutMatchesAccent, withLayoutAccent, parseAppearanceJson, patchAppearanceJson } from '../mods/deck/lib/theme.js'
 
 test('default accent is lime and unknown or empty ids fall back to it', () => {
@@ -22,9 +23,13 @@ test('offers eight distinct accents with valid six-digit hex values and labels',
     assert.match(tone.working, /^#[0-9a-f]{6}$/i)
     assert.match(tone.focus, /^#[0-9a-f]{6}$/i)
     assert.match(tone.selection, /^#[0-9a-f]{6}$/i)
-    assert.equal(accentLabel(a, 'en'), a.en)
-    assert.equal(accentLabel(a, 'zh'), a.zh)
+    for (const { value } of LANGS) assert.ok(accentLabel(a, value).trim(), `${a.id} in ${value}`)
+    assert.equal(accentLabel(a, 'xx'), accentLabel(a, 'en'))
   }
+  assert.deepEqual(ACCENTS.map((a) => accentLabel(a, 'en')), ['Lime', 'Sage', 'Mist', 'Fjord', 'Iris', 'Sand', 'Clay', 'Stone'])
+  assert.deepEqual(ACCENTS.map((a) => accentLabel(a, 'zh')), ['青柠', '鼠尾草', '雾青', '雾蓝', '暮紫', '暖沙', '陶粉', '石白'])
+  assert.equal(accentLabel(getAccent('lime'), 'ja'), 'ライム')
+  assert.equal(accentLabel(getAccent('sage'), 'de'), 'Salbei')
 })
 
 test('default lime leaves the base theme palette untouched', () => {
