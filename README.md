@@ -1,6 +1,6 @@
 # Deck
 
-**English** · [中文](README.zh-CN.md)
+**English** · [中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Русский](README.ru.md)
 
 A three-column layout for the [Herdr](https://herdr.dev) app, built for running many coding agents at once. Spaces and agents on the left, the tab's terminals in the middle, Files / Git / Agent panels on the right.
 
