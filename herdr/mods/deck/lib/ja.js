@@ -155,7 +155,6 @@ export const JA = {
   "Couldn't download {name}": '{name} をダウンロードできませんでした',
   'Copying from {machine} failed.': '{machine} からのコピーに失敗しました。',
   'Click to type a path': 'クリックしてパスを入力',
-  'Parent folder': '親フォルダ',
   'Following the terminal’s folder': 'ターミナルのフォルダに追従中',
   'Follow the terminal’s folder': 'ターミナルのフォルダに追従',
   'Hide dotfiles': 'ドットファイルを非表示',

@@ -200,7 +200,7 @@ function resetState({ spaces, panes, focused, roots = {} }) {
   herdrState.focused = focused
 }
 
-test('clicking up arrow and parent crumbs navigates after switching between spaces with the same root', () => {
+test('clicking parent crumbs navigates after switching between spaces with the same root', () => {
   const dir = '/Users/me/Project/Me/ai'
   const sp1 = { id: 'sp-1', name: 'one', folder: dir, machine: null, active: true }
   const sp2 = { id: 'sp-2', name: 'two', folder: dir, machine: null, active: false }
@@ -220,8 +220,8 @@ test('clicking up arrow and parent crumbs navigates after switching between spac
   herdrState.focused = { space: 'sp-2', tab: 'tb-2', pane: 'p-2', cwd: dir }
   let tree = view.render(cx)
 
-  // Clicking the up arrow updates sp-2 without mutating sp-1.
-  click(tree, 'f-up', cx)
+  // Clicking the parent crumb updates sp-2 without mutating sp-1.
+  click(tree, 'crumb-/Users/me/Project/Me', cx)
   cx._flushTimers()
   tree = view.render(cx)
   assert.equal(view.root, '/Users/me/Project/Me')
@@ -258,7 +258,7 @@ test('parent navigation works when initial render has no active space yet or fal
   let tree = view.render(cx)
 
   // Even before spaces() reports an active entry, focused().space allows navigating up.
-  click(tree, 'f-up', cx)
+  click(tree, 'crumb-/Users/me/Project/Me', cx)
   cx._flushTimers()
   tree = view.render(cx)
   assert.equal(view.root, '/Users/me/Project/Me')
@@ -272,26 +272,4 @@ test('parent navigation works when initial render has no active space yet or fal
   view.render(cx)
   assert.equal(view.root, '/Users/me')
   assert.equal(herdrState.shared['deck.files.roots']['sp-1'], '/Users/me')
-})
-
-test('clicking up arrow while editing the path exits edit mode and moves to parent', () => {
-  const dir = '/Users/me/Project/Me/ai'
-  resetState({
-    spaces: [{ id: 'sp-1', name: 'one', folder: dir, machine: null, active: true }],
-    panes: [{ pane: 'p-1', cwd: dir }],
-    focused: { space: 'sp-1', tab: 'tb-1', pane: 'p-1', cwd: dir },
-  })
-
-  const cx = makeCx()
-  const view = new Files(cx)
-  let tree = view.render(cx)
-  click(tree, 'crumbs', cx)
-  tree = view.render(cx)
-  assert.equal(view.editing, true)
-
-  click(tree, 'f-up', cx)
-  cx._flushTimers()
-  view.render(cx)
-  assert.equal(view.root, '/Users/me/Project/Me')
-  assert.equal(view.editing, false)
 })
