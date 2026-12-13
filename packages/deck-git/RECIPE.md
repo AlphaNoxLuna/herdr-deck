@@ -30,13 +30,13 @@ One column, meant for a side column 340–1000px wide (Deck gives it 480px). Bac
 - Right-click a file: Open in Files (only in the Deck layout), Copy path, Copy relative path, Insert path into terminal (pasted at the prompt, no Enter). Right-click a commit: Copy commit hash, Copy subject. Arrow keys and Enter work in the menu; Esc closes it.
 - Filter field: matches subject, author, hash prefix or ref name, as a flat list. Filter menu: "Collapse All Merges (First Parent only)" and "Filter by Active Branch", both remembered.
 - The view, split, wrap and bottom height are remembered.
-- Text is English, or Chinese when Deck settings picks 中文.
+- Text follows the language picked in Deck settings (English, 中文, 日本語, 한국어, Français, Deutsch, Español or Русский).
 - States: no focused folder ("No folder"), a machine that can't be reached, loading, and "Not a git repository".
 
 ## Built from
 
 - **Files:** `mods/deck-git/` only. No keys, no layout. `mod.json` is `{ "place": "none" }`: add a block `{ "mod": "deck-git" }` where it should show, such as a right column of about 480px. In Deck it is the `deck-git` child of the `deck-panel` stack.
-- **Modules:** `main.js` draws the Git view, or a popup menu when `props.menu` is set. `git.js` (the view), `diffview.js` (diff rows, unified and split), `menu.js` (menus whose items carry serializable actions: copy, insert, run, shared, file, reveal), `kit.js` (Deck's palette with the picked accent, the picked language, small elements; the same file in every Deck mod), `ui.js` (this mod's icons and icon buttons), `nav.js` (the focused folder, Deck hand-offs), and `lib/`: `gitparse.js`, `graph.js` (lane layout), `diff.js`, `format.js`, `theme.js` (Deck's accents), `i18n.js`, `zh.js`. `lib/` has no Herdr imports and is tested under Node. Icons are in `icons/`.
+- **Modules:** `main.js` draws the Git view, or a popup menu when `props.menu` is set. `git.js` (the view), `diffview.js` (diff rows, unified and split), `menu.js` (menus whose items carry serializable actions: copy, insert, run, shared, file, reveal), `kit.js` (Deck's palette with the picked accent, the picked language, small elements; the same file in every Deck mod), `ui.js` (this mod's icons and icon buttons), `nav.js` (the focused folder, Deck hand-offs), and `lib/`: `gitparse.js`, `graph.js` (lane layout), `diff.js`, `format.js`, `theme.js` (Deck's accents), `i18n.js`, and one dictionary per language (`zh.js`, `ja.js`, `ko.js`, `fr.js`, `de.js`, `es.js`, `ru.js`). `lib/` has no Herdr imports and is tested under Node. Icons are in `icons/`.
 - **Popups:** `openOverlay({ mod: "deck-git", kind: "popup", width, height, props: { menu: "items", items } })`.
 - **`herdr` functions:** `exec`, `readTextFile`, `watchFolder`, `openOverlay`, `closeOverlay`, `notify`, `shared`, `setShared`, `props`, `run`, `layout`, `spaces`, `panes`, `focused`, `machines`, `theme`, `settings`, `home`, `window`, `checking`.
 - **Commands:** `pane.focus` and `terminal.paste` (insert path); `layout.select` and `layout.show` (Open in Files, Deck only).

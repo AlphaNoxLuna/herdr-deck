@@ -4,12 +4,12 @@
 import { div } from 'gpui-kit'
 import { h_flex, InputState, TextareaState } from 'gpui-base'
 import { theme, settings, machines, checking, shared } from 'herdr'
-import { translate } from './lib/i18n.js'
+import { translate, knownLang } from './lib/i18n.js'
 import { ACCENT_KEY, applyAccent, isLightTheme } from './lib/theme.js'
 
 export const MONO = 'JetBrains Mono'
 /** The language picked in Deck settings (shared, so every part re-renders when it changes). */
-export const lang = () => (shared('deck.lang') === 'zh' ? 'zh' : 'en')
+export const lang = () => knownLang(shared('deck.lang'))
 /** English text in the deck's language; `{name}` takes `vars.name`. */
 export const tr = (en, vars) => translate(lang(), en, vars)
 

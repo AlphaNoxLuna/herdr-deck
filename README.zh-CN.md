@@ -58,7 +58,7 @@ Deck 是 [Herdr](https://herdr.dev) 的一套三栏布局，为同时运行多�
 
 **外观与语言**
 - Deck 主题，八种主题色可选。
-- 中英文界面。
+- 界面支持 English、中文、日本語、한국어、Français、Deutsch、Español 和 Русский。
 
 ## 环境要求
 
@@ -138,7 +138,7 @@ sh herdr/install.sh                             # 安装当前工作副本
 herdr-app check ~/.config/herdr-app/mods/deck   # 加载并渲染已安装的 mod 一次
 ```
 
-界面上显示的文字都要经过 `tr('English text')`，并且每条都要在所属 mod 的 `lib/zh.js` 里有对应译文，缺了测试会失败。架构说明和编写 mod 要遵守的规则见 [CLAUDE.md](CLAUDE.md)。
+界面上显示的文字都要经过 `tr('English text')`，并且每条都要在所属 mod 的各语言词典（`lib/zh.js`、`lib/ja.js`、`lib/ko.js`、`lib/fr.js`、`lib/de.js`、`lib/es.js`、`lib/ru.js`）里有对应译文，缺了测试会失败。架构说明和编写 mod 要遵守的规则见 [CLAUDE.md](CLAUDE.md)。
 
 ## 安全
 

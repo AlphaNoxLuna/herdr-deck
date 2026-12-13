@@ -81,17 +81,29 @@ export class DeckSettings {
       .child(v_flex().flex_grow(1).flex_basis(130).min_w(0).gap(3)
         .child(div().text_size(13.5).text_color(t.foreground).child(title))
         .child(div().text_size(12).line_height('17px').text_color(t.muted).child(about)))
-      .child(div().flex_none().child(control))
+      .when(control != null, (el) => el.child(div().flex_none().child(control)))
+  }
+
+  // A tile in the accent and language grids, the picked one outlined in the accent.
+  tile(t, id, active) {
+    return h_flex().id(id).flex_1().min_w(0).h(38).px(10).gap(8).items_center().rounded(8).border_1()
+      .border_color(active ? t.accent : t.line2).bg(active ? t.accent + '24' : t.inset)
+      .text_size(12).font_medium().text_color(active ? t.foreground : t.fg2).cursor_pointer()
+      .when(!active, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+  }
+
+  // Tiles four to a row below a hairline, the way the accent and language grids sit in their cards.
+  grid(t, tiles) {
+    const rows = []
+    for (let i = 0; i < tiles.length; i += 4) rows.push(h_flex().w_full().gap(8).children(tiles.slice(i, i + 4)))
+    return v_flex().w_full().px(16).pt(14).pb(16).gap(8).border_t(1).border_color(t.border).children(rows)
   }
 
   swatch(t, a, current, language) {
     const active = a.id === current.id
     const tone = accentTone(a, t.light)
     const name = accentLabel(a, language, t.light)
-    return h_flex().id(`ds-accent-${a.id}`).flex_1().min_w(0).h(38).px(10).gap(8).items_center().rounded(8).border_1()
-      .border_color(active ? t.accent : t.line2).bg(active ? t.accent + '24' : t.inset)
-      .text_size(12).font_medium().text_color(active ? t.foreground : t.fg2).cursor_pointer()
-      .when(!active, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+    return this.tile(t, `ds-accent-${a.id}`, active)
       .tooltip(`${name} · ${tone.hex}${a.isDefault ? ` (${tr('Default')})` : ''}`)
       .on_click(() => pickAccent(a.id))
       .child(h_flex().size(16).flex_none().items_center().justify_center().rounded_full().bg(tone.hex)
@@ -120,9 +132,7 @@ export class DeckSettings {
             .child(div().size(8).rounded_full().bg(tone.hex))
             .child(label)
             .child(div().text_color(t.dim).child(current.isDefault ? tr('Default') : tone.hex))).border_t(1).border_color(t.border))
-        .child(v_flex().w_full().px(16).pt(14).pb(16).gap(8).border_t(1).border_color(t.border)
-          .child(h_flex().w_full().gap(8).children(ACCENTS.slice(0, 4).map((a) => this.swatch(t, a, current, language))))
-          .child(h_flex().w_full().gap(8).children(ACCENTS.slice(4, 8).map((a) => this.swatch(t, a, current, language))))))
+        .child(this.grid(t, ACCENTS.map((a) => this.swatch(t, a, current, language)))))
       .child(h_flex().px(2).pt(8).items_center().justify_between()
         .child(div().text_size(12).line_height('17px').text_color(t.muted).child(tr('Saved on this computer.')))
         .when(!current.isDefault, (el) => el.child(div().id('ds-accent-reset').font_family(MONO).text_size(11.5).font_medium()
@@ -131,12 +141,20 @@ export class DeckSettings {
           .child(tr('Reset')))))
   }
 
+  // One language in the grid, named in itself.
+  langTile(t, l, current) {
+    return this.tile(t, `ds-lang-${l.value}`, l.value === current)
+      .on_click(() => setShared('deck.lang', l.value))
+      .child(div().flex_1().min_w(0).truncate().child(l.label))
+  }
+
   languageBody(t) {
+    const current = lang()
     return v_flex().w_full()
       .child(div().px(2).pb(8).text_size(13).font_semibold().text_color(t.foreground).child(tr('Language')))
       .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.surface)
-        .child(this.row(t, tr('Display language'), tr('The language the deck’s panels and dialogs use.'),
-          seg(t, 'ds-lang', LANGS, lang(), (v) => setShared('deck.lang', v), { h: 28, size: 12 }))))
+        .child(this.row(t, tr('Display language'), tr('The language the deck’s panels and dialogs use.')))
+        .child(this.grid(t, LANGS.map((l) => this.langTile(t, l, current)))))
       .child(div().px(2).pt(8).text_size(12).line_height('17px').text_color(t.muted)
         .child(tr('Herdr’s own menus and dialogs follow Herdr, not this setting.')))
   }

@@ -58,7 +58,7 @@ Open a browser tab in a space on another machine, and the browser runs **there**
 
 **Look and language**
 - Deck theme with eight accent colors.
-- English and Chinese (中文) interface.
+- Interface in English, 中文, 日本語, 한국어, Français, Deutsch, Español and Русский.
 
 ## Requirements
 
@@ -138,7 +138,7 @@ sh herdr/install.sh                             # install your working copy
 herdr-app check ~/.config/herdr-app/mods/deck   # load and render the installed mod once
 ```
 
-Text shown in the UI goes through `tr('English text')`, and every string needs an entry in its mod's `lib/zh.js`. A test fails if one is missing. See [CLAUDE.md](CLAUDE.md) for the architecture and the rules mods must follow.
+Text shown in the UI goes through `tr('English text')`, and every string needs an entry in each of its mod's language dictionaries (`lib/zh.js`, `lib/ja.js`, `lib/ko.js`, `lib/fr.js`, `lib/de.js`, `lib/es.js`, `lib/ru.js`). A test fails if one is missing. See [CLAUDE.md](CLAUDE.md) for the architecture and the rules mods must follow.
 
 ## Security
 
