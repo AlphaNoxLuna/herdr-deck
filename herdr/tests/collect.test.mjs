@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_STATUSLINE_SH, INSTALL_ANTIGRAVITY_STATUSLINE_SH, antigravityInstallArgs, patchAntigravitySettings,
 } from '../mods/deck/lib/statusline.js'
 import { PRUNE_ARCHIVE_SH } from '../mods/deck/lib/handoff.js'
+import { createSessionFile, SESSION_DIR } from '../../packages/deck-chat/mods/deck-chat/lib/sessionfile.js'
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), 'deck-home-'))
@@ -120,6 +121,101 @@ test('a claude agent started with CLAUDE_CONFIG_DIR keeps its logs there', { ski
     execFileSync('pkill', ['-P', String(child.pid)])
     child.kill()
   }
+})
+
+/**
+ * A stand-in for a Deck Chat bridge: a node process running a file named bridge.mjs, with a CLI
+ * child when `child`, and the session file the real bridge writes for `session` (its events'
+ * kind, cwd, sessionId and costUsd). Returns { pid, child }.
+ */
+async function chatBridge(t, h, session, { child = false, name = 'bridge.mjs' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'deck-bridge-'))
+  const file = join(dir, name)
+  writeFileSync(file, child
+    ? `import { spawn } from 'node:child_process'
+       const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' })
+       console.log(c.pid)
+       setTimeout(() => {}, 30000)`
+    : `console.log(0); setTimeout(() => {}, 30000)`)
+  const proc = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const kid = Number(await new Promise((resolve) => proc.stdout.once('data', (d) => resolve(String(d).trim())))) || null
+  t.after(() => {
+    if (kid) try { process.kill(kid) } catch {}
+    proc.kill()
+  })
+  if (session) {
+    const file = createSessionFile({ dir: join(h, SESSION_DIR), pid: proc.pid })
+    file.note({ type: 'session', kind: session.kind, cwd: session.cwd, sessionId: session.sessionId })
+    if (session.costUsd !== undefined) file.note({ type: 'turn_end', ok: true, costUsd: session.costUsd })
+  }
+  return { pid: proc.pid, child: kid }
+}
+
+test('a chat bridge’s session file names the Claude session its CLI child runs, and what it has cost', async (t) => {
+  const h = home()
+  // Another Claude in the same folder, newer: the folder guess would pick it.
+  put(join(h, '.claude/sessions/999.json'), '{"pid":999,"sessionId":"other","cwd":"/r/a"}')
+  put(join(h, '.claude/projects/-r-a/other.jsonl'), '{}\n')
+  put(join(h, '.claude/projects/-r-a/mine.jsonl'), '{"x":1}\n', 60)
+  const b = await chatBridge(t, h, { kind: 'claude', sessionId: 'mine', cwd: '/r/a', costUsd: 0.42 })
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r/a', String(b.pid), '', ECHO]))
+  assert.equal(r.file, join(h, '.claude/projects/-r-a/mine.jsonl'))
+  assert.equal(r.cost, 0.42)
+})
+
+test('a chat bridge with no transcript yet is fresh, and a session file whose pid is no bridge now is ignored', async (t) => {
+  const h = home()
+  put(join(h, '.claude/projects/-r-a/old.jsonl'), '{}\n')
+  const fresh = await chatBridge(t, h, { kind: 'claude', sessionId: 'new', cwd: '/r/a' })
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r/a', String(fresh.pid), '', ECHO]))
+  assert.equal(r.file, null)
+  assert.equal(r.fresh, true)
+  // A file left behind by a bridge that died, its pid now someone else's.
+  const reused = await chatBridge(t, h, { kind: 'claude', sessionId: 'gone', cwd: '/r/a', costUsd: 9 }, { name: 'agent.mjs' })
+  const s = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r/a', String(reused.pid), '', ECHO]))
+  assert.equal(s.cost, null)
+  assert.equal(s.file, join(h, '.claude/projects/-r-a/old.jsonl'))
+})
+
+test('a chat bridge’s session file names the Codex thread, whose rollout appears with the first turn', async (t) => {
+  const h = home()
+  const meta = (cwd) => JSON.stringify({ timestamp: 't', type: 'session_meta', payload: { id: 'x', timestamp: 't', cwd } }) + '\n'
+  put(join(h, '.codex/sessions/2026/12/05/rollout-2026-12-05T10-00-00-other.jsonl'), meta('/r'))
+  const b = await chatBridge(t, h, { kind: 'codex', sessionId: '019b-thread', cwd: '/r' })
+  const before = parseUsageOutput(run(h, USAGE_SH, ['codex', '/r', String(b.pid), '', ECHO]))
+  assert.equal(before.file, null)
+  assert.equal(before.fresh, true)
+  const mine = join(h, '.codex/sessions/2026/12/04/rollout-2026-12-04T09-00-00-019b-thread.jsonl')
+  put(mine, meta('/r'), 300)
+  assert.equal(parseUsageOutput(run(h, USAGE_SH, ['codex', '/r', String(b.pid), '', ECHO])).file, mine)
+})
+
+test('a chat bridge’s session file names the Antigravity conversation, which agy acp holds no presence lock for', async (t) => {
+  const h = home()
+  const ag = join(h, '.gemini/antigravity-cli')
+  const mine = 'aaaaaaaa-0000-0000-0000-000000000001'
+  put(join(ag, 'cache/last_conversations.json'), JSON.stringify({ '/r/app': 'bbbbbbbb-0000-0000-0000-000000000002' }))
+  put(join(ag, 'brain/bbbbbbbb-0000-0000-0000-000000000002/.system_generated/logs/transcript.jsonl'), '{}\n')
+  put(join(ag, `brain/${mine}/.system_generated/logs/transcript.jsonl`), '{"type":"USER_INPUT"}\n', 600)
+  put(join(ag, `annotations/${mine}.pbtxt`), 'title:"Chat in agy"')
+  const b = await chatBridge(t, h, { kind: 'antigravity', sessionId: mine, cwd: '/r/app' })
+  const r = parseUsageOutput(run(h, USAGE_SH, ['antigravity', '/r/app', String(b.pid), '', ECHO]))
+  // Older than the bridge (a resumed conversation) and still its own.
+  assert.equal(r.file, join(ag, `brain/${mine}/.system_generated/logs/transcript.jsonl`))
+  assert.equal(r.name, 'Chat in agy')
+})
+
+test('Claude’s own record of a child process names the session when the agent’s process is a bridge without a session file', async (t) => {
+  const h = home()
+  put(join(h, '.claude/projects/-r-a/other.jsonl'), '{}\n')
+  put(join(h, '.claude/projects/-r-a/mine.jsonl'), '{"x":1}\n', 60)
+  const b = await chatBridge(t, h, null, { child: true })
+  put(join(h, `.claude/sessions/${b.child}.json`), `{"pid":${b.child},"sessionId":"mine","cwd":"/r/a","name":"Chat about logs"}`, 30)
+  put(join(h, '.claude/sessions/999.json'), '{"pid":999,"sessionId":"other","cwd":"/r/a"}')
+  const r = parseUsageOutput(run(h, USAGE_SH, ['claude', '/r/a', String(b.pid), '', ECHO]))
+  assert.equal(r.file, join(h, '.claude/projects/-r-a/mine.jsonl'))
+  assert.equal(r.name, 'Chat about logs')
+  assert.equal(r.cost, null)
 })
 
 test('accounts read identities and deck heartbeat per config folder, ignore claude-hud, and never leak secrets', () => {

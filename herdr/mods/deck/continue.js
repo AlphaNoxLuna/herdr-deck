@@ -1,26 +1,24 @@
 // "Continue in another agent": start a new agent in this agent's folder, in a tab beside it, with
-// purified conversation items, a live Workspace Snapshot, and a line-indexed Handoff Archive.
+// purified conversation items, a live Workspace Snapshot, and a line-indexed Handoff Archive. A
+// built-in target whose kind Deck settings put in Chat Mode starts as a chat (the deck-chat mod),
+// which sends the Handoff Packet as its first message.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeTextFile } from 'herdr'
 import { MONO, label, mono, note, seg, tile, programForAgent, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
 import { enabledMenuAgents } from './lib/entries.js'
+import { MODES_KEY, readModes } from './lib/modes.js'
 import { GIT_SNAPSHOT_SH } from './lib/collect.js'
 import {
-  BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH,
+  BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH, ARCHIVE_TTL_HOURS, LOG_TAIL, LOG_HEAD, SHOWN,
   parseSessionLog, terminalFallbackItems, parseAntigravityModels,
   visibleHandoffItems, selectHandoffItems, buildHandoffPacket,
-  agentLaunch, modelChoices, est,
+  agentLaunch, modelChoices, est, firstText, firstMessagePath, HANDOFFS, linkHandoff,
 } from './lib/handoff.js'
 import { kfmt } from './lib/format.js'
 
-const SHOWN = 40
-const LOG_TAIL = 3_000_000
-const LOG_HEAD = 131_072
 const CHUNK_CHARS = 16_000
-const ARCHIVE_TTL_HOURS = 72
-export const HANDOFFS = 'deck.handoffs'
 
 const kindLabel = (k) => ({
   you: tr('You'),
@@ -229,12 +227,28 @@ export class ContinueCard {
     const n = s.on.size
     const stop = s.stop && busy(a)
     const target = s.target
+    const chat = target.source === 'builtin' && readModes(shared(MODES_KEY))[target.key] === 'chat' ? target.key : null
     this.reset()
     cx.spawn(async (cx) => {
       let launchText = packet.launchText
       if (packet.needsArchive) {
         const written = await writeArchiveFile(packet.archivePath, packet.archiveText, a.machine).catch(() => null)
         if (!written) launchText = packet.fallbackText
+      }
+      // Chat Mode: the packet waits in a file on the agent's machine, which the chat's bridge sends
+      // first and then deletes (lib/handoff.js `firstText`). Where it can't be written, the agent starts
+      // in its terminal UI below. The chat links the two agents once its terminal is up.
+      const first = chat ? await writeArchiveFile(firstMessagePath(s.handoffId), firstText({ text: launchText }), a.machine).catch(() => null) : null
+      if (first) {
+        const link = { from: a.address, fromName: a.program?.name ?? a.kind, toName: target.name }
+        run('tab.new', {
+          name, mod: 'deck-chat',
+          props: { start: true, kind: chat, first, link, ...(model ? { model } : {}), ...(a.cwd ? { cwd: a.cwd } : {}) },
+          ...(a.space ? { space: a.space } : {}),
+        })
+        if (stop) await hc(['interrupt', a.address]).catch(() => null)
+        notify({ title: tr('Started {program} with {n} items from {from}', { program: target.name, n, from: a.address }), level: 'success', timeout: 3000 })
+        return cx.notify()
       }
       const launch = agentLaunch(target.run, target.protocol ?? target.key, model, launchText)
       // `herdr-app do` answers with the new terminal, so the two agents can link to each other.
@@ -258,13 +272,7 @@ export class ContinueCard {
         })
       }
       if (stop) await hc(['interrupt', a.address]).catch(() => null)
-      if (made) {
-        const links = { ...(shared(HANDOFFS) ?? {}) }
-        links[made] = { ...links[made], from: a.address, fromName: a.program?.name ?? a.kind }
-        links[a.address] = { ...links[a.address], to: made, toName: target.name }
-        // Addresses come back once their terminals are gone: keep the latest few.
-        setShared(HANDOFFS, Object.fromEntries(Object.entries(links).slice(-60)))
-      }
+      if (made) setShared(HANDOFFS, linkHandoff(shared(HANDOFFS), { from: a.address, fromName: a.program?.name ?? a.kind, to: made, toName: target.name }))
       notify({ title: tr('Started {program} with {n} items from {from}', { program: target.name, n, from: a.address }), level: 'success', timeout: 3000 })
       cx.notify()
     })

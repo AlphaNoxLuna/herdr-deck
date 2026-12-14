@@ -1,13 +1,18 @@
 // Deck settings: a dialog laid out like Herdr's Settings (sections on the left, grouped rows on
-// the right). Sections: Appearance (theme mode & accent color), Agent entries (per machine), and Language.
+// the right). Sections: Appearance (theme mode & accent color), Agent entries (per machine), Chat
+// (each agent kind's Interaction Mode) and Language.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
-import { props, closeOverlay, setShared, appHome, readTextFile, writeTextFile, notify, checking } from 'herdr'
-import { palette, MONO, icon, iconButton, seg, lang, accent, tr } from './ui.js'
+import { props, closeOverlay, shared, setShared, appHome, readTextFile, writeTextFile, notify, checking } from 'herdr'
+import { palette, MONO, icon, iconButton, seg, tile, lang, accent, agentEntriesConfig, tr } from './ui.js'
 import { pickAccent } from './nav.js'
 import { LANGS } from './lib/i18n.js'
 import { ACCENTS, DEFAULT_ACCENT, accentLabel, accentTone, parseAppearanceJson, patchAppearanceJson } from './lib/theme.js'
+import { resolveMachineEntries } from './lib/entries.js'
+import { MODES_KEY, STAY_KEY, CHAT_KINDS, readModes, withMode, withoutStays } from './lib/modes.js'
 import { AgentEntriesSection } from './entries.js'
+
+const SECTIONS = ['appearance', 'agents', 'chat', 'language']
 
 /** Opens the dialog (from the left column's footer, or from NewMenu's Configure button). */
 export const deckSettingsSpec = ({ section = 'appearance', machine = null } = {}) => ({
@@ -20,7 +25,7 @@ export const deckSettingsSpec = ({ section = 'appearance', machine = null } = {}
 
 export class DeckSettings {
   constructor(cx, p = {}) {
-    this.section = p.section === 'agents' || p.section === 'language' ? p.section : 'appearance'
+    this.section = SECTIONS.includes(p.section) ? p.section : 'appearance'
     this.entries = new AgentEntriesSection(p.machine ?? null)
     this.appearance = 'system'
     this.settingsRaw = null
@@ -159,6 +164,36 @@ export class DeckSettings {
         .child(tr('Herdr’s own menus and dialogs follow Herdr, not this setting.')))
   }
 
+  /** A kind's Interaction Mode: every part follows at once, and its running agents switch (modes.js). */
+  pickMode(kind, mode) {
+    if (checking()) return
+    setShared(MODES_KEY, withMode(shared(MODES_KEY), kind, mode))
+    // Machines and sessions that kept this kind in CLI Mode get another try.
+    setShared(STAY_KEY, withoutStays(shared(STAY_KEY), kind))
+  }
+
+  chatBody(t) {
+    const modes = readModes(shared(MODES_KEY))
+    const entries = resolveMachineEntries(null, [], agentEntriesConfig())
+    const choices = [{ value: 'cli', label: tr('CLI') }, { value: 'chat', label: tr('Chat') }]
+    const rows = CHAT_KINDS.map((k, i) => {
+      const e = entries.find((x) => x.key === k)
+      return h_flex().w_full().min_h(52).px(16).py(12).gap(12).items_center()
+        .when(i > 0, (el) => el.border_t(1).border_color(t.border))
+        .child(tile(t, e, 22))
+        .child(v_flex().flex_1().min_w(0).gap(3)
+          .child(div().text_size(13.5).text_color(t.foreground).child(e.defaultName))
+          .child(div().text_size(12).line_height('17px').text_color(t.muted)
+            .child(tr('How new and running agents of this kind are shown: their own terminal UI, or a chat pane.'))))
+        .child(div().flex_none().child(seg(t, `ds-chat-${k}`, choices, modes[k], (v) => this.pickMode(k, v), { h: 28, size: 11.5 })))
+    })
+    return v_flex().w_full()
+      .child(div().px(2).pb(8).text_size(13).font_semibold().text_color(t.foreground).child(tr('Interaction mode')))
+      .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.surface).children(rows))
+      .child(div().px(2).pt(10).text_size(12).line_height('19px').text_color(t.muted)
+        .child(tr('Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.')))
+  }
+
   render(cx) {
     const t = palette()
     const navItem = (id, glyph, title) => {
@@ -173,12 +208,15 @@ export class DeckSettings {
       .child(div().px(10).pt(6).pb(12).text_size(16).font_semibold().text_color(t.foreground).child(tr('Deck settings')))
       .child(navItem('appearance', 'palette', tr('Appearance')))
       .child(navItem('agents', 'cpu', tr('Agent entries')))
+      .child(navItem('chat', 'chat', tr('Chat')))
       .child(navItem('language', 'globe', tr('Language')))
     const content = this.section === 'appearance'
       ? this.appearanceBody(t)
       : this.section === 'agents'
         ? this.entries.render(t, cx)
-        : this.languageBody(t)
+        : this.section === 'chat'
+          ? this.chatBody(t)
+          : this.languageBody(t)
     const body = div().flex_1().min_w(0).h_full().relative()
       .child(v_flex().id('ds-body-scroll').size_full().min_h(0).px(24).py(22).overflow_y_scrollbar().child(content))
       .child(div().absolute().top(10).right(10).child(iconButton(t, 'ds-close', 'x', tr('Close (Esc)'), () => this.dismiss())))

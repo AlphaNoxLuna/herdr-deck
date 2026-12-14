@@ -8,6 +8,7 @@ import { readTextFile, exec, appHome, settings, run, notify, spaces, panes, shar
 import { palette, MONO, iconButton, seg, mono, emptyBox, tr } from './ui.js'
 import { openUnsavedDialog } from './confirm.js'
 import { selectTab } from './nav.js'
+import { FILE_TABS, openFileTab as openTab } from './filetab.js'
 import { BrowserTab } from './browser.js'
 import { fileUrl } from './lib/browser.js'
 import { basename, parentDir, relative, fileKind, langOf, bytes, extname } from './lib/format.js'
@@ -422,8 +423,6 @@ export class Preview {
   }
 }
 
-// Which file each file tab was opened for, by "space\0tab name": a mod pane isn't told its own tab.
-const FILE_TABS = 'deck.fileTabs'
 const FILE_EVENTS = 'deck.files.event'
 const FILETAB_CONFIRM = 'deck.filetab.confirm'
 
@@ -446,21 +445,8 @@ export function syncFileTabPaths(op, path, on, newPath = null) {
   if (changed) setShared(FILE_TABS, next)
 }
 
-/** Shows a file in a tab of the active space: its tab when one is open, else a new one. */
-export function openFileTab(path, on, root) {
-  const space = spaces().find((s) => s.active)
-  const tabs = space?.tabs ?? []
-  const known = shared(FILE_TABS) ?? {}
-  const holds = (tab) => panes().some((p) => p.tab === tab.id && p.mod === 'deck')
-  const same = (f) => f && f.path === path && (f.on ?? null) === (on ?? null)
-  const open = tabs.find((tb) => holds(tb) && same(known[`${space?.id}\0${tb.name}`]))
-  if (open) return selectTab(open.id)
-  // Another file with this name is open: name the folder too.
-  const taken = tabs.some((tb) => tb.name === basename(path) && holds(tb))
-  const name = taken ? `${basename(path)} · ${basename(parentDir(path))}` : basename(path)
-  setShared(FILE_TABS, Object.fromEntries([...Object.entries(known), [`${space?.id}\0${name}`, { path, on: on ?? null }]].slice(-50)))
-  run('tab.new', { name, mod: 'deck', props: { part: 'file', path, on: on ?? null, root, space: space?.id ?? null, tabName: name } })
-}
+/** Shows a file in a tab of the active space (filetab.js), leaving the Agent board when it is on show. */
+export const openFileTab = (path, on, root) => openTab(path, on, root, selectTab)
 
 /** A tab whose only pane shows one file: props { path, on, root }. A linked file opens in a tab of its own. */
 export class FileTab {

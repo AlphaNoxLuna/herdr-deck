@@ -87,9 +87,10 @@ export class Agent {
     const acc = accounts().find((x) => x.agents.some((y) => y.address === a.address))
     const link = handoffOf(a.address)
     const sid = sessionIdFromPath(entry?.file)
+    // A chat bridge reports what the status line would: the session's cost so far.
     const cost = a.kind === 'antigravity'
-      ? (agHb?.cost ?? null)
-      : (s?.cost ?? (login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null))
+      ? (agHb?.cost ?? entry?.cost ?? null)
+      : (s?.cost ?? entry?.cost ?? (login?.heartbeat?.sessionId && login.heartbeat.sessionId === sid ? login.heartbeat.cost : null))
     const total = s ? s.tokens.input + s.tokens.output : 0
     const cacheHit = s ? s.tokens.cacheRead / Math.max(1, s.tokens.cacheRead + s.tokens.input + s.tokens.cacheWrite) : 0
     const since = a.since ?? now

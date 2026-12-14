@@ -1,0 +1,84 @@
+// How a chat agent's host terminal is started: the `hc run` that puts it in a tab, the shell that
+// finds node and the person's own CLI, and the bridge's arguments; and how the agent starts in CLI
+// Mode instead, where the bridge can't run.
+import { resolveMachineEntries } from './entries.js'
+
+/** Shells whose `-lic '…' "$0" "$@"` means what it does in sh. */
+export const SH_LIKE = new Set(['zsh', 'bash', 'ksh', 'sh', 'dash'])
+
+/**
+ * argv for the host terminal. herdr-core starts programs with the non-interactive login environment,
+ * where node (nvm) and wrappers the person put on PATH in their rc file are missing, so the bridge
+ * runs under their interactive login shell, which `exec`s node: when the bridge ends, so does the
+ * terminal.
+ */
+export function hostArgv(shell, bridge, args) {
+  const sh = SH_LIKE.has(String(shell ?? '').split('/').pop()) ? shell : '/bin/sh'
+  return [sh, '-lic', 'exec node "$0" "$@"', bridge, ...args]
+}
+
+/**
+ * `hc run` arguments that start the host terminal in a tab, kept, without waiting for it. On another
+ * `machine` it starts there; that machine's space and tab ids come as `<machine>/<id>`, and its
+ * herdr-core knows them by the id alone.
+ */
+export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
+  const own = (id) => (machine && id.startsWith(`${machine}/`) ? id.slice(machine.length + 1) : id)
+  return [
+    'run', '--bg', '--json', '--keep', '--no-parent', ...(machine ? ['--on', machine] : []),
+    '--label', `herdr.space=${own(space)}`, '--label', `herdr.tab=${own(tab)}`, '--cwd', cwd, '--', ...argv,
+  ]
+}
+
+/** resume: the id of a session the chat takes over, which the CLI then goes on writing. first: a
+ * file on the bridge's machine holding the message the chat sends first (lib/handoff.js `firstText`:
+ * a Handoff Packet). */
+export function bridgeArgs({ kind, hand, model, resume, first }) {
+  return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...(first ? ['--first', first] : [])]
+}
+
+/** Where a chat's bridge writes its port and token (lib/protocol.js), private to this person. */
+export const handPath = (appHome, id) => `${appHome}/data/deck-chat/${id}.json`
+
+/** How long a launch may go on placing its chat pane (shared `deck.chat.pending`). */
+export const SETTLE_MS = 10_000
+
+/**
+ * Whether chat `id`'s launch is still placing its pane (`pending`: shared `deck.chat.pending`), so
+ * the pane going away is Herdr dropping the split, not the person closing the chat. Only for a
+ * while: a launch cut short doesn't spare its agent for good.
+ */
+export const settling = (pending, id, now) => Boolean(pending && pending.id === id && now - pending.at < SETTLE_MS)
+
+/** The deck-chat pane among `panes` that isn't in `before` (pane ids), or null. */
+export function newChatPane(panes, before) {
+  const had = new Set(before)
+  return panes.find((p) => p.mod === 'deck-chat' && !had.has(p.pane))?.pane ?? null
+}
+
+/** The arguments that make agent `kind`'s terminal UI go on with session `id`. */
+export function resumeArgv(kind, id) {
+  if (!id) return []
+  return kind === 'codex' ? ['resume', id] : kind === 'claude' || kind === 'antigravity' ? ['--resume', id] : []
+}
+
+/**
+ * argv for a terminal that runs an agent in its terminal UI (CLI Mode) as Deck's menu does: in the
+ * person's interactive login shell, so their rc file's PATH and wrappers apply, and that shell stays
+ * once the agent exits.
+ */
+export function cliHostArgv(shell, argv) {
+  const named = SH_LIKE.has(String(shell ?? '').split('/').pop()) && /^[\w./-]+$/.test(String(shell))
+  const sh = named ? shell : '/bin/sh'
+  return [sh, '-lic', `"$0" "$@"; exec "${sh}" -l`, ...argv]
+}
+
+/**
+ * The argv that starts agent `kind` ('claude', 'codex', 'antigravity') in its terminal UI on
+ * `machine` (null: this computer), as Deck's New menu does: the command `entries`
+ * (shared `deck.agentEntries`) gives it there, else the one Herdr's program table runs (`known`:
+ * that machine's knownAgents, as Deck keeps them in shared `new-menu.agents`), else the CLI's own name.
+ */
+export function cliArgv(kind, machine, entries, known = []) {
+  return resolveMachineEntries(machine, Array.isArray(known) ? known : [], entries ?? {}).find((e) => e.key === kind)?.run ?? [kind]
+}

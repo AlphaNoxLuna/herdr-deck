@@ -410,4 +410,12 @@ export const KO = {
   'Waiting for first frame…': '첫 프레임을 기다리는 중…',
   'Remote browser environment on {machine}': '{machine}에서 실행 중인 원격 브라우저 환경',
   'Local headless Chrome via CDP': 'CDP로 연결한 로컬 헤드리스 Chrome',
+  Chat: '채팅',
+  CLI: 'CLI',
+  'Interaction mode': '상호작용 모드',
+  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': '이 종류의 에이전트(새로 시작하는 것과 실행 중인 것)를 보여 주는 방식: 자체 터미널 UI 또는 채팅 창.',
+  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': '쉬고 있는 에이전트는 바로 전환됩니다. 작업 중이거나 당신을 기다리는 에이전트는 현재 턴이 끝난 뒤 전환됩니다. 채팅에는 에이전트가 있는 머신에 Node 22 이상이 필요하며, 없으면 CLI에 남습니다. 사용자 정의 항목은 항상 CLI로 실행됩니다.',
+  'Deck settings changed: this agent switches when its current turn ends': 'Deck 설정이 바뀌었습니다: 이 에이전트는 현재 턴이 끝나면 전환됩니다',
+  'switch pending → Chat': '전환 대기 → 채팅',
+  'switch pending → CLI': '전환 대기 → CLI',
 }
