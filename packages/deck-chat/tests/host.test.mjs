@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, settling } from '../mods/deck-chat/lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, settling, resumeArgv, cliHostArgv } from '../mods/deck-chat/lib/host.js'
 
 // herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
 // person's own `claude` wrapper are missing; an interactive login shell has both.
@@ -40,6 +40,12 @@ test('a chat that takes a session over tells the bridge to resume it', () => {
   assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', resume: 's-1' }), ['--kind', 'claude', '--hand', '/h.json', '--resume', 's-1'])
 })
 
+// Deck's "Continue in another agent" in Chat Mode: the Handoff Packet waits in a file on the agent's
+// machine, which the bridge sends as the chat's first message.
+test('a chat that starts with a message tells the bridge the file it is in', () => {
+  assert.deepEqual(bridgeArgs({ kind: 'codex', hand: '/h.json', first: '/tmp/herdr-handoffs/x.first.md' }), ['--kind', 'codex', '--hand', '/h.json', '--first', '/tmp/herdr-handoffs/x.first.md'])
+})
+
 test('each chat’s handshake lives in the app’s data folder under its id', () => {
   assert.equal(handPath('/Users/a/.config/herdr-app', 'c-1'), '/Users/a/.config/herdr-app/data/deck-chat/c-1.json')
 })
@@ -60,6 +66,26 @@ test('in CLI Mode an agent starts with the command Deck’s settings give it on 
   assert.deepEqual(cliArgv('claude', 'mac-mini', entries), ['claude'])
   assert.deepEqual(cliArgv('codex', 'company', null), ['codex'])
   assert.deepEqual(cliArgv('antigravity', null, undefined), ['agy'])
+  // Herdr's program table starts Codex without its shared daemon.
+  const known = [{ key: 'codex', run: ['codex', '--no-daemon'], installed: true }]
+  assert.deepEqual(cliArgv('codex', 'company', null, known), ['codex', '--no-daemon'])
+  assert.deepEqual(cliArgv('claude', null, entries, known), ['cme'])
+})
+
+test('in CLI Mode each family goes on with a session its own way', () => {
+  assert.deepEqual(resumeArgv('claude', 's-1'), ['--resume', 's-1'])
+  assert.deepEqual(resumeArgv('codex', 't-1'), ['resume', 't-1'])
+  assert.deepEqual(resumeArgv('antigravity', 'c-1'), ['--resume', 'c-1'])
+  assert.deepEqual(resumeArgv('claude', null), [])
+  assert.deepEqual(resumeArgv('other', 'x'), [])
+})
+
+// A chat switched back to CLI Mode runs its agent the way Deck's menu does: in the person's
+// interactive shell (wrappers from their rc file work), which stays when the agent exits.
+test('an agent switched to CLI Mode runs in the person’s interactive login shell, which stays after it', () => {
+  assert.deepEqual(cliHostArgv('/bin/zsh', ['cme', '--resume', 's-1']), ['/bin/zsh', '-lic', '"$0" "$@"; exec "/bin/zsh" -l', 'cme', '--resume', 's-1'])
+  assert.deepEqual(cliHostArgv('/opt/homebrew/bin/fish', ['codex']), ['/bin/sh', '-lic', '"$0" "$@"; exec "/bin/sh" -l', 'codex'])
+  assert.deepEqual(cliHostArgv('/weird path/zsh', ['agy']), ['/bin/sh', '-lic', '"$0" "$@"; exec "/bin/sh" -l', 'agy'])
 })
 
 // On another machine Herdr can drop a pane split while the host terminal's adoption is still being

@@ -3,7 +3,10 @@
 // agent's state to Herdr with OSC 7501 and logs what happens in the terminal. Node 22 or newer, and
 // only Node's own modules.
 //
-//   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>]
+//   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>] [--first <file>]
+//
+// --first: a file whose text goes to the agent as the chat's first message (Deck's "Continue in
+// another agent" hands its Handoff Packet over this way); the bridge deletes it once read.
 //
 // The handshake file (mode 0600, removed on exit) tells the pane where to connect:
 // { bridge, port, token, pid, terminal }. The token never goes in argv or the log. While it runs, the
@@ -19,7 +22,7 @@ if (major < 22) {
 const { spawn } = await import('node:child_process')
 const { createInterface } = await import('node:readline')
 const { randomBytes, randomUUID } = await import('node:crypto')
-const { mkdirSync, writeFileSync, renameSync, rmSync } = await import('node:fs')
+const { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } = await import('node:fs')
 const { dirname, join } = await import('node:path')
 const { homedir } = await import('node:os')
 const { parseArgs } = await import('node:util')
@@ -41,11 +44,12 @@ const { values: opt } = parseArgs({
     model: { type: 'string' },
     session: { type: 'string' },
     resume: { type: 'string' },
+    first: { type: 'string' },
   },
 })
 const family = ADAPTERS[opt.kind]
 if (!family || !opt.hand) {
-  process.stderr.write(`usage: node bridge.mjs --kind ${Object.keys(ADAPTERS).join('|')} --hand <file> [--model m] [--session id | --resume id]\n`)
+  process.stderr.write(`usage: node bridge.mjs --kind ${Object.keys(ADAPTERS).join('|')} --hand <file> [--model m] [--session id | --resume id] [--first file]\n`)
   process.exit(2)
 }
 
@@ -55,17 +59,15 @@ let closing = false
 /** Tells Deck's usage collector which session this bridge's CLI runs (lib/sessionfile.js). */
 const sessionFile = createSessionFile({ dir: join(homedir(), SESSION_DIR), pid: process.pid, log })
 
-const server = createBridgeServer({
-  token,
-  log,
-  onCommand(cmd) {
-    if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
-    if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
-    if (cmd.type === 'interrupt') log('stop pressed in the chat: interrupting the turn')
-    if (cmd.type === 'clear') log('/clear: a new session in the same chat')
-    adapter.command(cmd)
-  },
-})
+function onCommand(cmd) {
+  if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
+  if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
+  if (cmd.type === 'interrupt') log('stop pressed in the chat: interrupting the turn')
+  if (cmd.type === 'clear') log('/clear: a new session in the same chat')
+  adapter.command(cmd)
+}
+
+const server = createBridgeServer({ token, log, onCommand })
 
 /** The CLI's command, when it wasn't found on PATH: the exit event names it. */
 let missing = null
@@ -129,6 +131,17 @@ cli.on('error', (err) => {
 })
 cli.on('exit', cliEnded)
 adapter.start()
+
+if (opt.first) {
+  let text = ''
+  try {
+    text = readFileSync(opt.first, 'utf8')
+  } catch (err) {
+    log(`the first message couldn't be read: ${err.message}`)
+  }
+  rmSync(opt.first, { force: true })
+  if (text.trim()) onCommand({ type: 'send', text })
+}
 
 setTimeout(() => { if (!server.everConnected()) shutdown('no chat pane connected') }, ORPHAN_MS).unref()
 

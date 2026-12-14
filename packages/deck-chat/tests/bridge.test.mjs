@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { once } from 'node:events'
-import { mkdtempSync, copyFileSync, chmodSync, readFileSync, existsSync, statSync, realpathSync } from 'node:fs'
+import { mkdtempSync, copyFileSync, chmodSync, readFileSync, writeFileSync, existsSync, statSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,15 +20,20 @@ const until = async (fn, what) => {
 }
 
 /** Starts the real bridge with a fake `claude` first on PATH (none: `claude` isn't there), in a fresh folder. */
-function start(t, { claude = true } = {}) {
+function start(t, { claude = true, first = null } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
+  const extra = []
+  if (first !== null) {
+    writeFileSync(join(dir, 'first.md'), first)
+    extra.push('--first', join(dir, 'first.md'))
+  }
   if (claude) {
     copyFileSync(FAKE, join(dir, 'claude'))
     chmodSync(join(dir, 'claude'), 0o755)
   }
   const hand = join(dir, 'hand', 'c1.json')
   const env = { ...process.env, HOME: dir, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
-  const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku'], { cwd: dir, env })
+  const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku', ...extra], { cwd: dir, env })
   const b = { dir, hand, proc, stdout: '', exited: false }
   proc.stdout.setEncoding('utf8').on('data', (d) => { b.stdout += d })
   proc.stderr.setEncoding('utf8').on('data', (d) => { b.stdout += d })
@@ -87,6 +92,21 @@ test('the bridge writes a private handshake, drives claude, reports its state in
   p.send({ type: 'end' })
   await until(() => b.exited, 'the bridge to exit')
   assert.equal(existsSync(b.hand), false)
+})
+
+// Deck's "Continue in another agent" in Chat Mode: the chat starts with the Handoff Packet, which
+// goes to the agent at once, before any pane has connected, and its file is gone afterwards.
+test('a chat that starts with a message sends it as soon as the CLI runs, and the pane sees it', async (t) => {
+  const b = start(t, { first: '<herdr-handoff from="t4">Continue the task.</herdr-handoff>\n' })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  await until(() => !existsSync(join(b.dir, 'first.md')), 'the first message’s file to go')
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the first turn')
+  assert.deepEqual(p.lines.filter((e) => e.type === 'user').map((e) => e.text), ['<herdr-handoff from="t4">Continue the task.</herdr-handoff>\n'])
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
 })
 
 test('a pane that drops and comes back gets only what it missed', async (t) => {

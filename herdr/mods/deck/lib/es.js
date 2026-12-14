@@ -410,4 +410,12 @@ export const ES = {
   'Waiting for first frame…': 'Esperando el primer fotograma…',
   'Remote browser environment on {machine}': 'Entorno de navegador remoto en {machine}',
   'Local headless Chrome via CDP': 'Chrome headless local vía CDP',
+  Chat: 'Chat',
+  CLI: 'CLI',
+  'Interaction mode': 'Modo de interacción',
+  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': 'Cómo se muestran los agentes de este tipo, nuevos y en marcha: su propia interfaz de terminal, o un panel de chat.',
+  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': 'Los agentes en reposo cambian en el acto. Los que trabajan, o te esperan, cambian cuando termina su turno actual. El chat necesita Node 22 o posterior en la máquina del agente; sin él, el agente se queda en CLI. Las entradas personalizadas siempre van en CLI.',
+  'Deck settings changed: this agent switches when its current turn ends': 'Cambiaron los ajustes de Deck: este agente cambia cuando termine su turno actual',
+  'switch pending → Chat': 'cambio pendiente → Chat',
+  'switch pending → CLI': 'cambio pendiente → CLI',
 }

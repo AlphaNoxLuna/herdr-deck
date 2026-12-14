@@ -1,7 +1,8 @@
 // The chat pane: split beside its agent's host terminal and zoomed over it. It finds its own pane
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
 // and when the person closes it, ends the agent by killing the host terminal. A chat that took a
-// session over also shows what the session said before (history.js).
+// session over also shows what the session said before (history.js). When Deck settings move its
+// kind to CLI Mode, the chat goes on in the agent's terminal UI once the agent is at rest (convert.js).
 import { v_flex } from 'gpui-base'
 import { checking, panes, run, shared, setShared, nextCommand, window, terminals, exec, appHome } from 'herdr'
 import { palette, tr } from './ui.js'
@@ -14,7 +15,9 @@ import { Asks } from './asks.js'
 import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
+import { toCli } from './convert.js'
 import { newChatPane, settling } from './lib/host.js'
+import { MODES_KEY, readModes } from './lib/modes.js'
 import { pickerFor } from './lib/models.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
 
@@ -29,8 +32,9 @@ const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 const PRODUCTS = { claude: 'Claude Code' }
 
 export class ChatPane {
-  /** p: { id, kind, hand, terminal, cwd, on?, resume?, until? }, as the launch split it (on: the agent's
-   * machine; resume: the session it took over; until: how many lines its file had then). */
+  /** p: { id, kind, hand, terminal, cwd, on?, resume?, until?, quiet? }, as the launch split it (on: the
+   * agent's machine; resume: the session it took over; until: how many lines its file had then; quiet:
+   * it doesn't take the keyboard when it first shows). */
   constructor(cx, p) {
     this.p = p
     this.conn = new Connection(p)
@@ -56,6 +60,8 @@ export class ChatPane {
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
+    /** It is going on in the agent's terminal UI (convert.js). */
+    this.switching = false
     if (checking()) return
     this.findPane(cx)
     if (this.history && !this.history.pages().length) cx.timer.after(0, (cx) => this.history.load(cx))
@@ -67,6 +73,7 @@ export class ChatPane {
     })
     // The clock of a running turn, and catching up after the window was hidden.
     cx.timer.every(1000, (cx) => {
+      this.followMode(cx)
       if (window()?.visible === false) return
       if (this.dirty || this.conn.chat.turn) {
         this.dirty = false
@@ -99,11 +106,33 @@ export class ChatPane {
       setShared(PANES, { ...map, [pane]: this.p.id })
       run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[this.p.kind] ?? 'Claude' }) })
       if (!panes().find((x) => x.pane === pane)?.zoomed) run('pane.zoom', { pane })
-      run('pane.focus', { pane })
-      this.composer.focus()
+      if (!this.p.quiet) {
+        run('pane.focus', { pane })
+        this.composer.focus()
+      }
       cx.notify()
     }
     look(cx)
+  }
+
+  /**
+   * Deck settings put this chat's kind in CLI Mode: once the agent is at rest (no turn, nobody waits
+   * on the person, nothing queued to go out), it goes on in its terminal UI with the same session.
+   * Until then Deck shows the switch as pending.
+   */
+  followMode(cx) {
+    const s = this.conn.chat.session
+    const kind = s.kind ?? this.p.kind
+    if (this.switching || !this.pane || readModes(shared(MODES_KEY))[kind] !== 'cli') return
+    if (!this.ready() || route(this.queue, { ready: true }) !== 'send') return
+    this.switching = true
+    const focus = Boolean(panes().find((x) => x.pane === this.pane)?.focused)
+    cx.spawn(async (cx) => {
+      await toCli(cx, {
+        kind, session: s.sessionId ?? null, cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null,
+        terminal: this.p.terminal, pane: this.pane, focus, end: () => this.conn.send({ type: 'end' }),
+      })
+    })
   }
 
   /** The agent can take a message now. */

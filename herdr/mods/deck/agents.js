@@ -2,8 +2,9 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { machines, setAgentOrder, checking, window } from 'herdr'
-import { palette, MONO, icon, label, chip, seg, dot, tile, programForAgent, machineTag, machineColor, blockedNote, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
+import { palette, MONO, icon, label, chip, seg, dot, tile, programForAgent, machineTag, machineColor, blockedNote, switchTag, statusLabel, STATUS_ORDER, load, save, tr } from './ui.js'
 import { agentList, contextOf, pump, rev } from './data.js'
+import { switchOf, followModes } from './modes.js'
 import { boardOpen, pickAgent, selectedAgent, toggleBoard } from './nav.js'
 import { agentTitle, agentElapsed, groupHelpers } from './lib/board.js'
 
@@ -22,6 +23,7 @@ export class Agents {
     pump(cx, selectedAgent())
     cx.timer.every(2500, (cx) => {
       pump(cx, selectedAgent())
+      followModes(cx)
       if (rev() !== this.seen) { this.seen = rev(); cx.notify() }
     })
     // Working times and ages move on.
@@ -37,6 +39,7 @@ export class Agents {
     const pct = ctx ? Math.min(100, (ctx.used / ctx.window) * 100) : null
     const time = agentElapsed(a, now)
     const where = helper ? a.address : [a.space_name, a.branch].filter(Boolean).join(' · ')
+    const sw = helper ? null : switchOf(a)
     return h_flex().id(`agent-${a.address}`).relative().mx(6).px(8).py(7).gap(9).items_start().rounded(7).flex_none()
       .when(helper, (el) => el.pl(8 + 16 * lines.length))
       .bg(selected ? t.selected : '#00000000').hover((s) => s.bg(selected ? t.selected : t.hover)).cursor_pointer()
@@ -58,7 +61,8 @@ export class Agents {
           .when(pct !== null, (el) => el.child(div().id(`ctx-${a.address}`).w(38).h(3).flex_none().rounded(2).bg(t.line2).overflow_hidden()
             .tooltip(tr('context {pct}%', { pct: Math.round(pct) }))
             .child(div().h_full().w(`${pct}%`).rounded(2).bg(pct > 75 ? t.warn : t.muted)))))
-        .when(a.status === 'blocked', (el) => el.child(blockedNote(t, a.helper ? tr('A helper needs you') : tr('Waiting for your answer')).mt(3))))
+        .when(a.status === 'blocked', (el) => el.child(blockedNote(t, a.helper ? tr('A helper needs you') : tr('Waiting for your answer')).mt(3)))
+        .when(Boolean(sw?.busy), (el) => el.child(h_flex().mt(3).child(switchTag(t, `switch-${a.address}`, sw.to)))))
   }
 
   groupHead(t, k, head, count, folded, cx) {
