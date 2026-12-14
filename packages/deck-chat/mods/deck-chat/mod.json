@@ -4,6 +4,7 @@
   "overlay": { "kind": "popup", "width": 2, "height": 2 },
   "palette": [
     { "title": "Chat: New Claude chat", "command": "mod.open", "args": { "name": "deck-chat" }, "words": "claude agent conversation chat mode 聊天" },
+    { "title": "Chat: New Antigravity chat", "command": "tab.new", "args": { "name": "Antigravity", "mod": "deck-chat", "props": { "start": true, "kind": "antigravity" } }, "words": "antigravity agy gemini agent conversation chat mode 聊天" },
     { "title": "Chat: Continue a session in chat", "command": "tab.new", "args": { "name": "Chat", "mod": "deck-chat", "props": { "form": "resume" } }, "words": "claude resume session history takeover 会话 继续 历史" }
   ]
 }

@@ -24,7 +24,7 @@
 //                             being option indexes and other what the person wrote instead. A plan
 //                             card has one question whose options are PLAN_OPTIONS.
 //   mode   { mode }           switch the agent's permission mode now (Claude: default, acceptEdits,
-//                             plan, bypassPermissions).
+//                             plan, bypassPermissions; Antigravity: the ids of the session's `modes`).
 //   end    {}                 end the agent: the bridge stops the CLI and exits.
 //
 // Bridge → pane control lines (not numbered, not buffered):
@@ -41,7 +41,8 @@
 //   session     { kind, app, cwd, sessionId?, model?, effort?, models?, permissionMode? }  fields merge
 //               into earlier ones. model: the id in use; effort: its level (null: the model takes none);
 //               models: what the CLI offers, as lib/models.js describes them. commands: the agent's
-//               own / commands, [{ name, about, hint }]; images: it takes pictures.
+//               own / commands, [{ name, about, hint }]; images: it takes pictures. modes: the
+//               permission modes the agent itself lists, [{ id, name, about }] (Antigravity's session).
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
 //   turn_start  {}
 //   user        { id, text, images? }            the person's message as the agent got it; images:
@@ -102,7 +103,7 @@
  *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[] }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
  *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string }[] }

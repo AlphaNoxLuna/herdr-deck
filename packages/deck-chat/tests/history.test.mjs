@@ -238,3 +238,41 @@ test('each further read of a page asks for more lines, up to a limit', () => {
   assert.equal(nextLines(FIRST_LINES), FIRST_LINES * 2)
   assert.ok(nextLines(1e9) < 1e9)
 })
+
+// A real `agy acp` 1.5.30 transcript (mac-mini, paths shortened): agy writes it in ACP mode as in its
+// terminal UI. A command, a read and an edit, a todo list kept with update_steps, a question.
+const AGY = readFileSync(new URL('./fixtures/agy-transcript.jsonl', import.meta.url), 'utf8')
+
+test('an Antigravity transcript shows as the live chat shows it: cards with their results, the todo list, the answered question', () => {
+  const h = home({ '.gemini/antigravity-cli/brain/C1/.system_generated/logs/transcript.jsonl': AGY })
+  const page = parseHistory(read(h, 'antigravity', 'C1'))
+  const items = historyItems('antigravity', historyEntries('antigravity', page.text, page.start))
+  assert.deepEqual(items.map((x) => x.t), ['user', 'tool', 'text', 'user', 'tool', 'text', 'user', 'tool', 'tool', 'text', 'user', 'thinking', 'tool', 'todo', 'text', 'user', 'thinking', 'question', 'text'])
+  assert.equal(items[0].text, 'Run the shell command `ls` (exactly that) in the workspace, then say how many entries it printed.')
+  assert.deepEqual(items[1], { t: 'tool', id: 'h:l1.0', status: 'ok', body: { kind: 'command', cmd: 'ls', output: 'a.txt', exit: 0 }, line: 1 })
+  assert.deepEqual(items[7].body, { kind: 'read', path: '/work/a.txt', lines: 2 })
+  assert.deepEqual(items[8].body, { kind: 'edit', path: '/work/a.txt', diff: '-hello\n-world\n+hello\n+there', add: 2, del: 2 })
+  assert.equal(items[8].status, 'ok')
+  // One todo list, where it last changed.
+  assert.deepEqual(items[13], { t: 'todo', id: 'h:todo', todos: [{ text: 'Look at a.txt', state: 'done' }, { text: 'Say done', state: 'done' }], line: 18 })
+  assert.deepEqual(items[17].answer, [{ picks: [], other: '(Recommended) there, red' }])
+  assert.deepEqual(items[17].questions, [{ text: 'Should a.txt say "there" or "friend"?', options: [{ label: '(Recommended) there' }, { label: 'friend' }] }])
+  // Only the conversation travels: the system's own messages come back empty.
+  assert.equal(page.text.split('\n')[22], '')
+})
+
+test('an Antigravity page never starts with results whose calls are on the page before it', () => {
+  const h = home({ '.gemini/antigravity-cli/brain/C1/.system_generated/logs/transcript.jsonl': AGY })
+  const total = AGY.trim().split('\n').length
+  // Lines 15–17: a reply with two calls, then their two results. A page cut at 16 starts after them.
+  const newer = parseHistory(read(h, 'antigravity', 'C1', total, total - 16))
+  assert.equal(newer.start, 18)
+  const older = parseHistory(read(h, 'antigravity', 'C1', newer.start, 100))
+  assert.equal(older.start, 0)
+  const paged = [...historyEntries('antigravity', older.text, older.start), ...historyEntries('antigravity', newer.text, newer.start)]
+  const whole = historyEntries('antigravity', parseHistory(read(h, 'antigravity', 'C1')).text, 0)
+  assert.deepEqual(historyItems('antigravity', paged), historyItems('antigravity', whole))
+  // A page that is all results keeps them, so reading goes on.
+  const tiny = parseHistory(read(h, 'antigravity', 'C1', 18, 2))
+  assert.deepEqual([tiny.start, tiny.end], [16, 18])
+})

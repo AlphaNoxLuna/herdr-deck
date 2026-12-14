@@ -52,7 +52,7 @@ export class Messages {
   }
 
   /**
-   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, session, items?, history? };
+   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, session, agent, product, items?, history? };
    * items: a Subtask's conversation to show instead of the chat's, with nothing below it; history: what
    * the session said before the chat took it over (history.js), shown above the chat.
    */
@@ -67,7 +67,7 @@ export class Messages {
     const pages = history ? history.pages().map((p) => ({ from: p.from, rows: withLive(p.items, chat.items).map(row) })) : []
     const rows = items.map(row)
     this.cards.end()
-    const below = ctx.items ? null : this.below(t, conn, now)
+    const below = ctx.items ? null : this.below(t, conn, now, ctx.agent ?? 'Claude')
     const column = () => v_flex().w_full().max_w(COLUMN).mx_auto()
     const children = []
     if (history && (history.more || history.loading || history.error)) children.push(this.head(t, history))
@@ -79,7 +79,7 @@ export class Messages {
     if (history) history.anchor = null
     const said = items.length || pages.some((p) => p.rows.length)
     children.push(column()
-      .when(!said && !ctx.items, (el) => el.child(this.empty(t, conn, cwd)))
+      .when(!said && !ctx.items, (el) => el.child(this.empty(t, conn, cwd, ctx.agent ?? 'Claude', ctx.product ?? 'Claude Code')))
       .children(rows)
       .when(Boolean(below), (el) => el.child(below)))
     // The last child is an end mark that is also the bottom padding: scrolling to it shows the newest
@@ -173,8 +173,8 @@ export class Messages {
       .child(rule())
   }
 
-  /** What's going on after the last item: the agent at work, or the line to the bridge. */
-  below(t, conn, now) {
+  /** What's going on after the last item: the agent at work, or the line to the bridge. agent: its name. */
+  below(t, conn, now, agent) {
     const chat = conn.chat
     const line = (lead, text, color = t.fg2) => h_flex().gap(8).items_center().mt(6).mb(4).p(4)
       .font_family(MONO).text_size(12).text_color(color).child(lead).child(text)
@@ -187,7 +187,7 @@ export class Messages {
       const e = chat.ended
       return v_flex().gap(4).mt(6).p(4)
         .child(mono(t, tr('This agent has ended.'), 12, t.muted))
-        .when(Boolean(e && (e.code || e.signal)), (el) => el.child(mono(t, e.signal ? tr('Claude stopped ({signal}).', { signal: e.signal }) : tr('Claude exited with code {code}.', { code: e.code }), 12, t.warn)))
+        .when(Boolean(e && (e.code || e.signal)), (el) => el.child(mono(t, e.signal ? tr('{agent} stopped ({signal}).', { agent, signal: e.signal }) : tr('{agent} exited with code {code}.', { agent, code: e.code }), 12, t.warn)))
         .when(Boolean(e?.stderr), (el) => el.child(mono(t, e.stderr, 11.5, t.dim)))
     }
     if (conn.state === 'failed') {
@@ -212,20 +212,20 @@ export class Messages {
     return conn.problem ? v_flex().child(el).child(mono(t, conn.problem, 11.5, t.dim).px(4)) : el
   }
 
-  /** Before the first message: which agent this is, where it works, and with what. */
-  empty(t, conn, cwd) {
+  /** Before the first message: which agent this is (agent: its name, product: its program's), where it works, and with what. */
+  empty(t, conn, cwd, agent, product) {
     const s = conn.chat.session
     const program = terminals().find((x) => x.address === conn.terminal)?.program
     const tile = div().size(28).rounded(8).flex().items_center().justify_center().bg(program?.tile ?? t.raised)
       .child(program?.icon
         ? (program.tint ? svg(program.icon).size(18).text_color(program.color ?? t.foreground) : image(program.icon).size(18))
-        : div().font_family(MONO).text_size(15).font_bold().text_color(t.accent).child('C'))
+        : div().font_family(MONO).text_size(15).font_bold().text_color(t.accent).child(product[0]))
     const where = [s.model, tildify(s.cwd ?? cwd, home())].filter(Boolean).join(' · ')
     return v_flex().w_full().items_center().gap(8).mt(120)
       .child(tile)
-      .child(div().text_size(15).text_color(t.foreground).child(program?.name && program.agent ? program.name : 'Claude Code'))
+      .child(div().text_size(15).text_color(t.foreground).child(program?.name && program.agent ? program.name : product))
       .child(mono(t, where, 11.5, t.dim))
       .when(conn.state === 'starting' || conn.state === 'connecting', (el) => el.child(this.trying(t, h_flex().gap(8).items_center().mt(10)
-        .child(spinner(t)).child(mono(t, conn.state === 'starting' ? tr('Starting Claude…') : tr('Connecting…'), 12, t.muted)), conn)))
+        .child(spinner(t)).child(mono(t, conn.state === 'starting' ? tr('Starting {agent}…', { agent }) : tr('Connecting…'), 12, t.muted)), conn)))
   }
 }
