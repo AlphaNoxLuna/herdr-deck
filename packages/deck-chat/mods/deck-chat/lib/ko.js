@@ -110,4 +110,5 @@ export const KO = {
   'Claude Code shows it with /status; it is also the name of the session’s file under ~/.claude/projects.': 'Claude Code에서 /status로 확인할 수 있습니다. ~/.claude/projects 아래 세션 파일의 이름이기도 합니다.',
   'Looking the session up…': '세션을 찾는 중…',
   'Show that terminal': '그 터미널 보기',
+  'This session is open in a chat ({where}). Close that chat first.': '이 세션은 채팅({where})에서 열려 있습니다. 먼저 그 채팅을 닫으세요.',
 }

@@ -110,4 +110,5 @@ export const ZH = {
   'Claude Code shows it with /status; it is also the name of the session’s file under ~/.claude/projects.': '在 Claude Code 里用 /status 可以看到它；它也是 ~/.claude/projects 下会话文件的文件名。',
   'Looking the session up…': '正在查找会话…',
   'Show that terminal': '显示那个终端',
+  'This session is open in a chat ({where}). Close that chat first.': '这个会话正在一个聊天（{where}）里打开。请先关掉那个聊天。',
 }

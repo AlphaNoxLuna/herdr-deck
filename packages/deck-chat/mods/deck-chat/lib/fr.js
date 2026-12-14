@@ -110,4 +110,5 @@ export const FR = {
   'Claude Code shows it with /status; it is also the name of the session’s file under ~/.claude/projects.': 'Claude Code l’affiche avec /status ; c’est aussi le nom du fichier de la session dans ~/.claude/projects.',
   'Looking the session up…': 'Recherche de la session…',
   'Show that terminal': 'Afficher ce terminal',
+  'This session is open in a chat ({where}). Close that chat first.': 'Cette session est ouverte dans un chat ({where}). Fermez d’abord ce chat.',
 }

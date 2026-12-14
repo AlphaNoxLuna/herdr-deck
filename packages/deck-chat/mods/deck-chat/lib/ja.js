@@ -110,4 +110,5 @@ export const JA = {
   'Claude Code shows it with /status; it is also the name of the session’s file under ~/.claude/projects.': 'Claude Code の /status で確認できます。~/.claude/projects にあるセッションファイルの名前でもあります。',
   'Looking the session up…': 'セッションを検索中…',
   'Show that terminal': 'そのターミナルを表示',
+  'This session is open in a chat ({where}). Close that chat first.': 'このセッションはチャット（{where}）で開かれています。先にそのチャットを閉じてください。',
 }

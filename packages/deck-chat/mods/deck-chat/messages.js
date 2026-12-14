@@ -78,15 +78,10 @@ export class Messages {
       if (!anchored && this.atEnd()) this.scroll.scroll_to_item(children.length - 1)
       this.shown = shown
     }
-    // History that doesn't fill the list yet reads on by itself.
-    if (history?.more && !history.loading && !history.error && pages.length) {
-      const c = this.scroll.content_size()
-      if (c.height && c.height <= this.scroll.viewport_size().height + 1) cx.timer.after(0, (cx) => history.load(cx))
-    }
     return v_flex().id('chat-scroll').flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
       .px(20).pt(TOP)
-      .when(Boolean(history), (el) => el.on_scroll_wheel((e, cx) => {
-        if (e.delta.y > 0 && history.more && !history.loading && !history.error && this.scroll.offset().y < NEAR_TOP) history.load(cx)
+      .when(Boolean(history), (el) => el.on_scroll_wheel((_e, cx) => {
+        if (history.more && !history.loading && !history.error && this.scroll.offset().y < NEAR_TOP) history.load(cx)
       }))
       .children(children)
   }

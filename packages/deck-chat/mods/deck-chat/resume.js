@@ -13,13 +13,23 @@ import { TAKEOVER_SH, parseTakeover, occupied, holderTerminal } from './lib/take
 /** Which agent families a chat can take a session of. */
 const NAMES = { claude: 'Claude' }
 
-/** The machine's live terminals as `hc get` describes them: { address, pid, fg, name, where }. */
+/**
+ * The machine's live terminals as `hc get` describes them: { address, pid, fg, name, where, chat }.
+ * chat: it is a chat's host terminal (it runs the bridge).
+ */
 async function machineTerminals(on) {
   const here = terminals().filter((x) => x.state === 'live' && (on ? x.address.startsWith(`${on}/`) : !x.address.includes('/')))
   const got = await Promise.all(here.map(async (x) => {
     try {
       const r = JSON.parse((await hc(['get', x.address, '--json'])).stdout)
-      return { address: x.address, pid: r.pid ?? null, fg: r.foreground?.pid ?? null, name: r.name || r.title || x.address, where: r.labels?.where ?? r.where ?? '' }
+      const argv = [...(r.argv ?? []), ...(r.foreground?.argv ?? [])]
+      return {
+        address: x.address, pid: r.pid ?? null, fg: r.foreground?.pid ?? null,
+        // Claude Code names its process after its version: the program's name or its file says more.
+        name: r.name || r.title || x.program?.name || String(r.foreground?.argv?.[0] ?? '').split('/').pop() || x.address,
+        where: r.labels?.where ?? r.where ?? '',
+        chat: argv.some((a) => /(^|\/)bridge[^/]*\.mjs$/.test(String(a))),
+      }
     } catch {
       return null
     }
@@ -35,7 +45,9 @@ async function refusal(busy, on) {
     const term = holderTerminal(h, terms)
     if (term) {
       return {
-        error: term.where
+        error: term.chat
+          ? tr('This session is open in a chat ({where}). Close that chat first.', { where: term.where || term.address })
+          : term.where
           ? tr('This session is open in the terminal “{name}” ({where}). End it there first.', { name: term.name, where: term.where })
           : tr('This session is open in the terminal “{name}”. End it there first.', { name: term.name }),
         terminal: term.address,
