@@ -76,13 +76,14 @@
 //                                                on its plan (Markdown, '' when it wrote none)
 //   answered    { id, choice? | answers? | cancelled? }   card `id` was answered (as in `answer`), or
 //                                                the agent withdrew it (cancelled: true)
-//   subtask     { id, status?, title?, background?, agent?, result?, steps? }   a Subtask: the agent
-//                                                handed work to a subagent (Claude's Task tool). id: that
-//                                                call's; status 'running' | 'ok' | 'err'; title: what it
-//                                                was asked to do; background: it runs on past its turn;
+//   subtask     { id, status?, title?, background?, agent?, result?, steps?, opaque? }   a Subtask: the
+//                                                agent handed work to a subagent (Claude's Task tool). id:
+//                                                that call's; status 'running' | 'ok' | 'err'; title: what
+//                                                it was asked to do; background: it runs on past its turn;
 //                                                agent: its agent id; result: its report, once done;
-//                                                steps: the tools it used. Fields merge into the card's
-//                                                earlier ones.
+//                                                steps: the tools it used; opaque: the agent tells nothing
+//                                                of its conversation (Antigravity). Fields merge into the
+//                                                card's earlier ones.
 //   A Subtask's own conversation comes as the events above (user, text_*, thinking_*, tool, todo,
 //   subtask) with `parent`: the id of the Subtask they belong to. They fold into its card, never into
 //   the main conversation, and come whole rather than streamed.
@@ -125,36 +126,12 @@
  *   | { type: 'question', id: string, questions: { text: string, header?: string, options: { label: string, about?: string }[], multi?: boolean }[], toolUseId?: string }
  *   | { type: 'question', id: string, kind: 'plan', plan: string, toolUseId?: string }
  *   | { type: 'answered', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[], cancelled?: boolean }
- *   | { type: 'subtask', id: string, status?: 'running' | 'ok' | 'err', title?: string, background?: boolean, agent?: string, result?: string, steps?: number }
+ *   | { type: 'subtask', id: string, status?: 'running' | 'ok' | 'err', title?: string, background?: boolean, agent?: string, result?: string, steps?: number, opaque?: boolean }
  * ) & { parent?: string }} ChatEvent
  */
 
-/**
- * The first message file: a chat can start with a message already on its way (a Handoff Packet), which
- * the bridge, started with `--first <file>`, reads and removes, then sends as soon as the agent starts,
- * as the pane's `send` would. The file is one JSON object, { text, model?, effort?, images? } as in
- * `send`, written as ASCII (other characters escaped) so it can be written in pieces cut anywhere.
- */
-export function firstText(first) {
-  return JSON.stringify(first).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
-}
-
-/** A first message file's text as the `send` command it stands for, or null when it holds no message. */
-export function firstCommand(text) {
-  let m
-  try {
-    m = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (typeof m?.text !== 'string' || !m.text) return null
-  return {
-    type: 'send', text: m.text,
-    ...(typeof m.model === 'string' && m.model ? { model: m.model } : {}),
-    ...(typeof m.effort === 'string' && m.effort ? { effort: m.effort } : {}),
-    ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
-  }
-}
+// The first message file a chat may start with (`--first`, a Handoff Packet) is lib/handoff.js's
+// (firstText, firstCommand): Deck's "Continue in another agent" writes it too, from its own copy.
 
 /** A plan card's options, in order: start accepting edits, start asking before edits, keep planning. */
 export const PLAN_OPTIONS = ['edit', 'ask', 'keep']

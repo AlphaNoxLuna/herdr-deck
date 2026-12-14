@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CHAT_KINDS, readModes, withMode, stayKey, withoutStays, isChatHost, chatIdOf, modeSwitch, sessionIdOf,
+  CHAT_KINDS, readModes, withMode, stayKey, withoutStays, isChatHost, chatIdOf, modeSwitch, sessionIdOf, keptChat, withoutChats,
 } from '../mods/deck/lib/modes.js'
 
 const BRIDGE = ['/bin/zsh', '-lic', 'exec node "$0" "$@"', '/Users/a/.config/herdr-app/mods/deck-chat/bridge.mjs',
@@ -71,6 +71,27 @@ test('a new pick for a kind forgets the agents of that kind kept in CLI Mode, an
   assert.deepEqual(Object.keys(stay), ['claude@', 'claude:s1', 'codex@company'])
   assert.deepEqual(withoutStays(stay, 'claude'), { 'codex@company': {} })
   assert.deepEqual(withoutStays(undefined, 'codex'), {})
+})
+
+// A chat handed to another family goes on in the same pane, whatever that family's setting: a switch
+// back to its terminal UI would close the pane and the conversation before the handoff with it.
+test('a chat handed over from another family stays a chat while its kind is set to CLI, until that setting changes', () => {
+  const codexChat = (id) => cli({ kind: 'codex', argv: [...BRIDGE.slice(0, 4), '--kind', 'codex', '--hand', `/h/${id}.json`] })
+  const stay = { [stayKey('codex', { chat: 'c-1' })]: { at: 1, why: 'handoff' } }
+  assert.deepEqual(Object.keys(stay), ['codex#c-1'])
+  assert.equal(keptChat(stay, 'codex', 'c-1'), true)
+  assert.equal(keptChat(stay, 'codex', 'c-2'), false)
+  assert.equal(keptChat(stay, 'claude', 'c-1'), false)
+  assert.equal(keptChat(undefined, 'codex', 'c-1'), false)
+  assert.equal(modeSwitch(codexChat('c-1'), { codex: 'cli' }, { stay }), null)
+  assert.deepEqual(modeSwitch(codexChat('c-2'), { codex: 'cli' }, { stay }), { from: 'chat', to: 'cli', busy: false })
+  assert.deepEqual(withoutStays({ ...stay, 'claude#c-9': {} }, 'codex'), { 'claude#c-9': {} })
+})
+
+test('a chat pane that closed takes its chats’ stays with it, and only those', () => {
+  const stay = { 'codex#c-1': {}, 'claude#c-2': {}, 'claude@': {}, 'codex:s1': {} }
+  assert.deepEqual(withoutChats(stay, ['c-1', 'c-2', 'c-3']), { 'claude@': {}, 'codex:s1': {} })
+  assert.deepEqual(withoutChats(undefined, ['c-1']), {})
 })
 
 test('the session an agent runs, from its log’s path', () => {

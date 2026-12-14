@@ -97,7 +97,7 @@ test('a chat drives `codex app-server`', () => {
 test('on start the pane learns what this agent is and that it is idle; Codex is asked to start, quietly', async () => {
   const r = harness()
   r.adapter.start()
-  assert.deepEqual(r.events, [{ type: 'session', kind: 'codex', app: 'codex', cwd: '/work', images: false, commands: [{ name: 'compact', about: 'Summarize the conversation to free context', hint: '' }] }])
+  assert.deepEqual(r.events, [{ type: 'session', kind: 'codex', app: 'codex', cwd: '/work', images: false, commands: [{ name: 'compact', about: '', hint: '' }] }])
   assert.deepEqual(r.states, ['idle'])
   const init = r.writes[0]
   assert.equal(init.method, 'initialize')
@@ -404,6 +404,17 @@ test('a turn that fails ends with Codex’s own words; its retries go to the log
   assert.equal(end.ok, false)
   assert.match(end.error, /Model "no-such-model-x" is not supported/)
   assert.ok(r.logs.some((l) => /Reconnecting\.\.\. 1\/5 \(retrying\)/.test(l)))
+})
+
+test('a turn that fails without Codex’s words ends failed with none of Deck’s in their place', async () => {
+  const r = harness()
+  await boot(r, T3)
+  send(r, { text: 'Reply ok.' })
+  await tick()
+  feed(r, { method: 'turn/started', params: { threadId: T3, turn: { id: 'tf', status: 'inProgress' } } })
+  feed(r, { method: 'turn/completed', params: { threadId: T3, turn: { id: 'tf', status: 'failed' } } })
+  await tick()
+  assert.deepEqual(r.events.find((e) => e.type === 'turn_end'), { type: 'turn_end', ok: false })
 })
 
 test('/compact is Codex’s own: the thread compacts as a turn of its own, under a Compacted line', async () => {

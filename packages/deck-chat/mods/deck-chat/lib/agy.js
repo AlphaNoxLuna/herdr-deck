@@ -12,16 +12,17 @@
 //   - the model picker's models are configOptions' `model`, efforts its `thought_level`;
 //   - the person's permission modes are the session's own (`modes`);
 //   - a question comes as an elicitation (the client declares `elicitation.form`), an approval as
-//     session/request_permission, the todo list as the tool update_steps.
+//     session/request_permission, the todo list as the tool update_steps;
+//   - a subagent's call (invoke_subagent) only says it started it: the subagent's report is read
+//     from the transcript when the turn ends (lib/agytools.js agyReports).
 import { openSync, readSync, fstatSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { agyLive, agyTodos } from './agytools.js'
+import { agyLive, agyTodos, SUBAGENT, agySubtaskLive, agyReports } from './agytools.js'
+import { sessionTeller, waitList, lastWords, userEcho } from './adapterkit.js'
 
 export const AGY_APP = 'antigravity'
 
-/** stderr kept for the exit event: agy's last words, not its whole life. */
-const STDERR_KEEP = 2000
 /** How much of a transcript's end is read for the model it last ran on. */
 const TAIL_BYTES = 1 << 20
 /** Commands agy lists that a chat leaves out: logout would sign every Antigravity chat here out. */
@@ -39,6 +40,9 @@ export function lastModel(transcript) {
   }
   return null
 }
+
+/** A conversation's transcript, under home `home`. */
+const transcriptOf = (home, id) => join(home, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
 
 /** The last `bytes` of a file, from its first whole line; '' when it can't be read. */
 function readTail(path, bytes = TAIL_BYTES) {
@@ -131,14 +135,16 @@ function approvalOf(call, options) {
 /** opts: { cwd, resume? (a conversation to go on with), model? (agy's model id), home? (where ~ is) }. */
 export function createAgy(opts, io) {
   /** What the pane was last told about the session, so an unchanged update says nothing. */
-  const session = {}
+  const { session, tell: tellSession } = sessionTeller(io)
   /** Our requests waiting for agy's answer, by id. */
-  const waiting = new Map()
+  const waiting = waitList()
   /** agy's requests waiting for the person, by card id: { rpc: its id, form?, options?, card }. */
   const pending = new Map()
   /** Tool calls as reported so far, by tool call id, and the card last shown for each. */
   const calls = new Map()
   const shown = new Map()
+  /** Subagents started and not yet reported, by the id of the call that started them: their task. */
+  const subagents = new Map()
   /** The text or thinking block streaming now: { kind, key, id }. */
   let block = null
   let blocks = 0
@@ -167,27 +173,16 @@ export function createAgy(opts, io) {
    * every edit ('edit'), or one call (`<tool>\n<detail>`). */
   let allowed = new Set()
 
-  const tellSession = (fields) => {
-    const changed = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== undefined && JSON.stringify(session[k]) !== JSON.stringify(v)))
-    if (!Object.keys(changed).length) return
-    Object.assign(session, changed)
-    io.emit({ type: 'session', ...changed })
-  }
-
   function request(method, params) {
     const id = ++asked
     io.write({ jsonrpc: '2.0', id, method, params })
-    return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
+    return waiting.wait(id)
   }
   const notify = (method, params) => io.write({ jsonrpc: '2.0', method, params })
   const reply = (id, result) => io.write({ jsonrpc: '2.0', id, result })
 
   function answered(m) {
-    const w = waiting.get(m.id)
-    if (!w) return
-    waiting.delete(m.id)
-    if (m.error) w.reject(Object.assign(new Error(m.error.message ?? 'error'), { code: m.error.code, data: m.error.data }))
-    else w.resolve(m.result ?? null)
+    waiting.settle(m.id, m.error ? Object.assign(new Error(m.error.message ?? 'error'), { code: m.error.code, data: m.error.data }) : null, m.result ?? null)
   }
 
   /** The model in use and its effort (null: the model takes none), as configOptions say now. */
@@ -264,7 +259,7 @@ export function createAgy(opts, io) {
         opened(await request('session/new', params))
       }
       const want = opts.resume
-        ? lastModel(readTail(join(opts.home ?? homedir(), '.gemini', 'antigravity-cli', 'brain', opts.resume, '.system_generated', 'logs', 'transcript.jsonl')))
+        ? lastModel(readTail(transcriptOf(opts.home ?? homedir(), opts.resume)))
         : opts.model
       const pick = want ? pickOf(want) : null
       if (pick) await switchTo(pick)
@@ -310,6 +305,7 @@ export function createAgy(opts, io) {
     close()
     const call = { ...calls.get(id), ...defined(u) }
     calls.set(id, call)
+    if (call.name === SUBAGENT) return subagent(id, call)
     if (call.name === 'update_steps') {
       if (call.status !== 'failed') todos(agyTodos(call.args ?? call.rawInput))
       return
@@ -320,6 +316,27 @@ export function createAgy(opts, io) {
     if (shown.get(id) === said) return
     shown.set(id, said)
     io.emit({ type: 'tool', id, ...card })
+  }
+
+  /** A subagent's call began or moved on: its Subtask card, running until its report comes (reported). */
+  function subagent(id, call) {
+    const card = agySubtaskLive(call)
+    const said = JSON.stringify(card)
+    if (shown.get(id) === said) return
+    shown.set(id, said)
+    if (card.status === 'running') subagents.set(id, card.title)
+    else subagents.delete(id)
+    io.emit({ type: 'subtask', id, ...card })
+  }
+
+  /** At a turn's end: the reports the transcript holds now, for the subagents still running. */
+  function reported() {
+    if (!subagents.size || !sid) return
+    const live = [...subagents].map(([id, title]) => ({ id, title }))
+    for (const { id, result } of agyReports(live, readTail(transcriptOf(opts.home ?? homedir(), sid)))) {
+      subagents.delete(id)
+      io.emit({ type: 'subtask', id, status: 'ok', result })
+    }
   }
 
   function tellCommands(list) {
@@ -439,6 +456,7 @@ export function createAgy(opts, io) {
     stopping = false
     calls.clear()
     shown.clear()
+    reported()
     io.emit({
       type: 'turn_end',
       ok,
@@ -521,15 +539,14 @@ export function createAgy(opts, io) {
     },
 
     stderr(text) {
-      stderr = (stderr + text).slice(-STDERR_KEEP)
+      stderr = lastWords(stderr, text)
     },
 
     command(cmd) {
       if (cmd.type === 'send') {
         const id = `you-${++sent}`
-        const images = cmd.images ?? []
         begin(() => turn(cmd))
-        io.emit({ type: 'user', id, text: cmd.text, ...(images.length ? { images: images.map(({ mediaType, ref }) => ({ mediaType, ref })) } : {}) })
+        io.emit(userEcho(id, cmd))
       } else if (cmd.type === 'clear') {
         if (!busy) begin(cleared)
       } else if (cmd.type === 'interrupt') {
@@ -547,8 +564,7 @@ export function createAgy(opts, io) {
 
     exit(code, signal) {
       gone = true
-      for (const w of waiting.values()) w.reject(new Error('agy exited'))
-      waiting.clear()
+      waiting.failAll(new Error('agy exited'))
       close()
       withdrawAll(false)
       io.emit({ type: 'exit', code, signal, stderr: stderr.trim() })

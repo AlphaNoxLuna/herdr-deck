@@ -6,7 +6,7 @@ import { panes, props, run, home, spaces, window, shared } from 'herdr'
 import { palette, MONO, icon, iconButton, tile, programFor, machineTag, pill, statusLabel, switchTag, chatTag, tr } from './ui.js'
 import { agentList, contextOf, rev } from './data.js'
 import { switchOf } from './modes.js'
-import { chatIdOf } from './lib/modes.js'
+import { chatIdOf, PANES_KEY } from './lib/modes.js'
 import { kfmt, machineOf, tildify, duration, num } from './lib/format.js'
 import { BROWSER_TABS, browserTabKey } from './browser.js'
 
@@ -28,8 +28,8 @@ export class PaneHead {
     if (!p) return div()
     const t = palette()
     // A chat pane shows the agent its host terminal runs: the one whose bridge serves the chat this
-    // pane shows (deck-chat keeps which in deck.chat.panes).
-    const chat = p.mod === 'deck-chat' ? (shared('deck.chat.panes') ?? {})[p.pane] ?? null : null
+    // pane shows (deck-chat keeps which in PANES_KEY).
+    const chat = p.mod === 'deck-chat' ? (shared(PANES_KEY) ?? {})[p.pane] ?? null : null
     const agent = p.program?.agent ? agentList().find((a) => a.pane === p.pane)
       : chat ? agentList().find((a) => chatIdOf(a.argv) === chat) ?? null : null
     const machine = machineOf(p.terminal ?? agent?.address ?? p.pane)

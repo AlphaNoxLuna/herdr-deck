@@ -6,12 +6,10 @@
 import { exec, hc } from 'herdr'
 import { tr } from './ui.js'
 import { parseSshTarget, buildTunnelScript, parseTunnelOutput, buildSweepScript, buildDetachScript } from './lib/browser.js'
+import { STOP_TUNNEL_SH, STRAY_TUNNELS_SH } from './lib/tunnel.js'
 
 /** Stops tunnel t ({ pid, port, log }), only while that pid still forwards its port. */
-const stop = (t) => exec('sh', ['-c', 'ps -o command= -p "$1" 2>/dev/null | grep -qF -- "-L 127.0.0.1:$3:" && kill "$1" 2>/dev/null; [ -z "$2" ] || rm -f "$2"; true', 'deck-chat', String(t.pid), t.log ?? '', String(t.port)]).catch(() => {})
-
-/** Stops the tunnels of chat tag $1 other than pid $2. */
-const STRAYS = 'ps -ww -A -o pid= -o args= 2>/dev/null | grep -E -- "[s]sh .*-E [^ ]*herdr-deck-ssh\\.$1\\." | while read -r p _; do [ "$p" = "$2" ] || kill "$p" 2>/dev/null; done; true'
+const stop = (t) => exec('sh', ['-c', STOP_TUNNEL_SH, 'deck-chat', String(t.pid), t.log ?? '', String(t.port)]).catch(() => {})
 
 export class Tunnel {
   constructor(id, machine) {
@@ -36,7 +34,7 @@ export class Tunnel {
     const info = parseTunnelOutput(r.stdout)
     if (r.code !== 0 || !info) throw new Error(r.stderr.trim() || r.stdout.trim() || tr('The SSH tunnel didn’t open.'))
     this.t = info
-    await exec('sh', ['-c', STRAYS, 'deck-chat', this.tag, String(info.pid)]).catch(() => {})
+    await exec('sh', ['-c', STRAY_TUNNELS_SH, 'deck-chat', this.tag, String(info.pid)]).catch(() => {})
     return info.port
   }
 

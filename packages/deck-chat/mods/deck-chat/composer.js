@@ -318,7 +318,7 @@ export class Composer {
       .children(r.kind === 'slash'
         ? [
             div().flex_none().font_family(MONO).text_size(12).text_color(t.foreground).child(`/${r.name}`),
-            div().flex_1().min_w(0).truncate().text_color(t.dim).child(r.from === 'deck' ? deckAbout(r.name) : r.about ?? ''),
+            div().flex_1().min_w(0).truncate().text_color(t.dim).child(r.from === 'deck' ? deckAbout(r.name) : r.about || agentAbout(r.name)),
             div().flex_none().px(4).py(2).rounded(4).border_1().border_color(t.line2)
               .font_family(MONO).text_size(9.5).text_color(t.dim).child((r.from === 'deck' ? 'Deck' : this.agent.name).toUpperCase()),
           ]
@@ -398,6 +398,11 @@ export class Composer {
     this.field.release()
     this.editing?.input.release()
   }
+}
+
+/** What a command the agent lists without saying what it does does: Codex's /compact (lib/codex.js). */
+function agentAbout(name) {
+  return name === 'compact' ? tr('Summarize the conversation to free context') : ''
 }
 
 /** What Deck's own commands do, in the menu. */

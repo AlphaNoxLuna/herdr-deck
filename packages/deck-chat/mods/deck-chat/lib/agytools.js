@@ -4,11 +4,18 @@
 // file before and after. Its transcript (history) holds the same name and arguments, each value
 // written as JSON, and the result as text. The todo list is a tool here too (update_steps), and so
 // is a question (ask_question), which the agent then asks through an elicitation (lib/agy.js).
-import { tail, head, addedDiff, replaceDiff, fileDiff, editBody } from './tools.js'
-import { commandResult } from './sessionlog.js'
+//
+// A subagent (invoke_subagent) is a Subtask card: what it was asked, then what it reported. The call
+// only starts it; agy tells a client nothing of its conversation, and its report comes later as a
+// message from it, which only the transcript holds (`[Message] … sender=<its conversation> …`).
+import { tail, head, addedDiff, replaceDiff, fileDiff, editBody, putTodo } from './tools.js'
+import { commandResult, decodeSessionLog } from './sessionlog.js'
 
-/** Tools that are no card: the todo list shows update_steps, a question card ask_question. */
-const ELSEWHERE = new Set(['update_steps', 'ask_question'])
+/** The tool that starts a subagent. */
+export const SUBAGENT = 'invoke_subagent'
+/** Tools that are no card: the todo list shows update_steps, a question card ask_question, a Subtask
+ * card invoke_subagent. */
+const ELSEWHERE = new Set(['update_steps', 'ask_question', SUBAGENT])
 const EDITS = new Set(['edit_file', 'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'])
 const WRITES = new Set(['write_file', 'write_to_file'])
 
@@ -119,6 +126,13 @@ const contentText = (content) => (Array.isArray(content) ? content : [])
   .filter(Boolean)
   .join('\n')
 
+/** What a finished ACP tool call printed: its raw output, else its content's words. */
+function saidBy(call) {
+  const raw = call.rawOutput
+  const said = typeof raw === 'string' ? raw : typeof raw?.output === 'string' ? raw.output : ''
+  return said || contentText(call.content)
+}
+
 /**
  * A live tool call as `agy acp` reports it so far (its tool_call and tool_call_update fields merged):
  * { status: 'running' | 'ok' | 'err', body }, or null for no card.
@@ -132,9 +146,8 @@ export function agyLive(call) {
     return body ? { status: 'running', body } : null
   }
   const raw = call.rawOutput
-  const said = typeof raw === 'string' ? raw : typeof raw?.output === 'string' ? raw.output : contentText(call.content)
   const change = (Array.isArray(call.content) ? call.content : []).find((c) => c?.type === 'diff')
-  return done(name, args, acp, said || contentText(call.content), {
+  return done(name, args, acp, saidBy(call), {
     failed: call.status === 'failed',
     exit: typeof raw?.exit_code === 'number' ? raw.exit_code : null,
     diff: change ? fileDiff(change.oldText, change.newText) : null,
@@ -144,6 +157,70 @@ export function agyLive(call) {
 /** A transcript call's card once its result came (lib/sessionlog.js `result`): { status, body } or null. */
 export function agyResult(name, args, said, isError) {
   return done(name, args, {}, said, { failed: Boolean(isError) })
+}
+
+/**
+ * A Subtask card's fields for an invoke_subagent call (`args` live, or decoded with agyArgs): what the
+ * subagent was asked. Its conversation can't be opened (`opaque`), and it runs on past its call
+ * (`background`).
+ */
+export function agySubtask(args) {
+  return { title: text(args?.Prompt).trim().split('\n')[0], background: true, opaque: true }
+}
+
+/** An invoke_subagent call as `agy acp` reports it so far → its Subtask card's fields: running once
+ * the call started the subagent, failed when the call did. */
+export function agySubtaskLive(call) {
+  const card = agySubtask(call.args ?? call.rawInput)
+  return call.status === 'failed' ? { status: 'err', ...card, result: unstamped(saidBy(call)).trim() } : { status: 'running', ...card }
+}
+
+/** The subagent an invoke_subagent call started, from the call's result: its conversation id, or null. */
+const childOf = (said) => /"conversationId":\s*"([^"]+)"/.exec(text(said))?.[1] ?? null
+
+/**
+ * The messages subagents sent the conversation, from its transcript's text: `notice { from (the
+ * subagent's conversation), text }` entries, ids `l<line>.n`, for the ones lib/sessionlog.js reads.
+ */
+function agyNotices(text) {
+  const out = []
+  String(text).split('\n').forEach((row, i) => {
+    if (!row.includes('"SYSTEM_MESSAGE"') || !row.includes('[Message]')) return
+    let d
+    try {
+      d = JSON.parse(row)
+    } catch {
+      return
+    }
+    const m = /\[Message\][^\n]*?\bsender=(\S+)[^\n]*?\bcontent=([\s\S]*?)\n?<\/SYSTEM_MESSAGE>/.exec(String(d.content ?? ''))
+    if (d.type === 'SYSTEM_MESSAGE' && m) out.push({ id: `l${i}.n`, kind: 'notice', ...(d.created_at ? { at: d.created_at } : {}), from: m[1], text: m[2].trim() })
+  })
+  return out
+}
+
+/** A transcript's entries (lib/sessionlog.js), with the messages subagents sent among them. */
+export function agyEntries(text) {
+  const notices = String(text).includes('[Message]') ? agyNotices(text) : []
+  const entries = decodeSessionLog('antigravity', text)
+  return notices.length ? [...entries, ...notices].sort((a, b) => lineOf(a.id) - lineOf(b.id)) : entries
+}
+
+/**
+ * The reports that came for the live chat's Subtask cards still running (`live`: [{ id, title }],
+ * oldest first), from the end of the conversation's transcript: [{ id, result }]. A card goes with
+ * the call of its task in the transcript, the newest with the newest.
+ */
+export function agyReports(live, transcript) {
+  const calls = agyHistoryItems(agyEntries(String(transcript ?? ''))).filter((x) => x.t === 'subtask')
+  const left = [...live].reverse()
+  const out = []
+  for (const x of calls.reverse()) {
+    const i = left.findIndex((c) => c.title === x.title)
+    if (i < 0) continue
+    const [c] = left.splice(i, 1)
+    if (x.status === 'ok') out.push({ id: c.id, result: x.result })
+  }
+  return out
 }
 
 /** update_steps' list: pending, in progress and done as todo, doing and done. */
@@ -181,6 +258,8 @@ export function agyHistoryItems(entries) {
   const items = []
   /** Calls by id: { name, input, index of their item (or -1) }. */
   const calls = new Map()
+  /** Subtask cards by the conversation of their subagent, whose messages report to them. */
+  const children = new Map()
   let before = null
   for (const e of entries) {
     const id = `h:${e.id}`
@@ -194,10 +273,9 @@ export function agyHistoryItems(entries) {
     else if (e.kind === 'tool') {
       const input = agyArgs(e.input)
       let index = -1
-      if (e.name === 'update_steps') {
-        const i = items.findIndex((x) => x.t === 'todo')
-        if (i >= 0) items.splice(i, 1)
-        items.push({ t: 'todo', id: 'h:todo', todos: agyTodos(input), line })
+      if (e.name === 'update_steps') putTodo(items, { t: 'todo', id: 'h:todo', todos: agyTodos(input), line })
+      else if (e.name === SUBAGENT) {
+        index = items.push({ t: 'subtask', id: `h:${e.call}`, status: 'running', ...agySubtask(input), items: [], line }) - 1
       } else if (e.name === 'ask_question') {
         index = items.push({ t: 'question', id: `h:${e.call}`, questions: agyQuestions(input), cancelled: true, line }) - 1
       } else {
@@ -210,7 +288,11 @@ export function agyHistoryItems(entries) {
       if (!call) continue
       calls.delete(e.call)
       const x = items[call.index]
-      if (x?.t === 'tool') {
+      if (x?.t === 'subtask') {
+        // The call only started the subagent: a failure ends the card, else its messages report to it.
+        if (e.isError) items[call.index] = { ...x, status: 'err', result: unstamped(e.text).trim() }
+        else if (childOf(e.text)) children.set(childOf(e.text), x.id)
+      } else if (x?.t === 'tool') {
         const r = agyResult(call.name, call.input, e.text, e.isError)
         if (r) items[call.index] = { ...x, ...r }
       } else if (x?.t === 'question' && !e.isError) {
@@ -219,6 +301,10 @@ export function agyHistoryItems(entries) {
         const { cancelled: _c, ...card } = x
         items[call.index] = { ...card, answer: card.questions.map((_q, i) => ({ picks: [], other: new RegExp(`^A${i + 1}: (.*)$`, 'm').exec(said)?.[1] ?? '' })) }
       }
+    } else if (e.kind === 'notice' && children.has(e.from)) {
+      // One that reported more than once: the last report stands.
+      const i = items.findIndex((x) => x.id === children.get(e.from))
+      if (i >= 0) items[i] = { ...items[i], status: 'ok', result: e.text }
     }
     if (e.at) before = e.at
   }

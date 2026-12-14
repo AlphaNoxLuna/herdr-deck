@@ -173,4 +173,6 @@ export const FR = {
   'Couldn’t switch {agent} to its terminal': 'Impossible de remettre {agent} dans son terminal',
   'The agent’s process wasn’t found.': 'Le processus de l’agent est introuvable.',
   'The chat didn’t start.': 'Le chat n’a pas démarré.',
+  'Summarize the conversation to free context': 'Résumer la conversation pour libérer du contexte',
+  'The turn failed.': 'Le tour a échoué.',
 }

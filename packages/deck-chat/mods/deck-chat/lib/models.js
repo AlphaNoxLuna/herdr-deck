@@ -16,6 +16,11 @@ export const FAMILIES = [
   { kind: 'antigravity', name: 'Antigravity' },
 ]
 
+/** Each family's name by kind, for the words that name its agents. */
+export const NAMES = Object.fromEntries(FAMILIES.map((f) => [f.kind, f.name]))
+/** Family `kind`'s program, as Deck names it: Claude's is Claude Code. */
+export const productOf = (kind) => (kind === 'claude' ? 'Claude Code' : NAMES[kind] ?? kind)
+
 /** The levels `model` of family `kind` takes; [] when it takes none or isn't listed. */
 export function effortsOf(catalogs, kind, model) {
   return catalogs?.[kind]?.find((m) => m.id === model)?.efforts ?? []

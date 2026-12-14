@@ -4,13 +4,14 @@
 // props.convert for an agent in its terminal UI (toChat); a chat pane switches itself back (toCli).
 import { exec, hc, panes, spaces, terminals, run, shared, setShared, notify } from 'herdr'
 import { tr } from './ui.js'
-import { NAMES, placeBridge, noNode, stayOnCli, newChat } from './launch.js'
+import { placeBridge, noNode, stayOnCli, newChat } from './launch.js'
 import { continueChat, refusal } from './resume.js'
 import { TAKEOVER_SH, parseTakeover } from './lib/takeover.js'
 import { KILL_SH, othersHolding } from './lib/convert.js'
 import { hcRunArgs, cliArgv, resumeArgv, cliHostArgv } from './lib/host.js'
 import { probeScript, parseProbe } from './lib/remote.js'
 import { STAY_KEY, CONVERTING_KEY, stayKey } from './lib/modes.js'
+import { NAMES } from './lib/models.js'
 
 const said = (r) => r?.stderr?.trim() || r?.stdout?.trim() || ''
 

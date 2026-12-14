@@ -15,6 +15,14 @@ export const ARCHIVE_INDEX_LIMIT = 25
 export const GIT_SNAPSHOT_MAX = 2000
 export const HANDOFF_ARCHIVE_DIR = '/tmp/herdr-handoffs'
 export const handoffArchivePath = (id) => `${HANDOFF_ARCHIVE_DIR}/handoff-${id}.md`
+/** How long Handoff Archives are kept, in hours (PRUNE_ARCHIVE_SH). */
+export const ARCHIVE_TTL_HOURS = 72
+/** How much of a session log a handoff reads from its end, and from its start when that end has no
+ * Context Boundary (the person's goal may be before it). */
+export const LOG_TAIL = 3_000_000
+export const LOG_HEAD = 131_072
+/** How many of the newest items a handoff picks from (the goal stays pinned). */
+export const SHOWN = 40
 /**
  * Ensures the handoff archive folder exists and removes handoff-*.md files older than maxAgeHours (default 72).
  * The folder must be a real directory owned by this user and closed to others, since archives hold
@@ -498,4 +506,53 @@ export function agentLaunch(run, key, model, task) {
   if (k === 'gemini' || k === 'copilot') return { argv: [...argv, '-i', task], task: null }
   if (k === 'opencode') return { argv: [...argv, '--prompt', task], task: null }
   return { argv, task }
+}
+
+// ---- the first message of a chat
+
+/**
+ * Where the message a chat (the deck-chat mod) starts with waits on the agent's machine, by handoff
+ * id: its bridge, started with `--first <file>`, reads and removes it, then sends it as soon as the
+ * agent starts, as the chat pane's `send` would.
+ */
+export const firstMessagePath = (id) => `${HANDOFF_ARCHIVE_DIR}/handoff-${id}.first.json`
+
+/**
+ * The first message file's text: one JSON object, { text, model?, effort?, images? } as in the chat's
+ * `send`, written as ASCII (other characters escaped) so it can be written in pieces cut anywhere.
+ */
+export function firstText(first) {
+  return JSON.stringify(first).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/** A first message file's text as the chat's `send` command it stands for, or null when it holds no message. */
+export function firstCommand(text) {
+  let m
+  try {
+    m = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (typeof m?.text !== 'string' || !m.text) return null
+  return {
+    type: 'send', text: m.text,
+    ...(typeof m.model === 'string' && m.model ? { model: m.model } : {}),
+    ...(typeof m.effort === 'string' && m.effort ? { effort: m.effort } : {}),
+    ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
+  }
+}
+
+// ---- the links between the two agents
+
+/** Deck's links between agents and those they were continued in, shared:
+ * { [terminal address]: { from?, fromName?, to?, toName? } } (names: their programs). */
+export const HANDOFFS = 'deck.handoffs'
+
+/** `links` with agent `from` linked both ways to agent `to`, which went on with its work. Addresses
+ * come back once their terminals are gone: the latest few are kept. */
+export function linkHandoff(links, { from, fromName, to, toName }) {
+  const next = { ...(links ?? {}) }
+  next[to] = { ...next[to], from, fromName }
+  next[from] = { ...next[from], to, toName }
+  return Object.fromEntries(Object.entries(next).slice(-60))
 }

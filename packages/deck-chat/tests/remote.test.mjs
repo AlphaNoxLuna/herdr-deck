@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, exist
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt } from '../mods/deck-chat/lib/remote.js'
+import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt, pieces } from '../mods/deck-chat/lib/remote.js'
 
 const MOD = fileURLToPath(new URL('../mods/deck-chat/', import.meta.url))
 
@@ -142,4 +142,10 @@ test('the shipped bridge runs from its copy', (t) => {
 test('on a machine, the bridge runs from its version’s copy and writes its handshake beside the copies', () => {
   assert.equal(bridgeAt('/home/a', 'v-1-2'), '/home/a/.cache/herdr-deck/chat/v-1-2/bridge.mjs')
   assert.equal(handAt('/home/a', 'c-1'), '/home/a/.cache/herdr-deck/chat/hand/c-1.json')
+})
+
+test('what one exec writes goes in pieces of at most so many characters, none ending inside a character', () => {
+  assert.deepEqual(pieces('abcdefg', 3), ['abc', 'def', 'g'])
+  assert.deepEqual(pieces('', 3), [''])
+  assert.deepEqual(pieces('ab😀c', 3), ['ab', '😀c'])
 })

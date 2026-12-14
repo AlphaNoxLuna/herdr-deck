@@ -168,7 +168,7 @@ export class Messages {
     if (x.t === 'tool') return this.cards.tool(t, x, ctx)
     if (x.t === 'todo') return this.cards.todo(t, x)
     if (x.t === 'plan') return this.cards.plan(t, x, cx)
-    if (x.t === 'status') return mono(t, x.interrupted ? tr('Interrupted') : x.text, 12, t.warn).px(4)
+    if (x.t === 'status') return mono(t, x.interrupted ? tr('Interrupted') : x.failed ? tr('The turn failed.') : x.text, 12, t.warn).px(4)
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     if (x.t === 'divider') return this.divider(t, x)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)

@@ -5,11 +5,11 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  LOG_SH, SNAPSHOT_SH, LOG_TAIL, parseLogRead, parseSnapshot, needsHead, chatPacket, firstMessage, writeSteps,
+  LOG_SH, SNAPSHOT_SH, parseLogRead, parseSnapshot, needsHead, chatPacket, firstMessage, writeSteps,
   followHandoffs, handOn, forgetChain, withoutPacketLine,
 } from '../mods/deck-chat/lib/switch.js'
 import { packetParts, packetItems } from '../mods/deck-chat/lib/packet.js'
-import { parseSessionLog, visibleHandoffItems, selectHandoffItems, buildHandoffPacket, handoffArchivePath, est, BUDGET } from '../mods/deck-chat/lib/handoff.js'
+import { parseSessionLog, visibleHandoffItems, selectHandoffItems, buildHandoffPacket, handoffArchivePath, est, BUDGET, LOG_TAIL } from '../mods/deck-chat/lib/handoff.js'
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
 const sh = (script, args, env = {}) => execFileSync('sh', ['-c', script, 'deck-chat', ...args], { encoding: 'utf8', env: { ...process.env, ...env } })

@@ -4,6 +4,7 @@ import {
   claudeItems, codexItems, antigravityItems, parseSessionLog, terminalFallbackItems, parseAntigravityModels,
   selectHandoffItems, visibleHandoffItems, handoffText, handoffArchive, handoffSpillText, buildHandoffPacket,
   agentArgv, agentLaunch, modelChoices, est, BUDGET, ARCHIVE_INDEX_LIMIT, SPILL_BYTES,
+  firstText, firstCommand, firstMessagePath, linkHandoff,
 } from '../mods/deck/lib/handoff.js'
 import { LOGS } from './logs.mjs'
 
@@ -992,4 +993,40 @@ test('a whole Antigravity log gives the same handoff items and packet', () => {
     archivePath: '/tmp/herdr-handoffs/handoff-x.md',
     needsArchive: true,
   })
+})
+
+// A chat (Deck Chat) that starts with a message, a Handoff Packet, gets it from a file its bridge reads at
+// start; Deck's "Continue in another agent" and a chat handed to another family both write one.
+// The file is written on the agent's machine in pieces, so its text is plain ASCII: a piece may end anywhere.
+test('the first message is written as ASCII JSON and read back as the send it stands for', () => {
+  const first = { text: 'Handoff 日本 😀\nUser message:\nGo', effort: 'high', images: [{ mediaType: 'image/png', data: 'AAAA', ref: '/x/a.png' }] }
+  const text = firstText(first)
+  assert.match(text, /^[\x20-\x7e]*$/)
+  assert.deepEqual(firstCommand(text), { type: 'send', ...first })
+  assert.deepEqual(firstCommand(firstText({ text: 'Hi' })), { type: 'send', text: 'Hi' })
+})
+
+test('a first message without words, or that isn’t JSON, sends nothing', () => {
+  assert.equal(firstCommand(''), null)
+  assert.equal(firstCommand('{"text":""}'), null)
+  assert.equal(firstCommand('{"text":3}'), null)
+  assert.equal(firstCommand('not json'), null)
+  assert.deepEqual(firstCommand('{"text":"Hi","effort":4,"model":"m","images":"no","extra":1}'), { type: 'send', text: 'Hi', model: 'm' })
+})
+
+test('the first message waits next to the Handoff Archive, named after the handoff', () => {
+  assert.equal(firstMessagePath('m1-ab'), '/tmp/herdr-handoffs/handoff-m1-ab.first.json')
+})
+
+test('a handoff links the two agents both ways, keeping what each already had and the latest few', () => {
+  let links = { t1: { from: 't0', fromName: 'Codex' } }
+  links = linkHandoff(links, { from: 't1', fromName: 'Claude Code', to: 't2', toName: 'Antigravity' })
+  assert.deepEqual(links, {
+    t1: { from: 't0', fromName: 'Codex', to: 't2', toName: 'Antigravity' },
+    t2: { from: 't1', fromName: 'Claude Code' },
+  })
+  for (let i = 3; i < 80; i++) links = linkHandoff(links, { from: `t${i - 1}`, fromName: 'a', to: `t${i}`, toName: 'b' })
+  assert.equal(Object.keys(links).length, 60)
+  assert.deepEqual(links.t79, { from: 't78', fromName: 'a' })
+  assert.equal(links.t1, undefined)
 })

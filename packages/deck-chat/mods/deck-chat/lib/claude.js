@@ -14,11 +14,10 @@
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 import { PLAN_OPTIONS } from './protocol.js'
+import { sessionTeller, waitList, lastWords, userEcho } from './adapterkit.js'
 
 export const CLAUDE_APP = 'claude-code'
 
-/** stderr kept for the exit event: the CLI's last words, not its whole life. */
-const STDERR_KEEP = 2000
 
 /**
  * The card a `can_use_tool` request becomes (lib/protocol.js `approval` or `question`). "Always allow"
@@ -114,7 +113,7 @@ export function createClaude(opts, io) {
   if (opts.model) args.push('--model', opts.model)
 
   /** What the pane was last told about the session, so an unchanged init line says nothing. */
-  const session = {}
+  const { session, tell: tellSession } = sessionTeller(io)
   /** Messages sent and not yet echoed back by the CLI, oldest first. */
   const unechoed = []
   /** Content blocks being streamed, by `<message id>:<index>`, to their type. */
@@ -128,7 +127,7 @@ export function createClaude(opts, io) {
   /** The task list TaskCreate and TaskUpdate keep: [{ id, text, state }]. */
   let tasks = []
   /** Control requests sent to the CLI and waiting for its answer, by request id. */
-  const waiting = new Map()
+  const waiting = waitList()
   /** The CLI's requests waiting for the person, by request id: { r: the request, card: its event }. */
   const pending = new Map()
   /** The last message still waiting on a switch of model or effort, so messages keep their order. */
@@ -148,13 +147,6 @@ export function createClaude(opts, io) {
   /** The person stopped the running turn; its result is the interruption, not a failure. */
   let stopping = false
 
-  const tellSession = (fields) => {
-    const changed = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== undefined && session[k] !== v))
-    if (!Object.keys(changed).length) return
-    Object.assign(session, changed)
-    io.emit({ type: 'session', ...changed })
-  }
-
   const tellCommands = () => {
     if (!commands) return
     const list = commands
@@ -170,15 +162,11 @@ export function createClaude(opts, io) {
   function control(request) {
     const id = `deck-${++asked}`
     io.write({ type: 'control_request', request_id: id, request })
-    return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
+    return waiting.wait(id)
   }
 
   function answered(response) {
-    const w = waiting.get(response?.request_id)
-    if (!w) return
-    waiting.delete(response.request_id)
-    if (response.subtype === 'error') w.reject(new Error(response.error ?? 'error'))
-    else w.resolve(response.response ?? null)
+    if (response) waiting.settle(response.request_id, response.subtype === 'error' ? new Error(response.error ?? 'error') : null, response.response ?? null)
   }
 
   /** A request from the CLI. Asking to use a tool becomes a card the person answers (`answer`). */
@@ -474,7 +462,7 @@ export function createClaude(opts, io) {
     },
 
     stderr(text) {
-      stderr = (stderr + text).slice(-STDERR_KEEP)
+      stderr = lastWords(stderr, text)
     },
 
     command(cmd) {
@@ -488,7 +476,7 @@ export function createClaude(opts, io) {
           : cmd.text
         busy = true
         io.emit({ type: 'turn_start' })
-        io.emit({ type: 'user', id, text: cmd.text, ...(images.length ? { images: images.map(({ mediaType, ref }) => ({ mediaType, ref })) } : {}) })
+        io.emit(userEcho(id, cmd))
         io.status('working')
         const staged = Boolean(cmd.model || cmd.effort)
         if (!staged && !switching) return deliver(content)
@@ -519,8 +507,7 @@ export function createClaude(opts, io) {
     },
 
     exit(code, signal) {
-      for (const w of waiting.values()) w.reject(new Error('claude exited'))
-      waiting.clear()
+      waiting.failAll(new Error('claude exited'))
       for (const id of [...pending.keys()]) withdraw(id)
       io.emit({ type: 'exit', code, signal, stderr: stderr.trim() })
       io.status('idle')

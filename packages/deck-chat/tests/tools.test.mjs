@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tail, head, patchDiff, addedDiff, replaceDiff, fileDiff, diffCount, diffRows, hitCount } from '../mods/deck-chat/lib/tools.js'
+import { tail, head, patchDiff, addedDiff, replaceDiff, fileDiff, diffCount, diffRows, hitCount, putTodo } from '../mods/deck-chat/lib/tools.js'
 import { claudeCard, claudeDone, claudeTodos, nextTasks } from '../mods/deck-chat/lib/claudetools.js'
 
 // A real session (`claude -p` 2.1.346, haiku, with CLAUDE_CODE_ENABLE_TODO_TOOLS=1): tasks, a Read,
@@ -220,4 +220,10 @@ test('a huge rewrite is still a diff: the changed middle goes out and comes in w
   const d = fileDiff(['top', ...a, 'end'].join('\n'), ['top', ...b, 'end'].join('\n'))
   assert.deepEqual(diffCount(d), { add: 3000, del: 3000 })
   assert.match(d, /^@@ -1,3002 \+1,3002 @@\n top\n-a0/)
+})
+
+test('a todo list goes at the end in place of the one before: a chat shows one, where it last changed', () => {
+  const items = [{ t: 'todo', id: 'todo', todos: [] }, { t: 'text', id: 'a' }]
+  putTodo(items, { t: 'todo', id: 'todo', todos: [{ text: 'x', state: 'done' }] })
+  assert.deepEqual(items, [{ t: 'text', id: 'a' }, { t: 'todo', id: 'todo', todos: [{ text: 'x', state: 'done' }] }])
 })

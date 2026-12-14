@@ -10,8 +10,9 @@ import { decodeSessionLog } from './sessionlog.js'
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
 import { codexEntries, codexItems } from './codextools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
-import { agyHistoryItems } from './agytools.js'
+import { agyHistoryItems, agyEntries } from './agytools.js'
 import { packetItems } from './packet.js'
+import { putTodo } from './tools.js'
 
 /** How many items a page shows at least, when the file has that many. */
 export const PAGE_ITEMS = 100
@@ -102,7 +103,9 @@ tail -n $((total - start + part)) "$f" | head -n $((end - start)) | F=$f LC_ALL=
       gsub(/"url":"data:[^"]*"/, "\"url\":\"\"")
     }
   } else if (kind == "antigravity") {
-    if (!index($0, "\"type\":\"USER_INPUT\"") && !index($0, "\"type\":\"PLANNER_RESPONSE\"") && !index($0, "\"type\":\"GENERIC\"")) { row[NR] = ""; next }
+    # A message a subagent sent the conversation is a system message too: those travel, unlike the system ones.
+    sub_msg = index($0, "\"type\":\"SYSTEM_MESSAGE\"") && index($0, "[Message]") && !index($0, " sender=system ")
+    if (!index($0, "\"type\":\"USER_INPUT\"") && !index($0, "\"type\":\"PLANNER_RESPONSE\"") && !index($0, "\"type\":\"GENERIC\"") && !sub_msg) { row[NR] = ""; next }
     result[NR] = index($0, "\"type\":\"GENERIC\"") > 0
   }
   row[NR] = length($0) < bytes ? $0 : ""
@@ -140,10 +143,12 @@ const lineOf = (id) => Number(/^l(\d+)/.exec(id)?.[1] ?? 0)
 /**
  * The entries of lines read from `start` on (lib/sessionlog.js), with ids that hold across pages.
  * Claude's also have `notice { call, status, text, steps? }`: the harness saying a Subtask that ran in the
- * background ended (a `<task-notification>` the reader of the log never sees as a message).
+ * background ended (a `<task-notification>` the reader of the log never sees as a message); and
+ * Antigravity's `notice { from, text }`, a subagent's message (lib/agytools.js agyEntries).
  */
 export function historyEntries(kind, text, start) {
-  const entries = (kind === 'codex' ? codexEntries(text) : decodeSessionLog(kind, text)).map((e) => ({ ...e, id: shift(e.id, start), ...(e.call !== undefined ? { call: shift(e.call, start) } : {}) }))
+  const decoded = kind === 'codex' ? codexEntries(text) : kind === 'antigravity' ? agyEntries(text) : decodeSessionLog(kind, text)
+  const entries = decoded.map((e) => ({ ...e, id: shift(e.id, start), ...(e.call !== undefined ? { call: shift(e.call, start) } : {}) }))
   if (kind !== 'claude' || !String(text).includes('<task-notification>')) return entries
   // Each notice after the entries of its own line, in the order of the file.
   return [...entries, ...claudeNotices(text, start)].sort((a, b) => lineOf(a.id) - lineOf(b.id))
@@ -196,11 +201,7 @@ function claudeItems(entries, { log } = {}) {
   const calls = new Map()
   let tasks = []
   let before = null
-  const todo = (todos, line) => {
-    const i = items.findIndex((x) => x.t === 'todo')
-    if (i >= 0) items.splice(i, 1)
-    items.push({ t: 'todo', id: 'h:todo', todos, line })
-  }
+  const todo = (todos, line) => putTodo(items, { t: 'todo', id: 'h:todo', todos, line })
   for (const e of entries) {
     if (e.sidechain) continue
     const id = `h:${e.id}`

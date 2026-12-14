@@ -173,4 +173,6 @@ export const RU = {
   'Couldn’t switch {agent} to its terminal': 'Не удалось вернуть {agent} в терминал',
   'The agent’s process wasn’t found.': 'Процесс агента не найден.',
   'The chat didn’t start.': 'Чат не запустился.',
+  'Summarize the conversation to free context': 'Сжать разговор, чтобы освободить контекст',
+  'The turn failed.': 'Ход завершился ошибкой.',
 }

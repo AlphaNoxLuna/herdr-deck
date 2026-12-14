@@ -18,8 +18,6 @@ const PAD = 5
 
 /** What the agent uses now, as the bridge reports it in the session. */
 const current = (session) => ({ kind: session.kind, model: session.model, effort: session.effort })
-/** The models the pickers know, by family: the agent's own, and the other families' the bridge found. */
-const catalogs = (session) => catalogsOf(session)
 
 /** How tall a family's model list is: its title, its main models, and the older ones under their own title. */
 function listHeight(models) {
@@ -52,7 +50,7 @@ export class ModelPicker {
    * model while the bridge switches.
    */
   staged(session) {
-    const { kind, model, effort } = stage(current(session), this.next, {}, catalogs(session))
+    const { kind, model, effort } = stage(current(session), this.next, {}, catalogsOf(session))
     if (kind) return {}
     return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
   }
@@ -61,11 +59,11 @@ export class ModelPicker {
    * or null when it stays in this one. */
   handoff(session) {
     if (!session.kind) return null
-    return handoffTo(current(session), stage(current(session), this.next, {}, catalogs(session)))
+    return handoffTo(current(session), stage(current(session), this.next, {}, catalogsOf(session)))
   }
 
   pick(session, p, cx) {
-    this.next = stage(current(session), this.next, p, catalogs(session))
+    this.next = stage(current(session), this.next, p, catalogsOf(session))
     this.open = null
     this.onClose?.()
     cx.notify()
@@ -90,7 +88,7 @@ export class ModelPicker {
    */
   render(t, session, programs = {}, machine = null) {
     if (!session.kind) return []
-    const cats = catalogs(session)
+    const cats = catalogsOf(session)
     const cur = current(session)
     this.next = stage(cur, this.next, {}, cats)
     const kind = this.next.kind ?? cur.kind
@@ -121,11 +119,10 @@ export class ModelPicker {
 
   /** The model panel: families on the left, a family's models on the right. */
   models(t, session, cats, programs, shown, machine) {
-    const families = FAMILIES
-    const open = families.some((f) => f.kind === this.family) ? this.family : shown.kind
+    const open = FAMILIES.some((f) => f.kind === this.family) ? this.family : shown.kind
     // Every family's list is as tall as the tallest, so the panel, which grows upward from the chip,
     // keeps its height and the family rows stay under the pointer while it moves between them.
-    const height = Math.min(LIST_MAX, Math.max(listHeight([]), ...families.map((f) => listHeight(cats[f.kind] ?? []))))
+    const height = Math.min(LIST_MAX, Math.max(listHeight([]), ...FAMILIES.map((f) => listHeight(cats[f.kind] ?? []))))
     const cur = current(session)
     const row = (f, m) => {
       const isNext = f.kind === shown.kind && m.id === shown.model
@@ -152,7 +149,7 @@ export class ModelPicker {
     }
     return h_flex().w(400).items_start().bg(t.popover).border_1().border_color(t.line2).rounded(9).shadow_lg().mb(6).overflow_hidden()
       .child(v_flex().w(150).flex_none().self_stretch().p(PAD).gap(1).border_r_1().border_color(t.border)
-        .children(families.map((f) => h_flex().id(`chat-family-${f.kind}`).w_full().h(30).px(8).gap(8).items_center().rounded(6)
+        .children(FAMILIES.map((f) => h_flex().id(`chat-family-${f.kind}`).w_full().h(30).px(8).gap(8).items_center().rounded(6)
           .text_size(12.5).text_color(f.kind === open ? t.foreground : t.fg2).bg(f.kind === open ? t.selected : '#00000000')
           .cursor_pointer().hover((s) => s.bg(f.kind === open ? t.selected : t.hover).text_color(t.foreground))
           .on_hover((on, cx) => {
@@ -166,7 +163,7 @@ export class ModelPicker {
           .when(f.kind === shown.kind, (el) => el.child(div().size(6).flex_none().rounded_full().bg(t.accent))))))
       .child(v_flex().flex_1().min_w(0)
         .child(v_flex().id('chat-model-list').w_full().h(height).overflow_y_scroll()
-          .child(list(families.find((f) => f.kind === open) ?? { kind: open, name: open })))
+          .child(list(FAMILIES.find((f) => f.kind === open) ?? { kind: open, name: open })))
         .child(div().mx(PAD).px(8).pt(8).pb(4 + PAD).border_t_1().border_color(t.border).text_size(11).text_color(t.dim)
           .child(tr('Takes effect from your next message.'))))
   }

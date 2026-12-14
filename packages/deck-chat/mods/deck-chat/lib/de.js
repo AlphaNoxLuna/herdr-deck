@@ -173,4 +173,6 @@ export const DE = {
   'Couldn’t switch {agent} to its terminal': '{agent} konnte nicht ins Terminal wechseln',
   'The agent’s process wasn’t found.': 'Der Prozess des Agenten wurde nicht gefunden.',
   'The chat didn’t start.': 'Der Chat ist nicht gestartet.',
+  'Summarize the conversation to free context': 'Unterhaltung zusammenfassen, um Kontext freizugeben',
+  'The turn failed.': 'Die Runde ist fehlgeschlagen.',
 }

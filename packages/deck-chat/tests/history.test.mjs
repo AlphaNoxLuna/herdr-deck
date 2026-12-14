@@ -261,6 +261,35 @@ test('an Antigravity transcript shows as the live chat shows it: cards with thei
   assert.equal(page.text.split('\n')[22], '')
 })
 
+// A real `agy acp` 1.5.30 conversation whose agent started a subagent (invoke_subagent) and waited for
+// it (local, paths shortened, the hooks' messages replaced): the call's result names the subagent's
+// conversation, and the subagent's report comes later as a system message from it.
+const AGY_SUB = readFileSync(new URL('./fixtures/agy-subagent-transcript.jsonl', import.meta.url), 'utf8')
+
+test('an Antigravity subagent is a Subtask card of its task, filled in by the report it sent; it has no conversation to open', () => {
+  const h = home({ '.gemini/antigravity-cli/brain/S1/.system_generated/logs/transcript.jsonl': AGY_SUB })
+  const page = parseHistory(read(h, 'antigravity', 'S1'))
+  const items = historyItems('antigravity', historyEntries('antigravity', page.text, page.start))
+  assert.deepEqual(items.map((x) => x.t), ['user', 'thinking', 'subtask', 'thinking', 'text', 'text'])
+  assert.deepEqual(items[2], {
+    t: 'subtask', id: 'h:l1.0', status: 'ok', title: 'Read the file /work/a.txt and report its contents in one line.',
+    background: true, opaque: true, items: [], result: '`/work/a.txt` contains: `hello`', line: 1,
+  })
+  // The hooks' system messages don't travel; the subagent's does.
+  assert.equal(page.text.split('\n')[4], '')
+  assert.match(page.text.split('\n')[5], /\[Message\]/)
+})
+
+test('an Antigravity subagent that hasn’t reported is still running; one whose call failed failed', () => {
+  const rows = AGY_SUB.trim().split('\n')
+  const unreported = historyItems('antigravity', historyEntries('antigravity', rows.slice(0, 4).join('\n'), 0))
+  assert.equal(unreported.find((x) => x.t === 'subtask').status, 'running')
+  const generic = JSON.parse(rows[2])
+  const failed = [rows[0], rows[1], JSON.stringify({ ...generic, status: 'ERROR', content: 'Created At: x\nsubagents are off' })].join('\n')
+  const card = historyItems('antigravity', historyEntries('antigravity', failed, 0)).find((x) => x.t === 'subtask')
+  assert.deepEqual([card.status, card.result], ['err', 'subagents are off'])
+})
+
 test('an Antigravity page never starts with results whose calls are on the page before it', () => {
   const h = home({ '.gemini/antigravity-cli/brain/C1/.system_generated/logs/transcript.jsonl': AGY })
   const total = AGY.trim().split('\n').length

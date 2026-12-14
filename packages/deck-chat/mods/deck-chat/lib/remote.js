@@ -90,16 +90,29 @@ const INSTALL = [
 /** The most of the payload one argument carries: Linux caps a single argument at 128 KiB. */
 export const PIECE = 64_000
 
+/** `text` cut in pieces of at most `size` characters for exec's arguments: one at least ('' for
+ * none), and none ending between the two halves of a character outside the BMP (an emoji). */
+export function pieces(text, size) {
+  const s = String(text ?? '')
+  const out = []
+  for (let i = 0; i < s.length || !out.length;) {
+    let end = Math.min(i + size, s.length)
+    if (end < s.length && end - i > 1 && /[\uD800-\uDBFF]/.test(s[end - 1])) end--
+    out.push(s.slice(i, end))
+    i = end
+  }
+  return out
+}
+
 /**
  * The scripts to run on the machine, in order, to put a packed version there: [script, args] for
  * `exec('sh', ['-c', script, 'deck-chat', ...args], { on })`. `tag` keeps two uploads' pieces apart.
  */
 export function uploadSteps(version, payload, tag, size = PIECE) {
-  const pieces = []
-  for (let i = 0; i < payload.length; i += size) pieces.push(payload.slice(i, i + size))
-  const last = pieces.pop() ?? ''
-  const file = pieces.length ? `${CACHE}/.up-${version}-${tag}` : ''
-  return [...pieces.map((piece) => [APPEND, [file, piece]]), [INSTALL, [CACHE, version, file, last]]]
+  const all = pieces(payload, size)
+  const last = all.pop()
+  const file = all.length ? `${CACHE}/.up-${version}-${tag}` : ''
+  return [...all.map((piece) => [APPEND, [file, piece]]), [INSTALL, [CACHE, version, file, last]]]
 }
 
 /** The bridge of `version` on a machine whose home is `home`. */

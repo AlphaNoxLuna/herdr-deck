@@ -10,6 +10,7 @@
 //   { t: 'todo', todos }                      the agent's todo list: one card, where it last changed
 //   { t: 'plan', md }                         a plan the agent asks to carry out
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
+//   { t: 'status', failed: true }             a failed turn the agent gave no words for
 //   { t: 'status', interrupted: true }        the person stopped the turn here
 //   { t: 'divider', kind, from?, model? }     a line across: 'clear' (a new session follows) or
 //                                             'compact' (a Context Boundary), or 'handoff' (from:
@@ -17,9 +18,10 @@
 //                                             Packet shows as this line and the person's own words)
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
-//   { t: 'subtask', status, title, items, background?, agent?, result?, steps? }
+//   { t: 'subtask', status, title, items, background?, agent?, result?, steps?, opaque? }
 //                                             work handed to a subagent (lib/subtasks.js): items are
-//                                             its own conversation, made of these same items
+//                                             its own conversation, made of these same items; opaque:
+//                                             the agent tells nothing of that conversation
 // History (lib/history.js) makes the same items from the session file.
 import { foldAsk } from './asks.js'
 import { packetItems } from './packet.js'
@@ -150,7 +152,8 @@ export function reduce(chat, e) {
     case 'turn_end': {
       const items = settle(chat.items, e.at)
       if (e.interrupted) return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
-      return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
+      if (e.ok) return { ...chat, turn: null, items }
+      return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, ...(e.error ? { text: e.error } : { failed: true }) }] }
     }
     case 'question': {
       // A plan to approve that the chat already shows as a plan card: its card asks without repeating it.
