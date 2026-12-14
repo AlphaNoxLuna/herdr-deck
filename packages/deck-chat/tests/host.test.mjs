@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, settling } from '../mods/deck-chat/lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, firstPath, newChatPane, cliArgv, settling } from '../mods/deck-chat/lib/host.js'
 
 // herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
 // person's own `claude` wrapper are missing; an interactive login shell has both.
@@ -42,6 +42,11 @@ test('a chat that takes a session over tells the bridge to resume it', () => {
 
 test('each chat’s handshake lives in the app’s data folder under its id', () => {
   assert.equal(handPath('/Users/a/.config/herdr-app', 'c-1'), '/Users/a/.config/herdr-app/data/deck-chat/c-1.json')
+})
+
+test('a chat that starts with a message (a Handoff Packet) names its file, which sits beside the handshake', () => {
+  assert.deepEqual(bridgeArgs({ kind: 'codex', hand: '/h/c-1.json', model: 'gpt-6-luna', first: '/h/c-1.first.json' }), ['--kind', 'codex', '--hand', '/h/c-1.json', '--model', 'gpt-6-luna', '--first', '/h/c-1.first.json'])
+  assert.equal(firstPath('/h/c-1.json'), '/h/c-1.first.json')
 })
 
 test('the chat pane a split made is the deck-chat pane that wasn’t there before', () => {

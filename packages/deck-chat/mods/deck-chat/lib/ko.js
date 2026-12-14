@@ -168,4 +168,12 @@ export const KO = {
   'Edits and runs in the workspace, asks outside it': '작업 공간 안에서는 편집하고 실행하며, 밖에서는 묻기',
   'Full access': '전체 접근',
   'No sandbox, never asks': '샌드박스 없음, 묻지 않음',
+  'Couldn’t write the first message on {machine}.': '{machine}에 첫 메시지를 쓰지 못했습니다.',
+  'Handed off to {to} · {model}': '{to} · {model}(으)로 넘김',
+  'Handed off to {to}': '{to}(으)로 넘김',
+  'Handing off to {agent}…': '{agent}(으)로 넘기는 중…',
+  'Switches to {agent} when you send.': '보내면 {agent}(으)로 전환됩니다.',
+  'Looking for its models…': '모델을 찾는 중…',
+  'Not installed on {machine}.': '{machine}에 설치되어 있지 않습니다.',
+  'Couldn’t hand the chat to {agent}': '채팅을 {agent}(으)로 넘기지 못했습니다',
 }

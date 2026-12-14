@@ -4,7 +4,10 @@
 // where no Node 22 can run it, the agent starts in its terminal UI (CLI Mode) instead.
 import { appHome, exec, hc, focused, spaces, panes, run, shared, setShared, notify } from 'herdr'
 import { tr } from './ui.js'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv, newChatPane } from './lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, firstPath, cliArgv, newChatPane } from './lib/host.js'
+import { firstText } from './lib/protocol.js'
+import { writeSteps } from './lib/switch.js'
+import { agentLaunch } from './lib/handoff.js'
 import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt } from './lib/remote.js'
 
 /** The chat pane a launch is placing: { id, before (pane ids), at }. The new pane claims it; the
@@ -47,12 +50,69 @@ async function placeBridge(machine, id) {
   return { found, bridge: bridgeAt(found.home, packed.version) }
 }
 
+/** How much of a first message one exec writes: it is ASCII (lib/protocol.js `firstText`), and Linux caps
+ * one argument at 128 KiB. */
+const FIRST_PIECE = 64_000
+
+/**
+ * Starts a chat agent's host terminal, which runs the bridge, in tab `tab` of `space`, and waits for it
+ * to join the tab. It splits no chat pane: newChat splits one, and a switch to another family keeps its
+ * own (pane.js). first: the message the agent starts with ({ text, effort?, images? }: a Handoff
+ * Packet), written beside the handshake on the agent's machine, for the bridge to send as soon as the
+ * agent starts. Resolves { props, host }: the chat pane's props and the terminal's pane; or { cli,
+ * cwd } where no Node can run the bridge (cli: what lib/remote.js parseProbe found). Throws with what
+ * went wrong.
+ */
+export async function startHost(cx, { space, tab, kind, model, resume, until, cwd: folder, first }) {
+  const machine = space.machine ?? null
+  const id = `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  let where
+  try {
+    where = await placeBridge(machine, id)
+  } catch (e) {
+    throw new Error(String(e?.message ?? e) || tr('{machine} didn’t answer.', { machine: machine ?? tr('this computer') }))
+  }
+  const cwd = folder || space.folder || where.found.home
+  if (!where.bridge) return { cli: where.found, cwd }
+
+  const hand = machine ? handAt(where.found.home, id) : handPath(appHome(), id)
+  let file = null
+  if (first?.text) {
+    file = firstPath(hand)
+    for (const [script, args] of writeSteps(file, firstText(first), FIRST_PIECE)) {
+      const w = await exec('sh', ['-c', script, 'deck-chat', ...args], { on: machine, timeout: 30_000 })
+      if (w.code !== 0) throw new Error(said(w) || tr('Couldn’t write the first message on {machine}.', { machine: machine ?? tr('this computer') }))
+    }
+  }
+  const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume, first: file }))
+  const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv, machine }))
+  let terminal = null
+  try {
+    terminal = JSON.parse(r.stdout).address
+  } catch {}
+  if (r.code !== 0 || !terminal) {
+    // No bridge will read the first message: it doesn't stay behind.
+    if (file) exec('rm', ['-f', file], { on: machine }).catch(() => {})
+    throw new Error(said(r) || tr('The agent’s terminal didn’t show up in the tab.'))
+  }
+
+  // The terminal joins the tab as a pane a moment after hc returns.
+  let host = null
+  for (let i = 0; i < 150 && !host; i++) {
+    host = panes().find((p) => p.terminal === terminal)?.pane ?? null
+    if (!host) await cx.sleep(20)
+  }
+  if (!host) throw new Error(tr('The agent’s terminal didn’t show up in the tab.'))
+  return { props: { id, kind, hand, terminal, cwd, on: machine, ...(resume ? { resume, until } : {}) }, host }
+}
+
 /**
  * Starts a chat of `kind` ('claude', 'codex', 'antigravity') in the shown tab. Resolves true once the chat pane is split.
  * resume: a session to take over (resume.js checked nobody else has it), until: how many lines its
- * file had, so history shows only those; cwd: the folder to work in, else the shown one.
+ * file had, so history shows only those; cwd: the folder to work in, else the shown one; first: the
+ * message the agent starts with, as startHost takes it.
  */
-export async function newChat(cx, { kind, model, resume, until, cwd: folder } = {}) {
+export async function newChat(cx, { kind, model, resume, until, cwd: folder, first } = {}) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
@@ -61,57 +121,41 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder } = 
   if (!space || !tab) return fail(tr('No tab is shown.'))
 
   const machine = space.machine ?? null
-  const id = `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-  let where
+  let started
   try {
-    where = await placeBridge(machine, id)
+    started = await startHost(cx, { space, tab, kind, model, resume, until, cwd: folder || f?.cwd || '', first })
   } catch (e) {
-    return fail(String(e?.message ?? e) || tr('{machine} didn’t answer.', { machine: machine ?? tr('this computer') }))
+    return fail(String(e?.message ?? e))
   }
-  const cwd = folder || f?.cwd || space.folder || where.found.home
-  if (!where.bridge) {
+  if (started.cli) {
     // No Node to run the bridge: the agent stays in CLI Mode, in a tab of its own as Deck's menu starts it.
     const on = machine ?? tr('this computer')
     // A session taken over goes on there too (agy takes --resume as Claude does, Codex `resume <id>`).
     const again = !resume ? [] : kind === 'codex' ? ['resume', resume] : kind === 'claude' || kind === 'antigravity' ? ['--resume', resume] : []
-    run('tab.new', { space: space.id, argv: [...cliArgv(kind, machine, shared('deck.agentEntries')), ...again], folder: cwd })
+    // A first message goes as the CLI's own first prompt, as Deck's "Continue in another agent" gives it.
+    const launch = agentLaunch([...cliArgv(kind, machine, shared('deck.agentEntries')), ...again], kind, model, first?.text ?? '')
+    run('tab.new', { space: space.id, argv: launch.argv, ...(launch.task ? { task: launch.task } : {}), folder: started.cwd })
     notify({
       title: tr('{agent} runs in its terminal (CLI Mode)', { agent: NAMES[kind] ?? kind }),
-      body: where.found.version
-        ? tr('Chat needs Node 22 or newer on {machine}; its login shell finds {version}.', { machine: on, version: where.found.version })
+      body: started.cli.version
+        ? tr('Chat needs Node 22 or newer on {machine}; its login shell finds {version}.', { machine: on, version: started.cli.version })
         : tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: on }),
       level: 'warning',
     })
     return true
   }
 
-  const hand = machine ? handAt(where.found.home, id) : handPath(appHome(), id)
-  const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume }))
-  const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv, machine }))
-  let terminal = null
-  try {
-    terminal = JSON.parse(r.stdout).address
-  } catch {}
-  if (r.code !== 0 || !terminal) return fail(said(r))
-
-  // The terminal joins the tab as a pane a moment after hc returns.
-  let host = null
-  for (let i = 0; i < 150 && !host; i++) {
-    host = panes().find((p) => p.terminal === terminal)?.pane ?? null
-    if (!host) await cx.sleep(20)
-  }
-  if (!host) return fail(tr('The agent’s terminal didn’t show up in the tab.'))
-
+  const { props, host } = started
   // Herdr can drop a split made while the host terminal's adoption is still being written to its
   // machine (on mac-mini, most splits within a second of it): the chat pane is split again until one
   // stays. Meanwhile deck.chat.pending names this chat, and a dropped pane leaves the agent be.
   for (let tries = 1; ; tries++) {
     const before = panes().map((p) => p.pane)
-    setShared(PENDING, { id, before, at: Date.now() })
+    setShared(PENDING, { id: props.id, before, at: Date.now() })
     // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
     // without a frame of the two side by side.
     if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
-    run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, on: machine, ...(resume ? { resume, until } : {}) } })
+    run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props })
     if ((await stays(cx, before)) || tries === 3) break
   }
   setShared(PENDING, null)

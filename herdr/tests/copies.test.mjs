@@ -14,6 +14,7 @@ const COPIES = {
   'lib/entries.js': ['deck-chat'],
   'lib/format.js': ['deck-git', 'deck-chat'],
   'lib/gitparse.js': ['deck-git'],
+  'lib/handoff.js': ['deck-chat'],
   'lib/i18n.js': ['deck-git', 'deck-browser', 'deck-chat'],
   'lib/sessionlog.js': ['deck-chat'],
   'lib/theme.js': ['deck-git', 'deck-browser', 'deck-chat'],
@@ -25,3 +26,10 @@ for (const [file, mods] of Object.entries(COPIES)) {
     for (const mod of mods) assert.equal(readFileSync(new URL(file, PACKAGE(mod)), 'utf8'), deck, `${mod}/${file} differs from deck/${file}`)
   })
 }
+
+// A piece of a file copied into a file of another mod that isn't a copy as a whole.
+test('deck-chat’s Workspace Snapshot script for a handoff is Deck’s', async () => {
+  const { GIT_SNAPSHOT_SH } = await import('../mods/deck/lib/collect.js')
+  const chat = await import('../../packages/deck-chat/mods/deck-chat/lib/switch.js')
+  assert.equal(chat.GIT_SNAPSHOT_SH, GIT_SNAPSHOT_SH)
+})

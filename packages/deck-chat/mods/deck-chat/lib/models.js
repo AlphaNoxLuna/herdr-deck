@@ -40,3 +40,19 @@ export function stage(cur, next, pick, catalogs) {
 export function pickerFor(text) {
   return /^\/(model|effort)(\s|$)/.exec(String(text).trim())?.[1] ?? null
 }
+
+/**
+ * The models the pickers know, by family: the agent's own from its session, the other families' as the
+ * bridge found them on its machine (session `catalogs`, lib/catalogs.js: null where that CLI isn't).
+ */
+export function catalogsOf(session) {
+  if (!session?.kind) return {}
+  return { ...(session.catalogs ?? {}), [session.kind]: session.models ?? [] }
+}
+
+/** What the next message hands the chat to, when a model of another family is staged: { kind, model,
+ * effort? }; null when it stays in the family. */
+export function handoffTo(cur, next) {
+  if (!next?.kind || next.kind === cur.kind || !next.model) return null
+  return { kind: next.kind, model: next.model, ...(next.effort ? { effort: next.effort } : {}) }
+}

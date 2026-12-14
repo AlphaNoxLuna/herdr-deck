@@ -168,4 +168,12 @@ export const ES = {
   'Edits and runs in the workspace, asks outside it': 'Edita y ejecuta en el espacio de trabajo, pregunta fuera de él',
   'Full access': 'Acceso total',
   'No sandbox, never asks': 'Sin sandbox, nunca pregunta',
+  'Couldn’t write the first message on {machine}.': 'No se pudo escribir el primer mensaje en {machine}.',
+  'Handed off to {to} · {model}': 'Traspasado a {to} · {model}',
+  'Handed off to {to}': 'Traspasado a {to}',
+  'Handing off to {agent}…': 'Traspasando a {agent}…',
+  'Switches to {agent} when you send.': 'Cambia a {agent} al enviar.',
+  'Looking for its models…': 'Buscando sus modelos…',
+  'Not installed on {machine}.': 'No está instalado en {machine}.',
+  'Couldn’t hand the chat to {agent}': 'No se pudo traspasar el chat a {agent}',
 }

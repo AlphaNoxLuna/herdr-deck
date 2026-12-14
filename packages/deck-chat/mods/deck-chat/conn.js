@@ -36,6 +36,8 @@ export class Connection {
     /** Why the last try to reach a bridge on another machine failed (ssh's words), or null. */
     this.problem = null
     this.sock = null
+    /** Forgotten for good: the pane closed, or handed the chat to another agent. */
+    this.gone = false
   }
 
   /** Whether the host terminal is still running; while its machine is out of reach, it may be. */
@@ -51,6 +53,7 @@ export class Connection {
       const began = Date.now()
       let tries = 0
       for (;;) {
+        if (this.gone) return
         const hand = await this.handshake()
         if (!hand) {
           if (!this.hostAlive() && Date.now() - began > 2000) return this.stop(cx, changed, this.chat.seq ? 'ended' : 'failed')
@@ -60,6 +63,7 @@ export class Connection {
         }
         this.state = this.chat.seq ? 'lost' : 'connecting'
         const how = await this.session(cx, hand, changed)
+        if (this.gone) return
         if (how === 'replaced') return this.stop(cx, changed, 'replaced')
         if (how === 'live') tries = 0
         if (!this.hostAlive()) return this.stop(cx, changed, 'ended')
@@ -153,8 +157,9 @@ export class Connection {
     return true
   }
 
-  /** The pane is gone for good: forget its chat, stop its tunnel. */
+  /** The pane is gone for good, or the chat went on with another agent: forget its chat, stop its tunnel. */
   forget() {
+    this.gone = true
     kept().delete(this.id)
     this.tunnel?.sweep()
     try {

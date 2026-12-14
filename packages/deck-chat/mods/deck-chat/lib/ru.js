@@ -168,4 +168,12 @@ export const RU = {
   'Edits and runs in the workspace, asks outside it': 'Правит и запускает в рабочей папке, за её пределами спрашивает',
   'Full access': 'Полный доступ',
   'No sandbox, never asks': 'Без песочницы, никогда не спрашивает',
+  'Couldn’t write the first message on {machine}.': 'Не удалось записать первое сообщение на {machine}.',
+  'Handed off to {to} · {model}': 'Передано {to} · {model}',
+  'Handed off to {to}': 'Передано {to}',
+  'Handing off to {agent}…': 'Передача {agent}…',
+  'Switches to {agent} when you send.': 'При отправке переключится на {agent}.',
+  'Looking for its models…': 'Ищем его модели…',
+  'Not installed on {machine}.': 'Не установлено на {machine}.',
+  'Couldn’t hand the chat to {agent}': 'Не удалось передать чат {agent}',
 }

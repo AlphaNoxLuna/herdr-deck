@@ -191,8 +191,9 @@ export class Subtasks {
     this.dying = this.retired
     this.retired = []
     if (!this.path.length) return null
-    // A Subtask from the session's history is opened from there.
-    const x = findSubtask([...(ctx.history?.items ?? []), ...conn.chat.items], this.path)
+    // A Subtask from the session's history, or from before a handoff, is opened from there.
+    const before = (ctx.past ?? []).flatMap((p) => [...(p.history?.items ?? []), ...p.items])
+    const x = findSubtask([...before, ...(ctx.history?.items ?? []), ...conn.chat.items], this.path)
     if (!x) {
       // The chat started over, or the Subtask is gone with it: back to the main conversation.
       this.path = []

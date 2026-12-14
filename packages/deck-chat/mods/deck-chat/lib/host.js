@@ -30,13 +30,17 @@ export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
   ]
 }
 
-/** resume: the id of a session the chat takes over, which the CLI then goes on writing. */
-export function bridgeArgs({ kind, hand, model, resume }) {
-  return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : [])]
+/** resume: the id of a session the chat takes over, which the CLI then goes on writing; first: the
+ * file of the message the agent starts with (lib/protocol.js `firstText`). */
+export function bridgeArgs({ kind, hand, model, resume, first }) {
+  return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...(first ? ['--first', first] : [])]
 }
 
 /** Where a chat's bridge writes its port and token (lib/protocol.js), private to this person. */
 export const handPath = (appHome, id) => `${appHome}/data/deck-chat/${id}.json`
+
+/** Where the message a chat starts with waits for its bridge: beside its handshake. */
+export const firstPath = (hand) => hand.replace(/\.json$/, '') + '.first.json'
 
 /** How long a launch may go on placing its chat pane (shared `deck.chat.pending`). */
 export const SETTLE_MS = 10_000

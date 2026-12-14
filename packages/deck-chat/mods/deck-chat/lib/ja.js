@@ -168,4 +168,12 @@ export const JA = {
   'Edits and runs in the workspace, asks outside it': 'ワークスペース内では編集と実行を行い、その外では確認します',
   'Full access': 'フルアクセス',
   'No sandbox, never asks': 'サンドボックスなし、確認しません',
+  'Couldn’t write the first message on {machine}.': '{machine} に最初のメッセージを書き込めませんでした。',
+  'Handed off to {to} · {model}': '{to} · {model} に引き継ぎ済み',
+  'Handed off to {to}': '{to} に引き継ぎ済み',
+  'Handing off to {agent}…': '{agent} に引き継いでいます…',
+  'Switches to {agent} when you send.': '送信すると {agent} に切り替わります。',
+  'Looking for its models…': 'モデルを探しています…',
+  'Not installed on {machine}.': '{machine} にはインストールされていません。',
+  'Couldn’t hand the chat to {agent}': 'チャットを {agent} に引き継げませんでした',
 }

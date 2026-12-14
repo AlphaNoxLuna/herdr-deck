@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { once } from 'node:events'
-import { mkdtempSync, copyFileSync, chmodSync, readFileSync, existsSync, statSync, realpathSync } from 'node:fs'
+import { mkdtempSync, copyFileSync, chmodSync, readFileSync, writeFileSync, existsSync, statSync, realpathSync } from 'node:fs'
+import { firstText } from '../mods/deck-chat/lib/protocol.js'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,15 +21,20 @@ const until = async (fn, what) => {
 }
 
 /** Starts the real bridge with a fake `claude` first on PATH (none: `claude` isn't there), in a fresh folder. */
-function start(t, { claude = true } = {}) {
+function start(t, { claude = true, first = null } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
   if (claude) {
     copyFileSync(FAKE, join(dir, 'claude'))
     chmodSync(join(dir, 'claude'), 0o755)
   }
   const hand = join(dir, 'hand', 'c1.json')
+  const more = []
+  if (first !== null) {
+    writeFileSync(join(dir, 'first.json'), first)
+    more.push('--first', join(dir, 'first.json'))
+  }
   const env = { ...process.env, HOME: dir, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
-  const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku'], { cwd: dir, env })
+  const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku', ...more], { cwd: dir, env })
   const b = { dir, hand, proc, stdout: '', exited: false }
   proc.stdout.setEncoding('utf8').on('data', (d) => { b.stdout += d })
   proc.stderr.setEncoding('utf8').on('data', (d) => { b.stdout += d })
@@ -159,4 +165,34 @@ test('while it runs, the bridge keeps a session file that tells Deck which sessi
   b.proc.kill('SIGHUP')
   await until(() => b.exited, 'the bridge to exit')
   assert.equal(existsSync(file), false)
+})
+
+// A chat handed over from another agent starts with the Handoff Packet: the bridge sends it as soon as
+// the agent starts, before any pane connects, and removes the file it came in.
+test('a bridge started with a first message sends it at once, and the pane hears that turn', async (t) => {
+  const b = start(t, { first: firstText({ text: 'Handoff 日本\nUser message:\nGo on' }) })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  await until(() => !existsSync(join(b.dir, 'first.json')), 'the first message file to go')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  await new Promise((r) => setTimeout(r, 300))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the first turn')
+  assert.deepEqual(p.lines.filter((e) => e.type === 'user').map((e) => e.text), ['Handoff 日本\nUser message:\nGo on'])
+  assert.match(b.stdout, /first message \(\d+ characters\)/)
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
+})
+
+test('a first message file that can’t be read starts the agent without one', async (t) => {
+  const b = start(t, { first: 'not json' })
+  await until(() => existsSync(b.hand) && !existsSync(join(b.dir, 'first.json')), 'the handshake, and the bad file gone')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'status'), 'the agent to be up')
+  await new Promise((r) => setTimeout(r, 200))
+  assert.equal(p.lines.some((e) => e.type === 'turn_start'), false)
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
 })

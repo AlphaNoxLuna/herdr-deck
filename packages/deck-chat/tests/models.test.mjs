@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stage, pickerFor } from '../mods/deck-chat/lib/models.js'
+import { stage, pickerFor, catalogsOf, handoffTo } from '../mods/deck-chat/lib/models.js'
 
 // Models as the pickers know them, by family: Claude's as its CLI lists them (2.1.346), trimmed.
 const ALL = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -59,4 +59,21 @@ test('/model and /effort typed as a message open their picker instead of going t
   assert.equal(pickerFor('/models'), null)
   assert.equal(pickerFor('/compact'), null)
   assert.equal(pickerFor('use /model to switch'), null)
+})
+
+// The agent's own family lists its models in the session; the bridge lists the other families' as it
+// finds them on its machine (lib/catalogs.js): null when that family's CLI isn't there.
+test('the pickers know the agent’s own models and the other families’ the bridge found', () => {
+  const own = CATALOGS.claude
+  assert.deepEqual(catalogsOf({ kind: 'claude', models: own, catalogs: { codex: CATALOGS.codex, antigravity: null, claude: [] } }), { claude: own, codex: CATALOGS.codex, antigravity: null })
+  assert.deepEqual(catalogsOf({ kind: 'codex' }), { codex: [] })
+  assert.deepEqual(catalogsOf({}), {})
+})
+
+test('a model of another family staged for the next message is a handoff to that family', () => {
+  assert.equal(handoffTo(NOW, {}), null)
+  assert.equal(handoffTo(NOW, { model: 'claude-opus-5-5', effort: 'low' }), null)
+  assert.deepEqual(handoffTo(NOW, { kind: 'codex', model: 'gpt-5.5', effort: 'high' }), { kind: 'codex', model: 'gpt-5.5', effort: 'high' })
+  assert.deepEqual(handoffTo(NOW, { kind: 'codex', model: 'gpt-5.5' }), { kind: 'codex', model: 'gpt-5.5' })
+  assert.equal(handoffTo(NOW, { kind: 'claude', model: 'claude-opus-5-5' }), null)
 })

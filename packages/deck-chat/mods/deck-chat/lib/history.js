@@ -11,6 +11,7 @@ import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from 
 import { codexEntries, codexItems } from './codextools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 import { agyHistoryItems } from './agytools.js'
+import { packetItems } from './packet.js'
 
 /** How many items a page shows at least, when the file has that many. */
 export const PAGE_ITEMS = 100
@@ -289,7 +290,8 @@ const FAMILIES = {
  * `line`, the file line it starts at. opts: { log }, the session's file.
  */
 export function historyItems(kind, entries, opts = {}) {
-  return FAMILIES[kind]?.items(entries, opts) ?? []
+  // A message that is a Handoff Packet the family's log doesn't take apart (Codex's paged rollout) is too.
+  return (FAMILIES[kind]?.items(entries, opts) ?? []).flatMap(packetItems)
 }
 
 /** History above the live chat: the chat has one todo list, the live one once it has its own. */
