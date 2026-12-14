@@ -503,3 +503,24 @@ test('the todo list follows the turn’s plan', async () => {
   feed(r, { method: 'turn/plan/updated', params: { threadId: T1, turnId: 'x', plan: [{ step: 'Cursor', status: 'completed' }, { step: 'Tests', status: 'inProgress' }, { step: 'Docs', status: 'pending' }] } })
   assert.deepEqual(r.events.at(-1), { type: 'todo', todos: [{ text: 'Cursor', state: 'done' }, { text: 'Tests', state: 'doing' }, { text: 'Docs', state: 'todo' }] })
 })
+
+test('Codex’s newer multi-agent tools start a Subtask by a task name (subAgentActivity); its thread’s steps go to its card', async () => {
+  // As Codex 0.177.4 sent them for a turn on gpt-6.3-astra (multi-agent v2): the prompt goes
+  // encrypted, so the card is named after the task.
+  const r = harness()
+  await boot(r)
+  const child = '01a2764d-afe2-7cd3-9194-e32c4142e14e'
+  const turnId = '01a2764d-98d8-7ea1-8b1c-419bcaecfcba'
+  const started = { type: 'subAgentActivity', id: 'call_LgNTh11YkZsruWKCOCEYQgIg', kind: 'started', agentThreadId: child, agentPath: '/root/count_ls_entries', model: 'gpt-5.6-luna', reasoningEffort: 'low' }
+  feed(r, { method: 'item/completed', params: { threadId: T1, turnId, item: started } })
+  feed(r, { method: 'turn/started', params: { threadId: child, turn: { id: 'ct1', status: 'inProgress' } } })
+  feed(r, { method: 'item/completed', params: { threadId: child, turnId: 'ct1', item: { type: 'commandExecution', id: 'exec-693a', command: "/bin/zsh -lc 'ls'", commandActions: [{ type: 'listFiles', command: 'ls', path: null }], status: 'completed', aggregatedOutput: 'a.txt\napp.txt\n', exitCode: 0 } } })
+  feed(r, { method: 'item/completed', params: { threadId: child, turnId: 'ct1', item: { type: 'agentMessage', id: 'msg_c', text: '8 entries.' } } })
+  feed(r, { method: 'turn/completed', params: { threadId: child, turn: { id: 'ct1', status: 'completed' } } })
+  feed(r, { method: 'item/completed', params: { threadId: T1, turnId, item: { type: 'subAgentActivity', id: 'subagent-completed-1', kind: 'completed', agentThreadId: child, agentPath: '/root/count_ls_entries' } } })
+  const card = fold(r.events).items.find((x) => x.t === 'subtask')
+  assert.deepEqual({ ...card, items: card.items.map((x) => [x.t, x.md ?? x.body?.cmd]) }, {
+    t: 'subtask', id: 'call_LgNTh11YkZsruWKCOCEYQgIg', status: 'ok', title: 'count ls entries', background: true, agent: child, result: '8 entries.',
+    items: [['tool', 'ls'], ['text', '8 entries.']],
+  })
+})

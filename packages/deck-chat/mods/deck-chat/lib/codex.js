@@ -9,7 +9,7 @@
 // (approvals, questions) become cards the person answers. A Subtask's subagent runs in a thread of its
 // own, whose notifications come on the same line; they go to its card.
 import {
-  codexCards, codexSubtask, codexAgentsDone, userText, reasoningText, codexQuestions, codexAnswers,
+  codexCards, codexSubtask, codexActivity, activityStatus, codexAgentsDone, userText, reasoningText, codexQuestions, codexAnswers,
   codexModels, codexMode, codexPolicy, codexTodos, shellCommand, SANDBOX_MODE,
 } from './codextools.js'
 
@@ -259,6 +259,7 @@ export function createCodex(opts, io) {
     if (item.type === 'reasoning') return
     if (item.type === 'fileChange') changes.set(item.id, item)
     if (item.type === 'collabAgentToolCall') return collab(item, under)
+    if (item.type === 'subAgentActivity') return activity(item, under)
     for (const c of codexCards(item)) io.emit({ type: 'tool', id: c.id, ...under, status: c.status, body: c.body })
   }
 
@@ -292,6 +293,7 @@ export function createCodex(opts, io) {
     if (item.type === 'contextCompaction') return io.emit({ type: 'boundary', kind: 'compact', ...under })
     if (item.type === 'plan') return item.text?.trim() && io.emit({ type: 'plan', id: item.id, ...under, md: item.text })
     if (item.type === 'collabAgentToolCall') return collab(item, under)
+    if (item.type === 'subAgentActivity') return activity(item, under)
     changes.delete(item.id)
     for (const c of codexCards(item)) io.emit({ type: 'tool', id: c.id, ...under, status: c.status, body: c.body })
   }
@@ -313,6 +315,24 @@ export function createCodex(opts, io) {
       const id = subtasks.get(d.thread)
       if (id) io.emit({ type: 'subtask', id, status: d.status, ...(d.result ? { result: d.result } : {}) })
     }
+  }
+
+  /** Codex's newer multi-agent tools say what a subagent does in subAgentActivity items: the first
+   * one starts its Subtask, the others say how it goes. */
+  function activity(item, under) {
+    const child = item.agentThreadId
+    const id = subtasks.get(child)
+    const status = activityStatus(item.kind)
+    if (id) {
+      const result = status === 'ok' ? said.get(child) : undefined
+      if (status) io.emit({ type: 'subtask', id, status, ...(result ? { result } : {}) })
+      return
+    }
+    if (item.kind !== 'started' || !child) return
+    io.emit({ type: 'subtask', id: item.id, ...under, ...codexActivity(item), status: 'running', background: true, agent: child })
+    subtasks.set(child, item.id)
+    for (const m of orphans.get(child) ?? []) notified(m)
+    orphans.delete(child)
   }
 
   function delta(p, under, text) {

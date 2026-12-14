@@ -180,6 +180,19 @@ export function codexSubtask(item) {
   return { title: title.length > 200 ? `${title.slice(0, 199)}…` : title }
 }
 
+/**
+ * A Subtask of Codex's newer multi-agent tools (v2, the models' default from GPT-6 on): they start a
+ * subagent by a task name and say so in `subAgentActivity` items, with no prompt to show (it goes
+ * encrypted), so the card is named after the task. "/root/count_ls_entries" → "count ls entries".
+ */
+export function codexActivity(item) {
+  const name = String(item?.agentPath ?? '').split('/').filter(Boolean).pop() ?? ''
+  return { title: name.replace(/_/g, ' ') }
+}
+
+/** The card's status after a subAgentActivity item: started or sent more, running; interrupted, failed; completed, done. */
+export const activityStatus = (kind) => ({ started: 'running', interacted: 'running', interrupted: 'err', completed: 'ok' })[kind] ?? null
+
 /** How Subtasks ended, from a collaboration item's agent states: [{ thread, status: 'ok' | 'err', result }]. */
 export function codexAgentsDone(item) {
   const out = []
@@ -341,6 +354,8 @@ export function fromRollout(r) {
       return { type: 'plan', id, text: String(r.text ?? '') }
     case 'ContextCompaction':
       return { type: 'contextCompaction', id }
+    case 'SubAgentActivity':
+      return { type: 'subAgentActivity', id, kind: r.kind, agentThreadId: r.agent_thread_id, agentPath: r.agent_path ?? '' }
     default:
       return null
   }
@@ -476,6 +491,16 @@ export function codexItems(entries) {
         for (const d of codexAgentsDone(x)) {
           const i = items.findIndex((y) => y.t === 'subtask' && y.id === subs.get(d.thread))
           if (i >= 0) items[i] = { ...items[i], status: d.status, result: d.result }
+        }
+      } else if (x.type === 'subAgentActivity') {
+        const thread = x.agentThreadId
+        const i = items.findIndex((y) => y.t === 'subtask' && y.id === subs.get(thread))
+        const status = activityStatus(x.kind)
+        if (i >= 0) {
+          if (status) items[i] = { ...items[i], status }
+        } else if (x.kind === 'started' && thread) {
+          items.push({ t: 'subtask', id: x.id, status: 'running', ...codexActivity(x), items: [], family: 'codex', agent: thread, line })
+          subs.set(thread, x.id)
         }
       } else {
         for (const c of codexCards(x)) items.push({ t: 'tool', id: c.id, status: c.status, body: c.body, line })

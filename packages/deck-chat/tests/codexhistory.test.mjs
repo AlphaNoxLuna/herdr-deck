@@ -204,3 +204,25 @@ test('patches and rollout items read as the app-server’s', () => {
     { id: 'm', name: 'M', efforts: ['low'], images: false, effort: null },
   ])
 })
+
+test('history: a Subtask of Codex’s newer multi-agent tools is named after its task and opens on its own rollout', () => {
+  const ev = (n, item) => JSON.stringify({ timestamp: `2026-12-14T20:45:${n}.000Z`, ordinal: n, type: 'event_msg', payload: { type: 'item_completed', thread_id: 'P', turn_id: 't', item } })
+  const parent = [
+    ev(10, { type: 'SubAgentActivity', model: 'gpt-5.6-luna', reasoning_effort: 'low', id: 'call_LgNT', kind: 'started', agent_thread_id: 'C1', agent_path: '/root/count_ls_entries' }),
+    ev(11, { type: 'CollabAgentToolCall', id: 'call_fxn', tool: 'wait', status: 'completed', sender_thread_id: 'P', receiver_thread_ids: [], receiver_agents: [], agents_states: {} }),
+    ev(12, { type: 'SubAgentActivity', model: null, reasoning_effort: null, id: 'subagent-completed-1', kind: 'completed', agent_thread_id: 'C1', agent_path: '/root/count_ls_entries' }),
+    ev(13, { type: 'AgentMessage', id: 'msg_p', content: [{ type: 'Text', text: '8 entries.' }], phase: 'final_answer' }),
+  ].join('\n') + '\n'
+  const items = historyItems('codex', historyEntries('codex', parent, 0))
+  assert.deepEqual(items.map((x) => [x.t, x.status ?? '', x.title ?? x.md, x.agent ?? '']), [['subtask', 'ok', 'count ls entries', 'C1'], ['text', '', '8 entries.', '']])
+  // Its own rollout: what it thought, ran and said (the task it was given went encrypted).
+  const child = [
+    ev(52, { type: 'Reasoning', id: 'rs_1', summary_text: ['**Checking availability of exec functions**'], raw_content: [] }),
+    ev(56, { type: 'CommandExecution', id: 'exec-693a', command: ['/bin/zsh', '-lc', 'ls'], cwd: 'file:///work', parsed_cmd: [{ type: 'list_files', cmd: 'ls', path: null }], status: 'completed', aggregated_output: 'a.txt\napp.txt\n', exit_code: 0 }),
+    ev(63, { type: 'AgentMessage', id: 'msg_c', content: [{ type: 'Text', text: '8 entries.' }], phase: 'final_answer' }),
+  ].join('\n') + '\n'
+  const h = home({ [file('C1')]: child })
+  assert.deepEqual(subtaskHistory('codex', read(h, 'C1')).map((x) => [x.t, x.text ?? x.md ?? x.body?.cmd]), [
+    ['thinking', '**Checking availability of exec functions**'], ['tool', 'ls'], ['text', '8 entries.'],
+  ])
+})

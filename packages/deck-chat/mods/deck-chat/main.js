@@ -22,7 +22,7 @@ export default class DeckChat extends View {
       // The overlay stays open until the chat pane is split, so the launch isn't cut short.
       cx.spawn(async (cx) => {
         if (p.resume) {
-          const r = await continueChat(cx, { kind: p.kind ?? 'claude', session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
+          const r = await continueChat(cx, { kind: p.kind ?? null, session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
           if (!r.ok && r.error) {
             notify({
               title: tr('Couldn’t continue the session'), body: r.error, level: 'error',
