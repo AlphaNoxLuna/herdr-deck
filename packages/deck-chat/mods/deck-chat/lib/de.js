@@ -29,4 +29,13 @@ export const DE = {
   'Couldn’t read the machine list.': 'Die Maschinenliste konnte nicht gelesen werden.',
   '{machine} isn’t in the machine list.': '{machine} ist nicht in der Maschinenliste.',
   'The SSH tunnel didn’t open.': 'Der SSH-Tunnel ließ sich nicht öffnen.',
+  Model: 'Modell',
+  'Reasoning effort': 'Denkaufwand',
+  'effort {level}': 'Aufwand {level}',
+  '{name} · effort': '{name} · Aufwand',
+  'Takes effect from your next message.': 'Gilt ab deiner nächsten Nachricht.',
+  Next: 'Nächste',
+  current: 'aktuell',
+  'More models': 'Weitere Modelle',
+  'No models listed yet.': 'Noch keine Modelle aufgelistet.',
 }

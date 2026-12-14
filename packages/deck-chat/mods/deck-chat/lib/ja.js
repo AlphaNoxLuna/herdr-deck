@@ -29,4 +29,13 @@ export const JA = {
   'Couldn’t read the machine list.': 'マシン一覧を読み取れませんでした。',
   '{machine} isn’t in the machine list.': '{machine} はマシン一覧にありません。',
   'The SSH tunnel didn’t open.': 'SSH トンネルを開けませんでした。',
+  Model: 'モデル',
+  'Reasoning effort': '推論の強さ',
+  'effort {level}': '推論 {level}',
+  '{name} · effort': '{name} · 推論の強さ',
+  'Takes effect from your next message.': '次のメッセージから有効になります。',
+  Next: '次回',
+  current: '現在',
+  'More models': 'その他のモデル',
+  'No models listed yet.': 'まだモデルが一覧にありません。',
 }

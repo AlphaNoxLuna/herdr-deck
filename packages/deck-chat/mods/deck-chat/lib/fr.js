@@ -29,4 +29,13 @@ export const FR = {
   'Couldn’t read the machine list.': 'Impossible de lire la liste des machines.',
   '{machine} isn’t in the machine list.': '{machine} n’est pas dans la liste des machines.',
   'The SSH tunnel didn’t open.': 'Le tunnel SSH ne s’est pas ouvert.',
+  Model: 'Modèle',
+  'Reasoning effort': 'Effort de raisonnement',
+  'effort {level}': 'effort {level}',
+  '{name} · effort': '{name} · effort',
+  'Takes effect from your next message.': 'S’applique à partir de votre prochain message.',
+  Next: 'Prochain',
+  current: 'actuel',
+  'More models': 'Autres modèles',
+  'No models listed yet.': 'Aucun modèle listé pour l’instant.',
 }

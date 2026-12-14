@@ -62,6 +62,7 @@ export class Messages {
           .on_link_click((url, cx) => { if (/^[a-z][a-z0-9+.-]*:/i.test(url)) cx.open_url(url) }))
     }
     if (x.t === 'status') return mono(t, x.text, 12, t.warn).px(4)
+    if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     return div()
   }
 

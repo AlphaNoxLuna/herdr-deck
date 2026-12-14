@@ -29,4 +29,13 @@ export const RU = {
   'Couldn’t read the machine list.': 'Не удалось прочитать список машин.',
   '{machine} isn’t in the machine list.': '{machine} нет в списке машин.',
   'The SSH tunnel didn’t open.': 'Не удалось открыть SSH-туннель.',
+  Model: 'Модель',
+  'Reasoning effort': 'Глубина рассуждений',
+  'effort {level}': 'глубина {level}',
+  '{name} · effort': '{name} · глубина рассуждений',
+  'Takes effect from your next message.': 'Применится со следующего сообщения.',
+  Next: 'Далее',
+  current: 'текущая',
+  'More models': 'Другие модели',
+  'No models listed yet.': 'Список моделей ещё не получен.',
 }
