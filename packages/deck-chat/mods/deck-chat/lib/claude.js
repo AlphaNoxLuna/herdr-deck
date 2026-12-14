@@ -12,6 +12,7 @@
 // and it answers through io: emit(event), write(object for the CLI's stdin), log(text), status(state, kind?).
 
 import { claudeCard, claudeDone, claudeTodos, nextTasks } from './claudetools.js'
+import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 import { PLAN_OPTIONS } from './protocol.js'
 
 export const CLAUDE_APP = 'claude-code'
@@ -113,6 +114,8 @@ export function createClaude(opts, io) {
     '--thinking-display', 'summarized',
     // Without it the CLI refuses to switch to bypassPermissions later; it bypasses nothing by itself.
     '--allow-dangerously-skip-permissions',
+    // A Subtask's own words and thinking, which the CLI otherwise keeps to its tool calls.
+    '--forward-subagent-text',
   ]
   if (opts.resume) args.push('--resume', opts.resume)
   else if (opts.sessionId) args.push('--session-id', opts.sessionId)
@@ -124,8 +127,12 @@ export function createClaude(opts, io) {
   const unechoed = []
   /** Content blocks being streamed, by `<message id>:<index>`, to their type. */
   const blocks = new Map()
-  /** Tool calls waiting for their result, by tool use id: { name, input }. */
+  /** Tool calls waiting for their result, by tool use id: { name, input, parent? }. */
   const calls = new Map()
+  /** Subtasks not yet finished, by the id of the call that started them: { parent, background, prompt,
+   * echoed }. prompt: what its subagent was told, shown from the call's input (a Subtask in the
+   * background never gets it forwarded); echoed: the forwarded copy came, and was left out. */
+  const subtasks = new Map()
   /** The task list TaskCreate and TaskUpdate keep: [{ id, text, state }]. */
   let tasks = []
   /** Control requests sent to the CLI and waiting for its answer, by request id. */
@@ -135,6 +142,8 @@ export function createClaude(opts, io) {
   /** The last message still waiting on a switch of model or effort, so messages keep their order. */
   let switching = null
   let sent = 0
+  /** Messages a subagent was told that came without an id of their own. */
+  let told = 0
   let asked = 0
   let stderr = ''
   /** The CLI's commands as `initialize` lists them, for the / menu. */
@@ -258,7 +267,7 @@ export function createClaude(opts, io) {
   }
 
   function streamed(m) {
-    // A subagent's work is its Subtask's, not the main conversation's.
+    // A subagent doesn't stream; its whole messages come as they are (said).
     if (m.parent_tool_use_id) return
     const e = m.event ?? {}
     const key = `${m.api_message_id}:${e.index}`
@@ -280,47 +289,115 @@ export function createClaude(opts, io) {
     }
   }
 
-  /** A tool call began (input still empty) or its whole input arrived: the card, list or plan it makes. */
-  function called(id, name, input) {
-    calls.set(id, { name, input })
+  /**
+   * A tool call began (input still empty) or its whole input arrived: the card, list or plan it makes.
+   * parent: the Subtask whose subagent made the call (null: the main conversation's).
+   */
+  function called(id, name, input, parent = null) {
+    calls.set(id, { name, input, parent })
+    const under = parent ? { parent } : {}
+    if (SUBTASK_TOOLS.has(name)) {
+      let s = subtasks.get(id)
+      if (!s) subtasks.set(id, (s = { parent, background: false, prompt: null, echoed: false }))
+      io.emit({ type: 'subtask', id, ...under, status: 'running', ...subtaskCard(input) })
+      if (!s.prompt && typeof input.prompt === 'string' && input.prompt.trim()) {
+        s.prompt = input.prompt
+        io.emit({ type: 'user', id: `${id}:prompt`, parent: id, text: input.prompt })
+      }
+      return
+    }
     if (name === 'TodoWrite') {
-      if (input.todos) io.emit({ type: 'todo', todos: claudeTodos(input) })
+      if (input.todos) io.emit({ type: 'todo', ...under, todos: claudeTodos(input) })
       return
     }
     if (name === 'ExitPlanMode') {
-      if (typeof input.plan === 'string' && input.plan.trim()) io.emit({ type: 'plan', id, md: input.plan })
+      if (typeof input.plan === 'string' && input.plan.trim()) io.emit({ type: 'plan', id, ...under, md: input.plan })
       return
     }
     const body = claudeCard(name, input)
-    if (body) io.emit({ type: 'tool', id, status: 'running', body })
+    if (body) io.emit({ type: 'tool', id, ...under, status: 'running', body })
   }
 
-  /** A whole assistant message: the complete input of each tool call it holds. Its text and thinking
-   * came streamed already. */
+  /** A whole assistant message: the complete input of each tool call it holds. The main
+   * conversation's text and thinking came streamed already; a subagent's come only here, whole. */
   function said(m) {
-    if (m.parent_tool_use_id) return
-    for (const c of m.message?.content ?? []) {
-      if (c.type === 'tool_use') called(c.id, c.name, c.input ?? {})
-    }
+    const parent = m.parent_tool_use_id ?? null
+    const content = m.message?.content ?? []
+    content.forEach((c, i) => {
+      if (c.type === 'tool_use') return called(c.id, c.name, c.input ?? {}, parent)
+      if (!parent) return
+      // Each line holds one block; the line's own id keeps blocks of one message apart.
+      const id = `${m.uuid ?? m.message?.id}:${i}`
+      if (c.type === 'text' && c.text?.trim()) {
+        io.emit({ type: 'text_start', id, parent })
+        io.emit({ type: 'text_delta', id, parent, text: c.text })
+        io.emit({ type: 'text_end', id, parent })
+      } else if (c.type === 'thinking' && c.thinking?.trim()) {
+        io.emit({ type: 'thinking_start', id, parent })
+        io.emit({ type: 'thinking_delta', id, parent, text: c.thinking })
+        io.emit({ type: 'thinking_end', id, parent })
+      }
+    })
   }
 
-  /** Tool results, which come back as a user message. */
+  /** Tool results, which come back as a user message; in a Subtask, also what its subagent was told. */
   function resulted(m) {
-    if (m.parent_tool_use_id) return
+    const parent = m.parent_tool_use_id ?? null
     const content = m.message?.content
+    if (parent) {
+      const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : ''
+      const s = subtasks.get(parent)
+      if (s && !s.echoed && text === s.prompt) s.echoed = true
+      else if (text.trim()) io.emit({ type: 'user', id: m.uuid ?? `${parent}:told-${++told}`, parent, text })
+    }
     if (!Array.isArray(content)) return
     for (const block of content) {
       if (block.type !== 'tool_result') continue
       const call = calls.get(block.tool_use_id)
       if (!call) continue
       calls.delete(block.tool_use_id)
-      const next = nextTasks(tasks, call.name, call.input, block, m.tool_use_result)
+      const under = call.parent ? { parent: call.parent } : {}
+      if (SUBTASK_TOOLS.has(call.name)) {
+        subtaskEnded(block.tool_use_id, subtaskDone(block, m.tool_use_result), m.tool_use_result?.agentId)
+        continue
+      }
+      // The task list is the main conversation's; a subagent keeps its own to itself.
+      const next = call.parent ? null : nextTasks(tasks, call.name, call.input, block, m.tool_use_result)
       if (next) {
         tasks = next
         io.emit({ type: 'todo', todos: tasks.map(({ text, state }) => ({ text, state })) })
       }
       const done = claudeDone(call.name, call.input, block, m.tool_use_result)
-      if (done) io.emit({ type: 'tool', id: block.tool_use_id, ...done })
+      if (done) io.emit({ type: 'tool', id: block.tool_use_id, ...under, ...done })
+    }
+  }
+
+  /** A Subtask's call returned: with how it ended, or (done null) having started it in the background. */
+  function subtaskEnded(id, done, agent) {
+    const s = subtasks.get(id)
+    const under = s?.parent ? { parent: s.parent } : {}
+    if (done) {
+      subtasks.delete(id)
+      io.emit({ type: 'subtask', id, ...under, ...done })
+    } else if (s && !s.background) {
+      s.background = true
+      io.emit({ type: 'subtask', id, ...under, background: true, ...(agent ? { agent } : {}) })
+    }
+  }
+
+  /** The CLI's word on a Subtask: its agent once started; the end of one that ran in the background. */
+  function tasked(m) {
+    const s = subtasks.get(m.tool_use_id)
+    if (!s || (m.subtype === 'task_started' && m.task_type !== 'local_agent')) return
+    const under = s.parent ? { parent: s.parent } : {}
+    if (m.subtype === 'task_started') {
+      if (m.is_backgrounded) s.background = true
+      io.emit({ type: 'subtask', id: m.tool_use_id, ...under, agent: m.task_id, ...(m.is_backgrounded ? { background: true } : {}) })
+    } else if (m.subtype === 'task_notification' && s.background) {
+      // A Subtask in the foreground ends with its call's result, which comes right after this.
+      subtasks.delete(m.tool_use_id)
+      const steps = m.usage?.tool_uses
+      io.emit({ type: 'subtask', id: m.tool_use_id, ...under, status: m.status === 'completed' ? 'ok' : 'err', result: m.summary ?? '', ...(typeof steps === 'number' ? { steps } : {}) })
     }
   }
 
@@ -392,6 +469,7 @@ export function createClaude(opts, io) {
         return tellSession({ sessionId: m.session_id, model: m.model, permissionMode: m.permissionMode })
       }
       if (m.type === 'system' && m.subtype === 'status' && m.permissionMode) return tellSession({ permissionMode: m.permissionMode })
+      if (m.type === 'system' && (m.subtype === 'task_started' || m.subtype === 'task_notification')) return tasked(m)
       if (m.type === 'user' && m.isReplay) return echoed(m)
       if (m.type === 'user') return resulted(m)
       if (m.type === 'assistant') return said(m)

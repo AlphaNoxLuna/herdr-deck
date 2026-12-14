@@ -1,7 +1,8 @@
 // The chat's message list: the items of lib/items.js drawn as in the prototype (the person's messages
 // as bubbles on the right, the agent's answers, thinking, tool calls, todo list and plan as cards.js
-// draws them), and below them what the agent is doing now. It follows new output to the bottom
-// unless the reader has scrolled up.
+// draws them, Subtasks as subtask.js does), and below them what the agent is doing now. It follows new
+// output to the bottom unless the reader has scrolled up. An open Subtask's conversation is a list
+// of its own.
 import { div, image, svg } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
 import { terminals, home } from 'herdr'
@@ -13,9 +14,12 @@ import { duration, tildify } from './lib/format.js'
 const COLUMN = 780
 
 export class Messages {
-  /** asks: draws the cards the agent waits on (asks.js). */
-  constructor({ asks } = {}) {
+  /** asks: draws the cards the agent waits on (asks.js); subtasks: draws Subtask cards (subtask.js);
+   * id: the scroll area's. */
+  constructor({ asks, subtasks, id = 'chat-scroll' } = {}) {
     this.asks = asks
+    this.subtasks = subtasks
+    this.id = id
     this.scroll = ScrollHandle.new()
     this.cards = new Cards()
     /** What the list showed last time, to tell when new output arrived. */
@@ -27,6 +31,7 @@ export class Messages {
 
   release() {
     this.cards.release()
+    this.scroll.release()
   }
 
   /** Whether the list was scrolled to its end at the last layout (true before the first). */
@@ -38,17 +43,20 @@ export class Messages {
   }
 
   /**
-   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now }.
+   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, session, items? }; items:
+   * a Subtask's conversation to show instead of the chat's, with nothing below it.
    */
-  render(t, conn, { cwd, on, now }, cx) {
+  render(t, conn, ctx, cx) {
+    const { cwd, now } = ctx
     const chat = conn.chat
+    const items = ctx.items ?? chat.items
     this.cards.begin()
     // Tool calls sit close together, as in the prototype; everything else has room around it.
-    const rows = chat.items.map((x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, { cwd, on }, cx)))
+    const rows = items.map((x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, ctx, cx)))
     this.cards.end()
-    const below = this.below(t, conn, now)
+    const below = ctx.items ? null : this.below(t, conn, now)
     // Any event, or a code block's editor taking the place of its plain text, is new output.
-    const shown = `${chat.seq}:${chat.items.length}:${conn.state}:${this.cards.made}`
+    const shown = `${chat.seq}:${items.length}:${conn.state}:${this.cards.made}`
     // The input box growing (a queue, pictures, more lines) shrinks the list: one that was at its end stays there.
     const view = this.scroll.viewport_size().height
     const shrunk = this.wasEnd && view < this.view - 1
@@ -60,12 +68,12 @@ export class Messages {
     this.view = view
     this.wasEnd = end || shrunk
     const column = v_flex().w_full().max_w(COLUMN).mx_auto()
-      .when(!chat.items.length, (el) => el.child(this.empty(t, conn, cwd)))
+      .when(!items.length && !ctx.items, (el) => el.child(this.empty(t, conn, cwd)))
       .children(rows)
       .when(Boolean(below), (el) => el.child(below))
     // The last child is an end mark that is also the bottom padding: scrolling to it shows the newest
     // output and leaves the list exactly at its end, so the next output follows too.
-    return v_flex().id('chat-scroll').flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
+    return v_flex().id(this.id).flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
       .px(20).pt(18)
       .child(column)
       .child(div().h(8).w_full().flex_none())
@@ -96,6 +104,7 @@ export class Messages {
     }
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
+    if (x.t === 'subtask' && this.subtasks) return this.subtasks.card(t, x, this.cards, ctx, cx)
     return div()
   }
 

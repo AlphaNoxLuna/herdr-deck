@@ -48,6 +48,8 @@ test('a new chat starts claude -p in stream-json both ways, with partial message
     '--thinking-display', 'summarized',
     // Lets the person pick bypassPermissions later; it changes nothing until they do.
     '--allow-dangerously-skip-permissions',
+    // A Subtask's own words and thinking come too, not only its tool calls.
+    '--forward-subagent-text',
     '--session-id', 'S1', '--model', 'haiku',
   ])
 })
@@ -540,11 +542,100 @@ test('a plan to approve is a plan card', () => {
   assert.deepEqual(r.events, [{ type: 'plan', id: 'p1', md: '# Plan\n\nWrite hi.' }])
 })
 
-test('what a subagent does stays out of the main conversation', () => {
+// A real session with Subtasks (`claude -p` 2.1.346, haiku, the bridge's flags): a Subtask runs `ls`
+// in the foreground and reports, then a second turn starts one in the background, ends while it
+// runs, and the CLI starts a turn of its own once it reports. Trimmed, paths made neutral.
+const SUBTASKS = readFileSync(new URL('./fixtures/claude-subtask-turn.ndjson', import.meta.url), 'utf8').trim().split('\n')
+const FG = 'toolu_014AuMzrNX3poZNGNUgxyTwg'
+const BG = 'toolu_01HnQWQZg7LRd26CgXBu8ivg'
+const replayed = (lines = SUBTASKS) => {
   const r = harness()
-  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'ls' } }] }, parent_tool_use_id: 'toolu_agent' }))
-  r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: 'a' }] }, parent_tool_use_id: 'toolu_agent', tool_use_result: { stdout: 'a', stderr: '' } }))
-  assert.deepEqual(r.events, [])
+  for (const line of lines) r.adapter.line(line)
+  return r
+}
+const cardOf = (r, id) => r.events.filter((e) => e.type === 'subtask' && e.id === id)
+
+test('a Subtask is a card from its call’s first byte: its title, its agent, then its report and steps', () => {
+  const r = replayed()
+  assert.deepEqual(cardOf(r, FG), [
+    { type: 'subtask', id: FG, status: 'running', title: '' },
+    { type: 'subtask', id: FG, status: 'running', title: 'Run ls and report filenames' },
+    { type: 'subtask', id: FG, agent: 'afbcab4d48e2f5f64' },
+    { type: 'subtask', id: FG, status: 'ok', result: 'The `ls` command in `/work` listed two files: `a.txt` and `b.txt`.', steps: 1, agent: 'afbcab4d48e2f5f64' },
+  ])
+  // It is no tool card.
+  assert.ok(!r.events.some((e) => e.type === 'tool' && (e.id === FG || e.id === BG)))
+})
+
+test('a Subtask’s own conversation comes with its id as parent: what it was told, its tool calls, thinking and report', () => {
+  const r = replayed()
+  const mine = r.events.filter((e) => e.parent === FG)
+  assert.deepEqual(mine.map((e) => (e.type === 'tool' ? `tool:${e.status}` : e.type)), [
+    'user', 'tool:running', 'tool:ok', 'thinking_start', 'thinking_delta', 'thinking_end', 'text_start', 'text_delta', 'text_end',
+  ])
+  // What it was told comes from the call, once: the CLI's forwarded copy of it is left out.
+  assert.equal(mine[0].id, `${FG}:prompt`)
+  assert.ok(mine[0].text.startsWith('Run the Bash command `ls` once in the current working directory (/work).'))
+  assert.deepEqual(mine[2], { type: 'tool', id: 'toolu_01T87WUE3ZyAuwWmLSs3x4fj', parent: FG, status: 'ok', body: { kind: 'command', cmd: 'ls', output: 'a.txt\nb.txt', exit: 0 } })
+  assert.ok(mine[4].text.startsWith('The tool result lists two files'))
+  assert.equal(mine[7].text, 'The `ls` command in `/work` listed two files: `a.txt` and `b.txt`.')
+  // Every block has an id of its own, the same from start to end.
+  assert.equal(mine[3].id, mine[5].id)
+  assert.notEqual(mine[3].id, mine[6].id)
+})
+
+test('nothing a subagent does reaches the main conversation', () => {
+  const r = replayed()
+  const main = r.events.filter((e) => !e.parent && ['user', 'tool', 'text_start', 'thinking_start', 'todo', 'plan'].includes(e.type))
+  assert.deepEqual(main.map((e) => (e.type === 'user' ? `user:${e.text.slice(0, 20)}` : e.type)), [
+    'user:Use the Agent tool (', 'thinking_start', 'text_start',
+    'user:Now use the Agent to', 'text_start',
+    'text_start',
+  ])
+})
+
+test('a Subtask in the background runs on after its turn and finishes when it reports', () => {
+  const r = replayed()
+  const card = cardOf(r, BG)
+  assert.deepEqual(card.slice(0, 3), [
+    { type: 'subtask', id: BG, status: 'running', title: '' },
+    { type: 'subtask', id: BG, status: 'running', title: 'Run ls -1 and report filenames', background: true },
+    { type: 'subtask', id: BG, agent: 'a42167103ec2f768b', background: true },
+  ])
+  // Its call returned at once; it ends with its notification, after the turn that started it.
+  const end = r.events.findIndex((e) => e.type === 'subtask' && e.id === BG && e.status === 'ok')
+  const turnEnds = r.events.map((e, i) => (e.type === 'turn_end' ? i : -1)).filter((i) => i >= 0)
+  assert.ok(end > turnEnds[1], `${end} after ${turnEnds}`)
+  assert.deepEqual(r.events[end], { type: 'subtask', id: BG, status: 'ok', result: 'The directory listing contains two files: `a.txt` and `b.txt`. I ran `ls -1` once in `/work` and ran no other commands.', steps: 1 })
+  assert.equal(r.events.filter((e) => e.parent === BG && e.type === 'tool' && e.status === 'ok').length, 1)
+  // The CLI forwards no prompt for it: the call's own input tells it.
+  assert.ok(r.events.find((e) => e.parent === BG && e.type === 'user').text.startsWith('Run the Bash command `ls -1` once'))
+})
+
+test('a Subtask whose call failed ends as an error', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'g1', name: 'Agent', input: { description: 'Look', subagent_type: 'nope' } }] }, parent_tool_use_id: null }))
+  r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'g1', content: '<tool_use_error>Agent type nope not found</tool_use_error>', is_error: true }] }, parent_tool_use_id: null, tool_use_result: 'Error: Agent type nope not found' }))
+  assert.deepEqual(r.events.at(-1), { type: 'subtask', id: 'g1', status: 'err', result: 'Agent type nope not found' })
+})
+
+test('a Subtask a Subtask starts is a card in its parent’s conversation', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'g1', name: 'Agent', input: { description: 'Outer' } }] }, parent_tool_use_id: null }))
+  r.adapter.line(JSON.stringify({ type: 'assistant', uuid: 'a2', message: { id: 'm2', content: [{ type: 'tool_use', id: 'g2', name: 'Agent', input: { description: 'Inner' } }] }, parent_tool_use_id: 'g1' }))
+  r.adapter.line(JSON.stringify({ type: 'assistant', uuid: 'a3', message: { id: 'm3', content: [{ type: 'tool_use', id: 'b3', name: 'Bash', input: { command: 'ls' } }] }, parent_tool_use_id: 'g2' }))
+  assert.deepEqual(r.events.slice(1), [
+    { type: 'subtask', id: 'g2', parent: 'g1', status: 'running', title: 'Inner' },
+    { type: 'tool', id: 'b3', parent: 'g2', status: 'running', body: { kind: 'command', cmd: 'ls', output: '' } },
+  ])
+})
+
+test('a subagent’s todo list is its own, and its task tools don’t touch the main list', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', uuid: 'a1', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tw1', name: 'TodoWrite', input: { todos: [{ content: 'A', status: 'pending' }] } }] }, parent_tool_use_id: 'g1' }))
+  r.adapter.line(JSON.stringify({ type: 'assistant', uuid: 'a2', message: { id: 'm2', content: [{ type: 'tool_use', id: 'tc1', name: 'TaskCreate', input: { subject: 'B' } }] }, parent_tool_use_id: 'g1' }))
+  r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tc1', content: 'Task #1 created successfully: B' }] }, parent_tool_use_id: 'g1', tool_use_result: { task: { id: '1', subject: 'B' } } }))
+  assert.deepEqual(r.events, [{ type: 'todo', parent: 'g1', todos: [{ text: 'A', state: 'todo' }] }])
 })
 
 /** Lets the adapter's promises run, then answers its newest control request of `subtype` the way the CLI does. */

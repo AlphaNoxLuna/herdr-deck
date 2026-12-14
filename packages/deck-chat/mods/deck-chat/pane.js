@@ -9,6 +9,7 @@ import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
 import { Asks } from './asks.js'
+import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
 import { newChatPane, settling } from './lib/host.js'
@@ -29,7 +30,8 @@ export class ChatPane {
     this.p = p
     this.conn = new Connection(p)
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
-    this.messages = new Messages({ asks: this.asks })
+    this.subtasks = new Subtasks({ onBack: () => this.composer.focus() })
+    this.messages = new Messages({ asks: this.asks, subtasks: this.subtasks })
     this.models = new ModelPicker({ onClose: () => this.composer.focus() })
     this.queue = queues().get(p.id) ?? emptyQueue()
     this.queued = 0
@@ -175,23 +177,33 @@ export class ChatPane {
     const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
     const tools = [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)]
     this.asks.sync(chat.items)
+    const ctx = { cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now() }
+    // An open Subtask takes the place of the main conversation and the input box.
+    const subtask = this.subtasks.view(t, this.conn, ctx, cx)
     return v_flex().id('chat-root').size_full().bg(t.background)
       .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
       .on_key_down((e, cx) => this.key(e, working, cx))
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready, working, agent, queue: this.queue, tools }, cx))
+      .children(subtask ?? [
+        this.messages.render(t, this.conn, ctx, cx),
+        this.composer.render(t, { ready, working, agent, queue: this.queue, tools }, cx),
+      ])
   }
 
   /**
-   * Esc stops the turn (the input box's menu, when open, takes Esc first). Number keys answer the card
-   * the agent waits on, but only while the input box is empty.
+   * Esc stops the turn (the input box's menu, when open, takes Esc first); in a Subtask's conversation
+   * it goes back instead. Number keys answer the card the agent waits on, but only while the input box
+   * is empty and shown.
    */
   key(e, working, cx) {
+    if (e.key === 'escape' && this.subtasks.path.length) {
+      cx.stop_propagation()
+      return this.subtasks.back(cx)
+    }
     if (e.key === 'escape' && working) {
       cx.stop_propagation()
       return this.stop(cx)
     }
-    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.composer.field.value() !== '') return
+    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.subtasks.path.length || this.composer.field.value() !== '') return
     if (this.asks.key(this.conn.chat.items, Number(e.keystroke), cx)) cx.stop_propagation()
   }
 
@@ -205,6 +217,7 @@ export class ChatPane {
     const gone = this.pane ? !panes().some((x) => x.pane === this.pane) : chatPanes() < before
     if (!gone) return this.conn.tunnel?.close()
     this.messages.release()
+    this.subtasks.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)

@@ -14,7 +14,9 @@
 //   { t: 'divider', kind: 'clear' }           the context was cleared here; a new session follows
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
-// The rest of the model (subtask) comes with the parts of the chat that make them.
+//   { t: 'subtask', status, title, items, background?, agent?, result?, steps? }
+//                                             work handed to a subagent (lib/subtasks.js): items are
+//                                             its own conversation, made of these same items
 import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
@@ -51,14 +53,35 @@ function upsert(items, item) {
   return next === items ? [...items, item] : next
 }
 
+/**
+ * The items with Subtask `id` replaced by `fn(it)`, wherever it sits: a Subtask's items may hold
+ * Subtasks of their own. Unchanged when there is none.
+ */
+function inSubtask(items, id, fn) {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const x = items[i]
+    if (x.t !== 'subtask') continue
+    const y = x.id === id ? fn(x) : { ...x, items: inSubtask(x.items, id, fn) }
+    if (x.id !== id && y.items === x.items) continue
+    const next = items.slice()
+    next[i] = y
+    return next
+  }
+  return items
+}
+
 /** Whole seconds from `since` to `at` (both the bridge's clock), at least one; 0 when either is unknown. */
 const secs = (since, at) => (typeof since === 'number' && typeof at === 'number' ? Math.max(1, Math.round((at - since) / 1000)) : 0)
 
-/** Its turn is over, however it ended: text stops streaming, thinking stops, a tool still running failed. */
-function settle(items, at) {
+/**
+ * Its turn is over, however it ended: text stops streaming, thinking stops, a tool or Subtask still
+ * running failed. A Subtask in the background runs on past its turn, until the agent ends (`all`).
+ */
+function settle(items, at, all = false) {
   const busy = (x) => x.streaming || x.live || x.status === 'running'
   if (!items.some(busy)) return items
   return items.map((x) => {
+    if (x.t === 'subtask') return x.status !== 'running' || (x.background && !all) ? x : { ...x, status: 'err', items: settle(x.items, at, true) }
     if (x.streaming) return { ...x, streaming: false }
     if (x.live) return { ...x, live: false, secs: secs(x.since, at) }
     if (x.status === 'running') return { ...x, status: 'err' }
@@ -71,6 +94,12 @@ export function reduce(chat, e) {
   if (typeof e.seq === 'number') {
     if (e.seq <= chat.seq) return chat
     chat = { ...chat, seq: e.seq }
+  }
+  if (e.parent) {
+    // A Subtask's own conversation folds into its card, as a chat of its own. Its events come whole,
+    // not as they were made, so their times say nothing of how long anything took.
+    const { parent, seq: _s, at: _a, ...inner } = e
+    return { ...chat, items: inSubtask(chat.items, parent, (x) => ({ ...x, items: reduce({ ...emptyChat(), items: x.items }, inner).items })) }
   }
   switch (e.type) {
     case 'session': {
@@ -107,6 +136,12 @@ export function reduce(chat, e) {
       return { ...chat, items: upsert(chat.items, { t: 'plan', id: e.id, md: e.md }) }
     case 'boundary':
       return { ...chat, items: [...chat.items, { t: 'divider', id: `boundary-${e.seq}`, kind: e.kind }] }
+    case 'subtask': {
+      // Later events say what changed; the card keeps the rest, and its conversation.
+      const { type: _t, seq: _s, at: _a, ...fields } = e
+      const old = chat.items.find((x) => x.t === 'subtask' && x.id === e.id)
+      return { ...chat, items: upsert(chat.items, { t: 'subtask', items: [], ...old, ...fields }) }
+    }
     case 'turn_end': {
       const items = settle(chat.items, e.at)
       if (e.interrupted) return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
@@ -122,7 +157,7 @@ export function reduce(chat, e) {
     case 'answered':
       return { ...chat, items: foldAsk(chat.items, e) }
     case 'exit':
-      return { ...chat, turn: null, items: settle(chat.items, e.at), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '', ...(e.missing ? { missing: e.missing } : {}) } }
+      return { ...chat, turn: null, items: settle(chat.items, e.at, true), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '', ...(e.missing ? { missing: e.missing } : {}) } }
     default:
       return chat
   }
