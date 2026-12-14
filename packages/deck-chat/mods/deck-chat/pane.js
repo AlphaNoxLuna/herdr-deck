@@ -260,6 +260,9 @@ export class ChatPane {
       throw new Error(tr('The chat bridge didn’t start.'))
     }
     this.swap(old, conn, started.props, { agent: this.handing.agent, model: this.handing.model })
+    // A tab named after the agent, as the palette's chats are, takes the new one's name.
+    const named = space.tabs.find((x) => x.id === tab)?.name
+    if (named && named === NAMES[kind]) run('tab.rename', { id: tab, name: NAMES[to.kind] ?? to.kind })
     // The new terminal joined the tab, and the old one left it: the chat goes back over the new one.
     await cx.sleep(300)
     if (this.pane && !panes().find((x) => x.pane === this.pane)?.zoomed) run('pane.zoom', { pane: this.pane })
