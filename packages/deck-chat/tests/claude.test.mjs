@@ -638,6 +638,12 @@ test('a subagent’s todo list is its own, and its task tools don’t touch the 
   assert.deepEqual(r.events, [{ type: 'todo', parent: 'g1', todos: [{ text: 'A', state: 'todo' }] }])
 })
 
+test('a compaction of the context is a boundary the chat marks', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'system', subtype: 'compact_boundary', session_id: 'S1', compact_metadata: { trigger: 'manual', pre_tokens: 9000 } }))
+  assert.deepEqual(r.events, [{ type: 'boundary', kind: 'compact' }])
+})
+
 /** Lets the adapter's promises run, then answers its newest control request of `subtype` the way the CLI does. */
 const settle = () => new Promise((r) => setImmediate(r))
 async function reply(r, subtype, response) {

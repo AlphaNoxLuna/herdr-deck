@@ -46,7 +46,7 @@
 //   turn_start  {}
 //   user        { id, text, images? }            the person's message as the agent got it; images:
 //                                                [{ mediaType, ref }], the pictures without their bytes
-//   boundary    { kind: 'clear' }                the context was cleared; a new session follows
+//   boundary    { kind: 'clear' | 'compact' }    the context was cleared (a new session follows) or compacted
 //   meta        { model, effort }                the model and effort a turn runs on, once switched to
 //   text_start  { id }                           an answer block begins…
 //   text_delta  { id, text }                     …grows…
@@ -106,7 +106,7 @@
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
  *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string }[] }
- *   | { type: 'boundary', kind: 'clear' }
+ *   | { type: 'boundary', kind: 'clear' | 'compact' }
  *   | { type: 'meta', model: string, effort: string | null }
  *   | { type: 'text_start', id: string }
  *   | { type: 'text_delta', id: string, text: string }

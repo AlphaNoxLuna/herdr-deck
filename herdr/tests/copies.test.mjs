@@ -15,6 +15,7 @@ const COPIES = {
   'lib/format.js': ['deck-git', 'deck-chat'],
   'lib/gitparse.js': ['deck-git'],
   'lib/i18n.js': ['deck-git', 'deck-browser', 'deck-chat'],
+  'lib/sessionlog.js': ['deck-chat'],
   'lib/theme.js': ['deck-git', 'deck-browser', 'deck-chat'],
 }
 

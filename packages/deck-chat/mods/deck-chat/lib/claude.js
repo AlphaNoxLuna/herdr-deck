@@ -11,7 +11,7 @@
 //   exit(code, sig)  the CLI ended
 // and it answers through io: emit(event), write(object for the CLI's stdin), log(text), status(state, kind?).
 
-import { claudeCard, claudeDone, claudeTodos, nextTasks } from './claudetools.js'
+import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 import { PLAN_OPTIONS } from './protocol.js'
 
@@ -29,15 +29,7 @@ const STDERR_KEEP = 2000
 function cardFor(id, r) {
   const input = r.input ?? {}
   const toolUseId = r.tool_use_id
-  if (r.tool_name === 'AskUserQuestion') {
-    const questions = (input.questions ?? []).map((q) => ({
-      text: q.question,
-      ...(q.header ? { header: q.header } : {}),
-      options: (q.options ?? []).map((o) => (o.description ? { label: o.label, about: o.description } : { label: o.label })),
-      ...(q.multiSelect ? { multi: true } : {}),
-    }))
-    return { type: 'question', id, questions, toolUseId }
-  }
+  if (r.tool_name === 'AskUserQuestion') return { type: 'question', id, questions: claudeQuestions(input), toolUseId }
   if (r.tool_name === 'ExitPlanMode') return { type: 'question', id, kind: 'plan', plan: input.plan ?? '', toolUseId }
   const rules = alwaysRules(r)
   const detail = input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.pattern ?? input.query ?? r.description ?? JSON.stringify(input)
@@ -469,6 +461,7 @@ export function createClaude(opts, io) {
         return tellSession({ sessionId: m.session_id, model: m.model, permissionMode: m.permissionMode })
       }
       if (m.type === 'system' && m.subtype === 'status' && m.permissionMode) return tellSession({ permissionMode: m.permissionMode })
+      if (m.type === 'system' && m.subtype === 'compact_boundary') return io.emit({ type: 'boundary', kind: 'compact' })
       if (m.type === 'system' && (m.subtype === 'task_started' || m.subtype === 'task_notification')) return tasked(m)
       if (m.type === 'user' && m.isReplay) return echoed(m)
       if (m.type === 'user') return resulted(m)

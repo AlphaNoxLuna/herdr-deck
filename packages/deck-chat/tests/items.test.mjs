@@ -294,3 +294,8 @@ test('a real session with Subtasks folds into cards that hold what their subagen
   assert.equal(bg.background, true)
   assert.ok(bg.result.startsWith('The directory listing contains two files'))
 })
+
+test('a context boundary is a divider, in history and live alike', () => {
+  const chat = fold(n([{ type: 'user', id: 'you-1', text: 'a' }, { type: 'boundary', kind: 'compact' }]))
+  assert.deepEqual(chat.items.at(-1), { t: 'divider', id: 'boundary-2', kind: 'compact' })
+})

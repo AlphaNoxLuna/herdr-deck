@@ -1,10 +1,12 @@
 // The chat pane: split beside its agent's host terminal and zoomed over it. It finds its own pane
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
-// and when the person closes it, ends the agent by killing the host terminal.
+// and when the person closes it, ends the agent by killing the host terminal. A chat that took a
+// session over also shows what the session said before (history.js).
 import { v_flex } from 'gpui-base'
 import { checking, panes, run, shared, setShared, nextCommand, window, terminals, exec, appHome } from 'herdr'
 import { palette, tr } from './ui.js'
 import { Connection } from './conn.js'
+import { History } from './history.js'
 import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
@@ -25,10 +27,12 @@ const queues = () => (globalThis[QUEUES] ??= new Map())
 const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 
 export class ChatPane {
-  /** p: { id, kind, hand, terminal, cwd, on? }, as the launch split it (on: the agent's machine). */
+  /** p: { id, kind, hand, terminal, cwd, on?, resume?, until? }, as the launch split it (on: the agent's
+   * machine; resume: the session it took over; until: how many lines its file had then). */
   constructor(cx, p) {
     this.p = p
     this.conn = new Connection(p)
+    this.history = p.resume ? new History(p) : null
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
     this.subtasks = new Subtasks({ onBack: () => this.composer.focus() })
     this.messages = new Messages({ asks: this.asks, subtasks: this.subtasks })
@@ -51,6 +55,7 @@ export class ChatPane {
     this.dirty = false
     if (checking()) return
     this.findPane(cx)
+    if (this.history && !this.history.pages().length) cx.timer.after(0, (cx) => this.history.load(cx))
     this.conn.start(cx, (cx) => {
       this.drain()
       // A window nobody can see is drawn once it shows again (the clock below), not on every event.
@@ -177,7 +182,7 @@ export class ChatPane {
     const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
     const tools = [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)]
     this.asks.sync(chat.items)
-    const ctx = { cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now() }
+    const ctx = { cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history }
     // An open Subtask takes the place of the main conversation and the input box.
     const subtask = this.subtasks.view(t, this.conn, ctx, cx)
     return v_flex().id('chat-root').size_full().bg(t.background)
@@ -226,6 +231,7 @@ export class ChatPane {
     if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
+    this.history?.forget()
     queues().delete(this.p.id)
     // The pictures this chat sent or meant to send, kept for its thumbnails.
     exec('rm', ['-rf', `${appHome()}/data/deck-chat/images/${this.p.id}`]).catch(() => {})

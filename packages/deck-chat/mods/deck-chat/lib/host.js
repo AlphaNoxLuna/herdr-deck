@@ -30,8 +30,9 @@ export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
   ]
 }
 
-export function bridgeArgs({ kind, hand, model }) {
-  return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : [])]
+/** resume: the id of a session the chat takes over, which the CLI then goes on writing. */
+export function bridgeArgs({ kind, hand, model, resume }) {
+  return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : [])]
 }
 
 /** Where a chat's bridge writes its port and token (lib/protocol.js), private to this person. */

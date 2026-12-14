@@ -11,12 +11,15 @@
 //   { t: 'plan', md }                         a plan the agent asks to carry out
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
 //   { t: 'status', interrupted: true }        the person stopped the turn here
-//   { t: 'divider', kind: 'clear' }           the context was cleared here; a new session follows
+//   { t: 'divider', kind, from?, model? }     a line across: 'clear' (a new session follows) or
+//                                             'compact' (a Context Boundary), or 'handoff' (from:
+//                                             the program it came from; history only for now)
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
 //   { t: 'subtask', status, title, items, background?, agent?, result?, steps? }
 //                                             work handed to a subagent (lib/subtasks.js): items are
 //                                             its own conversation, made of these same items
+// History (lib/history.js) makes the same items from the session file.
 import { foldAsk } from './asks.js'
 
 /** A chat before any event. */

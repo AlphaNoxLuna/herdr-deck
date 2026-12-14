@@ -36,6 +36,10 @@ test('the bridge is told its family, where to write the handshake and, if picked
   assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', model: 'haiku' }), ['--kind', 'claude', '--hand', '/h.json', '--model', 'haiku'])
 })
 
+test('a chat that takes a session over tells the bridge to resume it', () => {
+  assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', resume: 's-1' }), ['--kind', 'claude', '--hand', '/h.json', '--resume', 's-1'])
+})
+
 test('each chat’s handshake lives in the app’s data folder under its id', () => {
   assert.equal(handPath('/Users/a/.config/herdr-app', 'c-1'), '/Users/a/.config/herdr-app/data/deck-chat/c-1.json')
 })
