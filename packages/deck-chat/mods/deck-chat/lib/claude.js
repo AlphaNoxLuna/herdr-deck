@@ -125,6 +125,8 @@ export function createClaude(opts, io) {
   const waiting = new Map()
   /** The CLI's requests waiting for the person, by request id: { r: the request, card: its event }. */
   const pending = new Map()
+  /** The last message still waiting on a switch of model or effort, so messages keep their order. */
+  let switching = null
   let sent = 0
   let asked = 0
   let stderr = ''
@@ -190,6 +192,43 @@ export function createClaude(opts, io) {
     else io.status('working')
   }
 
+  /** The models the CLI offers, for the model picker. */
+  async function listModels() {
+    try {
+      tellSession({ models: claudeModels((await control({ subtype: 'list_models' }))?.models) })
+    } catch (err) {
+      io.log(`couldn't list models: ${err.message}`)
+    }
+  }
+
+  /** The model and effort in use now, as the CLI applied them (it may lower an effort a model doesn't take). */
+  async function readSettings() {
+    try {
+      const applied = (await control({ subtype: 'get_settings' }))?.applied ?? {}
+      tellSession({ model: applied.model, effort: applied.effort })
+    } catch (err) {
+      io.log(`couldn't read settings: ${err.message}`)
+    }
+  }
+
+  /** Switches to the model and effort the person staged for this message; what the CLI refuses goes to the log. */
+  async function apply({ model, effort }) {
+    try {
+      if (model) await control({ subtype: 'set_model', model })
+      if (effort) await control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } })
+      io.log(`switched to ${[model, effort].filter(Boolean).join(' · ')}`)
+    } catch (err) {
+      io.log(`couldn't switch to ${[model, effort].filter(Boolean).join(' · ')}: ${err.message}`)
+    }
+    await readSettings()
+  }
+
+  /** Hands a message to the CLI, under a line saying which model and effort answer it. */
+  function deliver(text) {
+    if (session.model) io.emit({ type: 'meta', model: session.model, effort: session.effort ?? null })
+    io.write({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' })
+  }
+
   function streamed(m) {
     const e = m.event ?? {}
     const key = `${m.api_message_id}:${e.index}`
@@ -238,6 +277,8 @@ export function createClaude(opts, io) {
     start() {
       tellSession({ kind: 'claude', app: CLAUDE_APP, cwd: opts.cwd, sessionId: opts.resume ?? opts.sessionId })
       io.status('idle')
+      listModels()
+      readSettings()
       // The mode it begins in (the person's settings may name one) is known before the first message.
       control({ subtype: 'initialize' }).then(
         (r) => tellSession({ permissionMode: r?.current_permission_mode }),
@@ -271,13 +312,21 @@ export function createClaude(opts, io) {
       if (cmd.type === 'send') {
         const id = `you-${++sent}`
         unechoed.push(id)
-        io.write({ type: 'user', message: { role: 'user', content: cmd.text }, parent_tool_use_id: null, session_id: '' })
         io.emit({ type: 'turn_start' })
         io.emit({ type: 'user', id, text: cmd.text })
         io.status('working')
-      }
-      if (cmd.type === 'answer') answer(cmd)
-      if (cmd.type === 'mode') {
+        const staged = Boolean(cmd.model || cmd.effort)
+        if (!staged && !switching) return deliver(cmd.text)
+        const mine = (switching ?? Promise.resolve())
+          .then(() => staged && apply(cmd))
+          .then(() => deliver(cmd.text))
+          .finally(() => { if (switching === mine) switching = null })
+        switching = mine
+      } else if (cmd.type === 'interrupt') {
+        control({ subtype: 'interrupt' }).catch((e) => io.log(`interrupt failed: ${e.message}`))
+      } else if (cmd.type === 'answer') {
+        answer(cmd)
+      } else if (cmd.type === 'mode') {
         control({ subtype: 'set_permission_mode', mode: cmd.mode }).then(
           (r) => tellSession({ permissionMode: r?.mode ?? cmd.mode }),
           (err) => io.log(`permission mode ${cmd.mode} refused: ${err.message}`),
@@ -293,4 +342,24 @@ export function createClaude(opts, io) {
       io.status('idle')
     },
   }
+}
+
+/**
+ * Claude's `list_models` as the pickers' models (lib/models.js). A model goes by its full id, so the
+ * `default` entry and the alias it stands for are one model, listed once under the alias's name.
+ */
+function claudeModels(list) {
+  const out = []
+  /** Ids listed so far only as `default`, whose entry takes the alias's name when it comes. */
+  const unnamed = new Set()
+  for (const m of list ?? []) {
+    const model = { id: m.resolvedModel ?? m.value, name: m.displayName ?? m.value, efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []) : [] }
+    if (m.overflow) model.more = true
+    const same = out.findIndex((x) => x.id === model.id)
+    if (same < 0) {
+      out.push(model)
+      if (m.value === 'default') unnamed.add(model.id)
+    } else if (unnamed.delete(model.id)) out[same] = model
+  }
+  return out
 }

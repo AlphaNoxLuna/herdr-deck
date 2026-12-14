@@ -59,4 +59,13 @@ export const ES = {
   'Never asks': 'Nunca pregunta',
   'Permission mode': 'Modo de permisos',
   '{name} · permission mode': '{name} · modo de permisos',
+  Model: 'Modelo',
+  'Reasoning effort': 'Esfuerzo de razonamiento',
+  'effort {level}': 'esfuerzo {level}',
+  '{name} · effort': '{name} · esfuerzo',
+  'Takes effect from your next message.': 'Se aplica desde tu próximo mensaje.',
+  Next: 'Próximo',
+  current: 'actual',
+  'More models': 'Más modelos',
+  'No models listed yet.': 'Aún no hay modelos en la lista.',
 }

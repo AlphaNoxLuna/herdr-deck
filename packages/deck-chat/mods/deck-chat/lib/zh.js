@@ -59,4 +59,13 @@ export const ZH = {
   'Never asks': '从不询问',
   'Permission mode': '权限模式',
   '{name} · permission mode': '{name} · 权限模式',
+  Model: '模型',
+  'Reasoning effort': '推理强度',
+  'effort {level}': '推理强度 {level}',
+  '{name} · effort': '{name} · 推理强度',
+  'Takes effect from your next message.': '从下一条消息起生效。',
+  Next: '下一条',
+  current: '当前',
+  'More models': '更多模型',
+  'No models listed yet.': '还没有列出模型。',
 }

@@ -6,16 +6,17 @@
 //   { t: 'user', text }                       what the person sent
 //   { t: 'text', md, streaming }              an answer block, growing while streaming
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
+//   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
-// The rest of the model (thinking, tool, subtask, todo, plan, divider, meta) comes with the parts
-// of the chat that make them.
+// The rest of the model (thinking, tool, subtask, todo, plan, divider) comes with the parts of the
+// chat that make them.
 import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
 export const emptyChat = () => ({
   /** The highest event seq folded in. */
   seq: 0,
-  /** What the agent is: kind, app, cwd, sessionId, model, permissionMode. */
+  /** What the agent is: kind, app, cwd, sessionId, model, effort, models, permissionMode. */
   session: {},
   /** As OSC 7501 reports it: { state: 'idle' | 'working' | 'blocked', kind? }. */
   status: { state: 'idle' },
@@ -56,6 +57,10 @@ export function reduce(chat, e) {
       return { ...chat, turn: { since: e.at ?? null } }
     case 'user':
       return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text }] }
+    case 'meta': {
+      const name = chat.session.models?.find((m) => m.id === e.model)?.name ?? e.model
+      return { ...chat, items: [...chat.items, { t: 'meta', id: `meta-${e.seq}`, model: name, effort: e.effort ?? null }] }
+    }
     case 'text_start':
       return { ...chat, items: [...chat.items, { t: 'text', id: e.id, md: '', streaming: true }] }
     case 'text_delta':

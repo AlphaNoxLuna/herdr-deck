@@ -12,7 +12,10 @@
 // Pane → bridge commands, { type, ... }:
 //   hello  { after, bridge }  after: the highest seq the pane has (0: none); bridge: the bridge id
 //                             those events came from (null: none). Another id replays from the start.
-//   send   { text }           a message from the person to the agent.
+//   send   { text, model?, effort? }  a message from the person to the agent; model and effort: what
+//                             they staged in the pickers, which the bridge switches to before the message.
+//   interrupt {}              stop the turn in progress. Esc pressed in the host terminal (what
+//                             `hc interrupt` does) does the same.
 //   answer { id, choice }     the person's answer to approval card `id`: 'once' | 'always' | 'deny'.
 //   answer { id, answers }    …or to question card `id`: one { picks, other? } per question, picks
 //                             being option indexes and other what the person wrote instead. A plan
@@ -30,10 +33,13 @@
 // Bridge → pane events, numbered by `seq` (1, 2, 3… per bridge run), stamped with `at` (the bridge's
 // clock, ms) and buffered for replay (lib/server.js). The adapters (lib/adapters.js, one per agent
 // family) make them; lib/items.js folds them into the items the pane draws.
-//   session     { kind, app, cwd, sessionId?, model?, permissionMode? }  fields merge into earlier ones
+//   session     { kind, app, cwd, sessionId?, model?, effort?, models?, permissionMode? }  fields merge
+//               into earlier ones. model: the id in use; effort: its level (null: the model takes none);
+//               models: what the CLI offers, as lib/models.js describes them.
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
 //   turn_start  {}
 //   user        { id, text }                     the person's message as the agent got it
+//   meta        { model, effort }                the model and effort a turn runs on, once switched to
 //   text_start  { id }                           an answer block begins…
 //   text_delta  { id, text }                     …grows…
 //   text_end    { id }                           …and is complete
@@ -57,7 +63,8 @@
  * @typedef {{ picks: number[], other?: string }} Answer
  *
  * @typedef {{ type: 'hello', after: number, bridge: string | null }
- *   | { type: 'send', text: string }
+ *   | { type: 'send', text: string, model?: string, effort?: string }
+ *   | { type: 'interrupt' }
  *   | { type: 'answer', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[] }
  *   | { type: 'mode', mode: string }
  *   | { type: 'end' }} Command
@@ -66,10 +73,11 @@
  *   | { type: 'replaced' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, permissionMode?: string }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
  *   | { type: 'user', id: string, text: string }
+ *   | { type: 'meta', model: string, effort: string | null }
  *   | { type: 'text_start', id: string }
  *   | { type: 'text_delta', id: string, text: string }
  *   | { type: 'text_end', id: string }

@@ -7,11 +7,16 @@ import { parseHeartbeat, parseAntigravityHeartbeat } from './usage.js'
  * Claude first prints `C\t<config folder>`: CLAUDE_CONFIG_DIR from the agent's process or a descendant
  * (a wrapper's child: only that variable is read), else ~/.claude.
  * Antigravity may first print `H\t<mtime_sec>\t<json>` when a per-conversation statusLine heartbeat exists.
+ * When the process is a Deck Chat bridge (the CLI is its child), it prints `R\t<cost so far in USD, or empty>`
+ * from the session file the bridge keeps (~/.cache/herdr-deck/chat/sessions/<pid>.txt), and that file's
+ * session id is the one to read: never a guess by folder.
  * Then `F\t<size>\t<session name>\t<file>`, and `SAME` when the file is the size given, else the awk output;
  * or `N` for a session too fresh to have a transcript.
- * Claude: the process's <config>/sessions/<pid>.json, else the newest one for the folder, names the transcript;
- * else the folder's newest transcript. Codex: the newest rollout whose session started in the folder.
- * Antigravity: the process's open presence/<id>.lock FD names the conversation, else cache/last_conversations.json.
+ * Claude: <config>/sessions/<pid>.json of the process or its nearest descendant that has one, else the
+ * bridge's session id, else the newest one for the folder, names the transcript; else the folder's newest
+ * transcript. Codex: the rollout named after the bridge's thread id, else the one the process tree has
+ * open, else the newest rollout whose session started in the folder. Antigravity: the bridge's
+ * conversation id, else the process's open presence/<id>.lock FD, else cache/last_conversations.json.
  */
 export const USAGE_SH = String.raw`kind=$1 cwd=$2 pid=$3 last=$4 prog=$5
 f= name=
@@ -36,6 +41,18 @@ findfd() {
     fi=$((fi+1))
   done
 }
+# A Deck Chat bridge runs the CLI as its child and writes down the session it runs: when the process
+# is one, its file names the session (no guess by folder) and what it has cost so far.
+chat="$HOME/.cache/herdr-deck/chat/sessions/$pid.txt" csid=
+chatget() { sed -n "s/^$1=//p" "$chat" | head -n 1; }
+if [ -n "$pid" ] && [ -f "$chat" ] && [ "$(chatget kind)" = "$kind" ] && ps -ww -o args= -p "$pid" 2>/dev/null | grep -q 'bridge[^/ ]*\.mjs'; then
+  csid=$(chatget session)
+  v=$(chatget cwd)
+  [ -n "$v" ] && cwd=$v
+  printf 'R\t%s\n' "$(chatget cost)"
+else
+  chat=
+fi
 if [ "$kind" = claude ]; then
   cfg= cpid=
   q=$pid i=0
@@ -52,11 +69,20 @@ if [ "$kind" = claude ]; then
   done
   [ -n "$cfg" ] || cfg="$HOME/.claude"
   printf 'C\t%s\n' "$cfg"
+  # Claude's record of the process, or of the nearest descendant that has one (a chat bridge's CLI).
   meta=
-  for p in $cpid $pid; do
-    [ -z "$meta" ] && [ -f "$cfg/sessions/$p.json" ] && meta="$cfg/sessions/$p.json"
+  q="$cpid $pid" i=0
+  while [ -n "$q" ] && [ -z "$meta" ] && [ "$i" -lt 4 ]; do
+    next=
+    for p in $q; do
+      [ -f "$cfg/sessions/$p.json" ] && { meta="$cfg/sessions/$p.json"; break; }
+      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
+    done
+    q=$(printf %s "$next" | tr -s ' ')
+    [ "$q" = " " ] && q=
+    i=$((i+1))
   done
-  if [ -z "$meta" ]; then
+  if [ -z "$meta" ] && [ -z "$chat" ]; then
     meta=$(ls -t "$cfg"/sessions/*.json 2>/dev/null | while IFS= read -r m; do
       grep -qF "\"cwd\":\"$cwd\"" "$m" && { printf %s "$m"; break; }
     done)
@@ -68,11 +94,15 @@ if [ "$kind" = claude ]; then
     mc=$(sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p' "$meta" | head -n 1)
     [ -n "$mc" ] && cwd=$mc
   fi
+  [ -n "$sid" ] || sid=$csid
   dir="$cfg/projects/$(printf %s "$cwd" | sed 's/[^A-Za-z0-9]/-/g')"
   if [ -n "$sid" ]; then
     # Claude writes the transcript with the first message: none yet is a fresh session.
     [ -f "$dir/$sid.jsonl" ] || { echo N; exit 0; }
     f="$dir/$sid.jsonl"
+  elif [ -n "$chat" ]; then
+    echo N
+    exit 0
   else
     f=$(ls -t "$dir"/*.jsonl 2>/dev/null | head -n 1)
     # No registry (older Claude Code): a transcript last written before the process started isn't its.
@@ -84,7 +114,12 @@ if [ "$kind" = claude ]; then
   fi
 elif [ "$kind" = antigravity ]; then
   ag="$HOME/.gemini/antigravity-cli"
-  cid=$(findfd "$pid" 's|.*/presence/\([^/ ]*\)\.lock$|\1|p' 's|^n.*/presence/\([^/]*\)\.lock$|\1|p')
+  if [ -n "$chat" ]; then
+    cid=$csid
+    [ -n "$cid" ] || { echo N; exit 0; }
+  else
+    cid=$(findfd "$pid" 's|.*/presence/\([^/ ]*\)\.lock$|\1|p' 's|^n.*/presence/\([^/]*\)\.lock$|\1|p')
+  fi
   by_pid=
   [ -n "$cid" ] && by_pid=1
   if [ -z "$cid" ] && [ -f "$ag/cache/last_conversations.json" ]; then
@@ -127,6 +162,10 @@ elif [ "$kind" = antigravity ]; then
       fi
     fi
   fi
+elif [ -n "$chat" ]; then
+  # A rollout is named after its thread and written from the thread's first turn on.
+  [ -n "$csid" ] && f=$(ls "$HOME"/.codex/sessions/*/*/*/rollout-*-"$csid".jsonl 2>/dev/null | head -n 1)
+  [ -n "$f" ] || { echo N; exit 0; }
 else
   cand=$(findfd "$pid" 's|.* -> \(.*/\.codex/sessions/.*/rollout-[^ ]*\.jsonl\)$|\1|p' 's|^n\(.*/\.codex/sessions/.*/rollout-.*\.jsonl\)$|\1|p')
   [ -n "$cand" ] && [ -f "$cand" ] && f=$cand
@@ -147,10 +186,16 @@ export function parseUsageOutput(out) {
   let text = String(out)
   let cfg = null
   let heartbeat = null
+  let cost = null
   for (;;) {
     if (text.startsWith('C\t')) {
       const nl = text.indexOf('\n')
       cfg = text.slice(2, nl < 0 ? undefined : nl)
+      text = nl < 0 ? '' : text.slice(nl + 1)
+    } else if (text.startsWith('R\t')) {
+      const nl = text.indexOf('\n')
+      const v = text.slice(2, nl < 0 ? undefined : nl)
+      cost = v !== '' && Number.isFinite(Number(v)) ? Number(v) : null
       text = nl < 0 ? '' : text.slice(nl + 1)
     } else if (text.startsWith('H\t')) {
       const nl = text.indexOf('\n')
@@ -165,11 +210,11 @@ export function parseUsageOutput(out) {
   }
   const nl = text.indexOf('\n')
   const first = nl < 0 ? text : text.slice(0, nl)
-  if (!first.startsWith('F\t')) return { cfg, heartbeat, file: null, size: 0, name: null, same: false, fresh: first === 'N', body: '' }
+  if (!first.startsWith('F\t')) return { cfg, heartbeat, cost, file: null, size: 0, name: null, same: false, fresh: first === 'N', body: '' }
   const [, size, name, ...file] = first.split('\t')
   const body = nl < 0 ? '' : text.slice(nl + 1)
   const same = body.trim() === 'SAME'
-  return { cfg, heartbeat, file: file.join('\t'), size: Number(size) || 0, name: name || null, same, fresh: false, body: same ? '' : body }
+  return { cfg, heartbeat, cost, file: file.join('\t'), size: Number(size) || 0, name: name || null, same, fresh: false, body: same ? '' : body }
 }
 
 /**

@@ -25,7 +25,7 @@ const ASK = {
 }
 const idOf = (line) => JSON.parse(line).request_id
 /** What the adapter wrote back to the CLI for request `id`. */
-const reply = (r, id) => r.writes.find((w) => w.type === 'control_response' && w.response.request_id === id)?.response
+const sentBack = (r, id) => r.writes.find((w) => w.type === 'control_response' && w.response.request_id === id)?.response
 
 /** An adapter whose output is recorded: events for the pane, lines for the CLI, log lines, states. */
 function harness(opts = {}) {
@@ -175,7 +175,7 @@ test('allowing once runs the tool as asked, records the answer, and the agent wo
   const r = asked(ASK.Bash)
   const id = idOf(ASK.Bash)
   r.adapter.command({ type: 'answer', id, choice: 'once' })
-  assert.deepEqual(reply(r, id), { subtype: 'success', request_id: id, response: { behavior: 'allow', updatedInput: { command: 'date > t2-now.txt', description: 'Write current date to t2-now.txt' } } })
+  assert.deepEqual(sentBack(r, id), { subtype: 'success', request_id: id, response: { behavior: 'allow', updatedInput: { command: 'date > t2-now.txt', description: 'Write current date to t2-now.txt' } } })
   assert.deepEqual(r.events, [{ type: 'answered', id, choice: 'once' }])
   assert.deepEqual(r.states, ['working'])
 })
@@ -184,7 +184,7 @@ test('always allowing a command adds its rule for this session only: nothing wri
   const r = asked(ASK.Bash)
   const id = idOf(ASK.Bash)
   r.adapter.command({ type: 'answer', id, choice: 'always' })
-  assert.deepEqual(reply(r, id).response, {
+  assert.deepEqual(sentBack(r, id).response, {
     behavior: 'allow',
     updatedInput: { command: 'date > t2-now.txt', description: 'Write current date to t2-now.txt' },
     updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'date > t2-now.txt' }], behavior: 'allow', destination: 'session' }],
@@ -198,14 +198,14 @@ test('a file edit offers no rule, so always allowing it accepts edits for the re
   const id = idOf(ASK.Write)
   assert.deepEqual(r.events.at(-1), { type: 'approval', id, tool: 'Write', detail: '/work/t3-plan.txt', alwaysEdits: true, toolUseId: 'toolu_01EXMPJmUhxQHrohbrojgFPp' })
   r.adapter.command({ type: 'answer', id, choice: 'always' })
-  assert.deepEqual(reply(r, id).response.updatedPermissions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
+  assert.deepEqual(sentBack(r, id).response.updatedPermissions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
 })
 
 test('denying refuses the tool and stops the turn; the stopped turn ends quietly and the agent waits for the next message', () => {
   const r = asked(ASK.Bash)
   const id = idOf(ASK.Bash)
   r.adapter.command({ type: 'answer', id, choice: 'deny' })
-  const answer = reply(r, id).response
+  const answer = sentBack(r, id).response
   assert.equal(answer.behavior, 'deny')
   assert.equal(answer.interrupt, true)
   assert.ok(answer.message)
@@ -232,7 +232,7 @@ test('a picked option goes back as its label under the question’s own words, a
   const id = idOf(ASK.Question)
   r.adapter.command({ type: 'answer', id, answers: [{ picks: [1] }] })
   const input = JSON.parse(ASK.Question).request.input
-  assert.deepEqual(reply(r, id).response, { behavior: 'allow', updatedInput: { ...input, answers: { 'Which color do you prefer?': 'blue' } } })
+  assert.deepEqual(sentBack(r, id).response, { behavior: 'allow', updatedInput: { ...input, answers: { 'Which color do you prefer?': 'blue' } } })
   assert.deepEqual(r.events, [{ type: 'answered', id, answers: [{ picks: [1] }] }])
   assert.deepEqual(r.states, ['working'])
 })
@@ -244,7 +244,7 @@ test('"other" goes back as the person wrote it, and several picks of a multi-sel
   ] } } })
   const r = asked(line)
   r.adapter.command({ type: 'answer', id: 'q2', answers: [{ picks: [0, 2] }, { picks: [], other: 'they look calm' }] })
-  assert.deepEqual(reply(r, 'q2').response.updatedInput.answers, { 'Which colors?': 'Red, Blue', 'Why?': 'they look calm' })
+  assert.deepEqual(sentBack(r, 'q2').response.updatedInput.answers, { 'Which colors?': 'Red, Blue', 'Why?': 'they look calm' })
 })
 
 test('leaving plan mode asks the person to approve the plan, on a question card that shows it', () => {
@@ -264,7 +264,7 @@ test('approving a plan starts the work, accepting edits or asking before them; k
   const answer = (picks) => {
     const r = asked(ASK.Plan)
     r.adapter.command({ type: 'answer', id, answers: [{ picks }] })
-    return reply(r, id).response
+    return sentBack(r, id).response
   }
   assert.equal(PLAN_OPTIONS.length, 3)
   assert.deepEqual(answer([PLAN_OPTIONS.indexOf('edit')]), { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] })
@@ -278,7 +278,7 @@ test('what the person writes instead sends the plan back with it, and the agent 
   const r = asked(ASK.Plan)
   const id = idOf(ASK.Plan)
   r.adapter.command({ type: 'answer', id, answers: [{ picks: [], other: 'Use printf instead' }] })
-  const answer = reply(r, id).response
+  const answer = sentBack(r, id).response
   assert.equal(answer.behavior, 'deny')
   assert.equal(answer.interrupt, undefined)
   assert.match(answer.message, /Use printf instead/)
@@ -342,6 +342,14 @@ test('control requests to the CLI resolve with its answer, or reject with its er
   await assert.rejects(bad, /bypass_not_launched/)
 })
 
+test('an interrupt asks the CLI to stop the turn', () => {
+  const r = harness()
+  r.adapter.command({ type: 'interrupt' })
+  assert.equal(r.writes.length, 1)
+  assert.equal(r.writes[0].type, 'control_request')
+  assert.deepEqual(r.writes[0].request, { subtype: 'interrupt' })
+})
+
 test('echoes of local commands and messages the CLI made up itself are not the person speaking', () => {
   const r = harness()
   r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: '<local-command-stdout>Set model to `sonnet`</local-command-stdout>' }, isReplay: true, local_command_run: { command: 'model', args: 'sonnet' } }))
@@ -373,4 +381,99 @@ test('lines that are not JSON go to the log, not the pane', () => {
   r.adapter.line('Warning: something')
   assert.deepEqual(r.events, [])
   assert.deepEqual(r.logs, ['claude: Warning: something'])
+})
+
+/** Lets the adapter's promises run, then answers its newest control request of `subtype` the way the CLI does. */
+const settle = () => new Promise((r) => setImmediate(r))
+async function reply(r, subtype, response) {
+  await settle()
+  const ask = r.writes.findLast((w) => w.type === 'control_request' && w.request.subtype === subtype)
+  assert.ok(ask, `no ${subtype} request was sent`)
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, ...(response ? { response } : {}) } }))
+  await settle()
+}
+
+// What `list_models` answered on 2.1.346, trimmed to the kinds of entry it has.
+const ALL = ['low', 'medium', 'high', 'xhigh', 'max']
+const LISTED = [
+  { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true, supportedEffortLevels: ALL },
+  { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work and everyday tasks', supportsEffort: true, supportedEffortLevels: ALL },
+  { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest for quick answers', supportsEffort: true, supportedEffortLevels: ALL },
+  { value: 'claude-haiku-4-5-20251001', resolvedModel: 'claude-haiku-4-5-20251001', displayName: 'Haiku 4.5', description: 'Fastest for quick answers', overflow: true, supportsThinkingOff: true },
+  { value: 'claude-sonnet-4-6', resolvedModel: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6', description: 'Efficient for routine tasks', overflow: true, supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'max'] },
+]
+
+test('on start the pane learns the models the CLI offers and the model and effort in use, for the pickers', async () => {
+  const r = harness()
+  r.adapter.start()
+  await reply(r, 'list_models', { models: LISTED })
+  await reply(r, 'get_settings', { effective: {}, applied: { model: 'claude-haiku-5-5', effort: 'medium' } })
+  const session = Object.assign({}, ...r.events.filter((e) => e.type === 'session'))
+  assert.deepEqual(session.models, [
+    { id: 'claude-opus-5-5', name: 'Opus 5.5', efforts: ALL },
+    { id: 'claude-haiku-5-5', name: 'Haiku 5.5', efforts: ALL },
+    { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', efforts: [], more: true },
+    { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', efforts: ['low', 'medium', 'high', 'max'], more: true },
+  ])
+  assert.equal(session.model, 'claude-haiku-5-5')
+  assert.equal(session.effort, 'medium')
+})
+
+/** An adapter started and told its models and settings, with what that wrote and said cleared. */
+async function started() {
+  const r = harness()
+  r.adapter.start()
+  await reply(r, 'list_models', { models: LISTED })
+  await reply(r, 'get_settings', { applied: { model: 'claude-haiku-5-5', effort: 'medium' } })
+  r.writes.length = 0
+  r.events.length = 0
+  r.states.length = 0
+  return r
+}
+const sentTo = (r) => r.writes.map((w) => (w.type === 'user' ? `message ${w.message.content}` : w.request.subtype))
+
+test('a message with a staged model and effort switches the CLI to them first, then goes, under a line saying what answers it', async () => {
+  const r = await started()
+  r.adapter.command({ type: 'send', text: 'hi', model: 'claude-sonnet-4-6', effort: 'high' })
+  assert.deepEqual(r.events.map((e) => e.type), ['turn_start', 'user'], 'the message shows at once')
+  await settle()
+  assert.deepEqual(r.writes.map((w) => w.request), [{ subtype: 'set_model', model: 'claude-sonnet-4-6' }], 'the message waits for the switch')
+  await reply(r, 'set_model', { model: 'claude-sonnet-4-6' })
+  assert.deepEqual(r.writes.at(-1).request, { subtype: 'apply_flag_settings', settings: { effortLevel: 'high' } })
+  await reply(r, 'apply_flag_settings')
+  await reply(r, 'get_settings', { applied: { model: 'claude-sonnet-4-6', effort: 'high' } })
+  assert.deepEqual(sentTo(r), ['set_model', 'apply_flag_settings', 'get_settings', 'message hi'])
+  assert.deepEqual(r.events.slice(2), [
+    { type: 'session', model: 'claude-sonnet-4-6', effort: 'high' },
+    { type: 'meta', model: 'claude-sonnet-4-6', effort: 'high' },
+  ])
+})
+
+test('a message with nothing staged goes at once, under the model and effort in use', async () => {
+  const r = await started()
+  r.adapter.command({ type: 'send', text: 'hi' })
+  assert.deepEqual(sentTo(r), ['message hi'])
+  assert.deepEqual(r.events, [{ type: 'turn_start' }, { type: 'user', id: 'you-1', text: 'hi' }, { type: 'meta', model: 'claude-haiku-5-5', effort: 'medium' }])
+})
+
+test('a message sent while the one before still waits on its switch reaches the CLI after it', async () => {
+  const r = await started()
+  r.adapter.command({ type: 'send', text: 'one', effort: 'low' })
+  r.adapter.command({ type: 'send', text: 'two' })
+  await reply(r, 'apply_flag_settings')
+  await reply(r, 'get_settings', { applied: { model: 'claude-haiku-5-5', effort: 'low' } })
+  assert.deepEqual(sentTo(r), ['apply_flag_settings', 'get_settings', 'message one', 'message two'])
+  assert.deepEqual(r.events.filter((e) => e.type === 'meta').map((e) => e.effort), ['low', 'low'])
+})
+
+test('a switch the CLI refuses goes to the log, and the message still goes under what is really in use', async () => {
+  const r = await started()
+  r.adapter.command({ type: 'send', text: 'hi', model: 'claude-nope' })
+  await settle()
+  const ask = r.writes.find((w) => w.request?.subtype === 'set_model')
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: ask.request_id, error: 'Unknown model' } }))
+  await reply(r, 'get_settings', { applied: { model: 'claude-haiku-5-5', effort: 'medium' } })
+  assert.deepEqual(sentTo(r), ['set_model', 'get_settings', 'message hi'])
+  assert.ok(r.logs.some((l) => /Unknown model/.test(l)), r.logs.join('\n'))
+  assert.deepEqual(r.events.at(-1), { type: 'meta', model: 'claude-haiku-5-5', effort: 'medium' })
 })

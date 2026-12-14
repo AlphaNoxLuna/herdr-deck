@@ -7,9 +7,14 @@ import { Field, tr } from './ui.js'
 const COLUMN = 780
 
 export class Composer {
-  /** onSend(text, cx): returns true if the text went out (then the field is cleared). */
-  constructor({ onSend }) {
+  /**
+   * onSend(text, cx): returns true if the text went out (then the field is cleared).
+   * onCommand(text, cx): returns true if the pane took the text as its own command (`/model`); then it
+   * isn't sent, the field is cleared, and this works while the agent is busy too.
+   */
+  constructor({ onSend, onCommand }) {
     this.onSend = onSend
+    this.onCommand = onCommand
     this.focused = false
     this.field = new Field('Message Claude…', { area: true, rows: 1 })
     // Field remakes its state when the language changes; each new one grows with its text too.
@@ -30,8 +35,9 @@ export class Composer {
 
   submit(cx) {
     const text = this.field.value().trim()
-    if (!text || !this.ready) return
-    if (this.onSend(text, cx)) this.field.set_value('')
+    if (!text) return
+    if (this.onCommand?.(text, cx)) this.field.set_value('')
+    else if (this.ready && this.onSend(text, cx)) this.field.set_value('')
     cx.notify()
   }
 

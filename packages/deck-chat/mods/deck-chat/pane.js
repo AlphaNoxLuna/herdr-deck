@@ -2,15 +2,17 @@
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
 // and when the person closes it, ends the agent by killing the host terminal.
 import { v_flex } from 'gpui-base'
-import { checking, panes, run, shared, setShared, nextCommand, window } from 'herdr'
+import { checking, panes, run, shared, setShared, nextCommand, window, terminals } from 'herdr'
 import { palette, tr } from './ui.js'
 import { Connection } from './conn.js'
 import { Messages } from './messages.js'
 import { Composer } from './composer.js'
+import { ModelPicker } from './models.js'
 import { Asks } from './asks.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
 import { newChatPane } from './lib/host.js'
+import { pickerFor } from './lib/models.js'
 
 /** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
 const PANES = 'deck.chat.panes'
@@ -22,7 +24,8 @@ export class ChatPane {
     this.conn = new Connection(p)
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
     this.messages = new Messages({ asks: this.asks })
-    this.composer = new Composer({ onSend: (text) => this.conn.send({ type: 'send', text }) })
+    this.models = new ModelPicker({ onClose: () => this.composer.focus() })
+    this.composer = new Composer({ onSend: (text) => this.send(text), onCommand: (text) => this.command(text) })
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
@@ -75,15 +78,28 @@ export class ChatPane {
     look(cx)
   }
 
+  /** A message to the agent, with the model and effort staged for it. */
+  send(text) {
+    return this.conn.send({ type: 'send', text, ...this.models.staged(this.conn.chat.session) })
+  }
+
+  /** `/model` and `/effort` open their picker here instead of going to the agent. */
+  command(text) {
+    const which = pickerFor(text)
+    if (which) this.models.show(which)
+    return Boolean(which)
+  }
+
   render(cx) {
     const t = palette()
     const chat = this.conn.chat
     const ready = this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
+    const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
     this.asks.sync(chat.items)
     return v_flex().id('chat-root').size_full().bg(t.background)
       .on_key_down((e, cx) => this.key(e, cx))
       .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready, tools: this.permission.render(t, chat.session) }, cx))
+      .child(this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx))
   }
 
   /** Number keys answer the card the agent waits on, but only while the input box is empty. */
