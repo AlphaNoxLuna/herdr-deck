@@ -110,6 +110,8 @@ export class Connection {
         chunk = null
       }
       if (chunk === null) break
+      // A chunk of pings only (they keep an idle line from timing out) changes nothing to draw.
+      let news = false
       for (const line of lines(chunk)) {
         let m
         try {
@@ -117,6 +119,8 @@ export class Connection {
         } catch {
           continue
         }
+        if (m.type === 'ping') continue
+        news = true
         if (CONTROL.has(m.type)) {
           if (m.type === 'replaced') how = 'replaced'
           if (m.type === 'welcome') {
@@ -130,6 +134,7 @@ export class Connection {
         }
         this.chat = reduce(this.chat, m)
       }
+      if (!news) continue
       if (how !== 'replaced') kept().set(this.id, { chat: this.chat, bridge: this.bridge })
       changed(cx)
     }

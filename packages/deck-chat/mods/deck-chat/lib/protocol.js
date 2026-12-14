@@ -23,6 +23,8 @@
 //                                     first event, so drop what came before; last: the newest seq now.
 //   replaced {}                       another copy of the pane connected; this connection closes and
 //                                     must not reconnect.
+//   ping     {}                       every 10 s: Herdr's net socket gives up on a read that waits
+//                                     about 30 s, so an idle line would drop.
 //
 // Bridge → pane events, numbered by `seq` (1, 2, 3… per bridge run), stamped with `at` (the bridge's
 // clock, ms) and buffered for replay (lib/server.js). The adapters (lib/adapters.js, one per agent
@@ -48,7 +50,8 @@
  *   | { type: 'end' }} Command
  *
  * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number }
- *   | { type: 'replaced' }} Control
+ *   | { type: 'replaced' }
+ *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
  *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string }
@@ -64,7 +67,7 @@
  */
 
 /** Control lines, which carry no seq and are never buffered. */
-export const CONTROL = new Set(['welcome', 'replaced'])
+export const CONTROL = new Set(['welcome', 'replaced', 'ping'])
 
 /**
  * Splits a byte stream into lines, cutting at newline bytes before decoding so a character split

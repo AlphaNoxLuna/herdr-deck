@@ -27,6 +27,8 @@ export class Tunnel {
     this.tag = String(id).replace(/[^A-Za-z0-9_-]/g, '')
     /** The tunnel open now, or null. */
     this.t = null
+    /** Counts close() calls, so a tunnel that opens after its pane gave up on it is stopped at once. */
+    this.closes = 0
     /** The tunnel an earlier copy of this pane left (a reload, a restart): stopped before the first. */
     this.left = shared(TUNNELS)?.[id] ?? null
   }
@@ -34,6 +36,7 @@ export class Tunnel {
   /** Opens a tunnel to `rport` on the machine and resolves with its port here; rejects with ssh's words. */
   async open(rport) {
     await this.close()
+    const closes = this.closes
     if (this.left) {
       await stop(this.left)
       this.left = null
@@ -48,6 +51,10 @@ export class Tunnel {
     const r = await exec('sh', ['-c', buildTunnelScript(), `deck-tunnel:${this.tag}`, this.tag, String(rport), ...ssh.sshArgs], { timeout: 30_000 })
     const info = parseTunnelOutput(r.stdout)
     if (r.code !== 0 || !info) throw new Error(r.stderr.trim() || r.stdout.trim() || tr('The SSH tunnel didn’t open.'))
+    if (closes !== this.closes) {
+      await stop(info)
+      throw new Error(tr('The SSH tunnel didn’t open.'))
+    }
     this.t = { pid: info.pid, port: info.port, log: info.log }
     record(this.id, this.t)
     return info.port
@@ -55,6 +62,7 @@ export class Tunnel {
 
   /** Stops the tunnel open now, if any. */
   close() {
+    this.closes++
     const t = this.t
     if (!t) return Promise.resolve()
     this.t = null

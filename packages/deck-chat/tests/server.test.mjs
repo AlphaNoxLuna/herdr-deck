@@ -127,3 +127,15 @@ test('the bridge can tell whether a pane ever connected', async (t) => {
   await c.until((c) => c.lines.length === 1)
   assert.equal(server.everConnected(), true)
 })
+
+// Herdr's net socket gives up on a read that waits about 30 s, so an idle chat would drop and
+// reconnect every half minute (on another machine, through a new ssh tunnel each time).
+test('the pane that said hello hears a ping while nothing else happens, and pings are not events', async (t) => {
+  const { server, port } = await bridge(t, { pingMs: 30 })
+  const c = await client(port)
+  c.send('tok-123')
+  c.send({ type: 'hello', after: 0, bridge: null })
+  await c.until((c) => c.lines.filter((l) => l.type === 'ping').length >= 2)
+  assert.deepEqual(c.lines.find((l) => l.type === 'ping'), { type: 'ping' })
+  assert.equal(server.emit({ type: 'status', state: 'idle' }).seq, 1)
+})
