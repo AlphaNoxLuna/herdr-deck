@@ -20,6 +20,9 @@ export class Messages {
     this.cards = new Cards()
     /** What the list showed last time, to tell when new output arrived. */
     this.shown = ''
+    /** The list's height and whether it was at its end, at the last render. */
+    this.view = 0
+    this.wasEnd = true
   }
 
   release() {
@@ -46,10 +49,16 @@ export class Messages {
     const below = this.below(t, conn, now)
     // Any event, or a code block's editor taking the place of its plain text, is new output.
     const shown = `${chat.seq}:${chat.items.length}:${conn.state}:${this.cards.made}`
-    if (shown !== this.shown) {
-      if (this.atEnd()) this.scroll.scroll_to_item(1)
+    // The input box growing (a queue, pictures, more lines) shrinks the list: one that was at its end stays there.
+    const view = this.scroll.viewport_size().height
+    const shrunk = this.wasEnd && view < this.view - 1
+    const end = this.atEnd()
+    if (shown !== this.shown || shrunk) {
+      if (end || shrunk) this.scroll.scroll_to_item(1)
       this.shown = shown
     }
+    this.view = view
+    this.wasEnd = end || shrunk
     const column = v_flex().w_full().max_w(COLUMN).mx_auto()
       .when(!chat.items.length, (el) => el.child(this.empty(t, conn, cwd)))
       .children(rows)
