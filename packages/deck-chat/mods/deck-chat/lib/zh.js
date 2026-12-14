@@ -20,4 +20,13 @@ export const ZH = {
   'The chat bridge didn’t start.': '聊天桥没有启动。',
   'It needs Node 22 or newer in your login shell. Its terminal shows why.': '它需要登录 shell 里有 Node 22 或更新版本。原因见它的终端。',
   'This chat is open in another pane.': '这个聊天已在另一个窗格中打开。',
+  Model: '模型',
+  'Reasoning effort': '推理强度',
+  'effort {level}': '推理强度 {level}',
+  '{name} · effort': '{name} · 推理强度',
+  'Takes effect from your next message.': '从下一条消息起生效。',
+  Next: '下一条',
+  current: '当前',
+  'More models': '更多模型',
+  'No models listed yet.': '还没有列出模型。',
 }

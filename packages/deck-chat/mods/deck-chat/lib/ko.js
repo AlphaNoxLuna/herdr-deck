@@ -20,4 +20,13 @@ export const KO = {
   'The chat bridge didn’t start.': '채팅 브리지가 시작되지 않았습니다.',
   'It needs Node 22 or newer in your login shell. Its terminal shows why.': '로그인 셸에 Node 22 이상이 필요합니다. 이유는 해당 터미널에 표시됩니다.',
   'This chat is open in another pane.': '이 채팅은 다른 창에서 열려 있습니다.',
+  Model: '모델',
+  'Reasoning effort': '추론 강도',
+  'effort {level}': '추론 {level}',
+  '{name} · effort': '{name} · 추론 강도',
+  'Takes effect from your next message.': '다음 메시지부터 적용됩니다.',
+  Next: '다음',
+  current: '현재',
+  'More models': '더 많은 모델',
+  'No models listed yet.': '아직 표시된 모델이 없습니다.',
 }
