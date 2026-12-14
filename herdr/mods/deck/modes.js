@@ -7,7 +7,7 @@ import { agentEntriesConfig } from './ui.js'
 import { agentList, usageEntry } from './data.js'
 import { USAGE_SH, parseUsageOutput } from './lib/collect.js'
 import { isCustomEntry } from './lib/entries.js'
-import { MODES_KEY, STAY_KEY, CONVERTING_KEY, modeSwitch, sessionIdOf } from './lib/modes.js'
+import { MODES_KEY, STAY_KEY, CONVERTING_KEY, readModes, modeSwitch, sessionIdOf } from './lib/modes.js'
 
 /** How long one switch may take before another may start. */
 const SWITCH_MS = 90_000
@@ -19,6 +19,7 @@ function store() {
   const s = (globalThis[Symbol.for('herdr.deck.modes')] ??= {})
   s.tried ??= new Map() // address → when its switch last started
   s.busy ??= 0
+  s.modes ??= '' // the setting the tries were for
   return s
 }
 
@@ -55,6 +56,12 @@ export function followModes(cx) {
   if (checking() || window()?.visible === false) return
   const s = store()
   const now = Date.now()
+  // A new pick in Deck settings tries every agent again.
+  const modes = JSON.stringify(readModes(shared(MODES_KEY)))
+  if (modes !== s.modes) {
+    s.modes = modes
+    s.tried.clear()
+  }
   const going = shared(CONVERTING_KEY)
   if ((s.busy && now - s.busy < SWITCH_MS) || (going && now - going.at < SWITCH_MS)) return
   const due = (a) => {

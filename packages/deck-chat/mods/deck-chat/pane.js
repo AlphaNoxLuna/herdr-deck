@@ -14,15 +14,13 @@ import { ModelPicker } from './models.js'
 import { Asks } from './asks.js'
 import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
-import { PENDING } from './launch.js'
+import { PENDING, PANES } from './launch.js'
 import { toCli } from './convert.js'
 import { newChatPane, settling } from './lib/host.js'
 import { MODES_KEY, readModes } from './lib/modes.js'
 import { pickerFor } from './lib/models.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
 
-/** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
-const PANES = 'deck.chat.panes'
 /** Each chat's queued messages, kept across reloads of the mod like its events (conn.js). */
 const QUEUES = Symbol.for('herdr.deck-chat.queues')
 const queues = () => (globalThis[QUEUES] ??= new Map())
@@ -261,7 +259,8 @@ export class ChatPane {
     // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
     // carries on with the agent.
     if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
-    run('terminal.kill', { terminal: this.p.terminal })
+    // A chat switched to CLI Mode (convert.js), or whose agent ended, has no host terminal left to end.
+    if (this.conn.hostAlive()) run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
     this.history?.forget()
     queues().delete(this.p.id)

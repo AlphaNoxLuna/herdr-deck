@@ -106,7 +106,8 @@ export async function toChat(cx, c) {
     ended = true
     // What the agent ran may let the session go a moment after it (Codex's shared app-server).
     for (let i = 0; session && i < 40 && (await lookup(c.kind, session, c.cfg, c.machine)).holders.length; i++) await cx.sleep(250)
-    const at = { space: c.space, tab: c.tab, quiet: !c.focus, cwd: c.cwd }
+    // The shell the agent ran in goes once the chat's terminal is in the tab, before the chat is split and zoomed.
+    const at = { space: c.space, tab: c.tab, quiet: !c.focus, cwd: c.cwd, replace: keeper ?? c.pane }
     const r = session
       ? await continueChat(cx, { kind: c.kind, session, cfg: c.cfg ?? '', recent: false, ...at })
       : { ok: await newChat(cx, { kind: c.kind, ...at }) }
@@ -120,9 +121,9 @@ export async function toChat(cx, c) {
     }
     failed(String(e?.message ?? e))
   } finally {
-    // What is left of the agent's terminal UI: the shell it ran in, now that the agent goes on elsewhere.
+    // What is left of the agent's terminal UI, if the launch didn't take its place: the shell it ran in.
     if (ended && panes().some((p) => p.pane === c.pane)) run('pane.close', { pane: c.pane })
-    if (keeper) run('pane.close', { pane: keeper })
+    if (keeper && panes().some((p) => p.pane === keeper)) run('pane.close', { pane: keeper })
     if (shared(CONVERTING_KEY)?.terminal === c.terminal) setShared(CONVERTING_KEY, null)
   }
 }

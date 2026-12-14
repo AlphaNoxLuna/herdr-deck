@@ -63,9 +63,9 @@ export async function refusal(busy, on) {
  * that has the session). cfg: Claude's config folder ("" = ~/.claude). recent: false when the caller
  * just ended the process that wrote the session itself, so a file written moments ago doesn't count
  * as in use. quiet: the chat doesn't take the keyboard. cwd: the folder to work in when the
- * session's file doesn't say.
+ * session's file doesn't say. replace: a pane of that tab the chat takes the place of (launch.js).
  */
-export async function continueChat(cx, { kind = null, session, cfg = '', recent = true, space: at = null, tab = null, quiet = false, cwd = null }) {
+export async function continueChat(cx, { kind = null, session, cfg = '', recent = true, space: at = null, tab = null, quiet = false, cwd = null, replace = null }) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
@@ -91,5 +91,5 @@ export async function continueChat(cx, { kind = null, session, cfg = '', recent 
   }
   const busy = occupied(t, recent ? {} : { recent: 0 })
   if (busy) return { ok: false, ...(await refusal(busy, on)) }
-  return { ok: await newChat(cx, { kind: found, resume: session, until: t.lines, cwd: t.cwd || cwd, ...(at ? { space: at, tab } : {}), quiet }) }
+  return { ok: await newChat(cx, { kind: found, resume: session, until: t.lines, cwd: t.cwd || cwd, ...(at ? { space: at, tab } : {}), quiet, replace }) }
 }

@@ -11,6 +11,8 @@ import { STAY_KEY, stayKey } from './lib/modes.js'
 /** The chat pane a launch is placing: { id, before (pane ids), at }. The new pane claims it; the
  * launch clears it once the pane stays. */
 export const PENDING = 'deck.chat.pending'
+/** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
+export const PANES = 'deck.chat.panes'
 
 /** Product names, as the agent kinds are shown. */
 export const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
@@ -67,9 +69,10 @@ export function stayOnCli(kind, machine) {
  * resume: a session to take over (resume.js checked nobody else has it), until: how many lines its
  * file had, so history shows only those; cwd: the folder to work in, else the shown one; first: a
  * file on the agent's machine whose text the chat sends first; quiet: the chat doesn't take the
- * keyboard (an agent switched to Chat Mode in a tab the person isn't looking at).
+ * keyboard (an agent switched to Chat Mode in a tab the person isn't looking at); replace: a pane of
+ * that tab to close once the host terminal is in it (what is left of the agent's terminal UI).
  */
-export async function newChat(cx, { kind, model, resume, until, cwd: folder, space: at, tab: into, first, quiet } = {}) {
+export async function newChat(cx, { kind, model, resume, until, cwd: folder, space: at, tab: into, first, quiet, replace } = {}) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
@@ -114,18 +117,28 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder, spa
     if (!host) await cx.sleep(20)
   }
   if (!host) return fail(tr('The agent’s terminal didn’t show up in the tab.'))
+  if (replace && panes().some((p) => p.pane === replace)) run('pane.close', { pane: replace })
 
   // Herdr can drop a split made while the host terminal's adoption is still being written to its
   // machine (on mac-mini, most splits within a second of it): the chat pane is split again until one
   // stays. Meanwhile deck.chat.pending names this chat, and a dropped pane leaves the agent be.
+  let before = []
   for (let tries = 1; ; tries++) {
-    const before = panes().map((p) => p.pane)
+    before = panes().map((p) => p.pane)
     setShared(PENDING, { id, before, at: Date.now() })
     // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
     // without a frame of the two side by side.
     if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
     run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, on: machine, ...(resume ? { resume, until } : {}), ...(quiet ? { quiet } : {}) } })
     if ((await stays(cx, before)) || tries === 3) break
+  }
+  // A pane in a tab nobody looks at doesn't start until it is shown: the launch names the pane for
+  // its chat, so it finds itself whenever it starts, and gives it its name and the zoom now.
+  const pane = newChatPane(panes(), before)
+  if (pane) {
+    setShared(PANES, { ...(shared(PANES) ?? {}), [pane]: id })
+    run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[kind] ?? kind }) })
+    if (!panes().find((p) => p.pane === pane)?.zoomed) run('pane.zoom', { pane })
   }
   setShared(PENDING, null)
   return true
