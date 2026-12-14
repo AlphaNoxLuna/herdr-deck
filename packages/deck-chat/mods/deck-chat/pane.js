@@ -9,6 +9,7 @@ import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
 import { Asks } from './asks.js'
+import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
 import { newChatPane } from './lib/host.js'
@@ -23,7 +24,8 @@ export class ChatPane {
     this.p = p
     this.conn = new Connection(p)
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
-    this.messages = new Messages({ asks: this.asks })
+    this.subtasks = new Subtasks({ onBack: () => this.composer.focus() })
+    this.messages = new Messages({ asks: this.asks, subtasks: this.subtasks })
     this.models = new ModelPicker({ onClose: () => this.composer.focus() })
     this.composer = new Composer({ onSend: (text) => this.send(text), onCommand: (text) => this.command(text) })
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
@@ -96,15 +98,20 @@ export class ChatPane {
     const ready = this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
     const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
     this.asks.sync(chat.items)
+    const ctx = { cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now() }
+    // An open Subtask takes the place of the main conversation and the input box.
+    const subtask = this.subtasks.view(t, this.conn, ctx, cx)
     return v_flex().id('chat-root').size_full().bg(t.background)
       .on_key_down((e, cx) => this.key(e, cx))
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx))
+      .children(subtask ?? [
+        this.messages.render(t, this.conn, ctx, cx),
+        this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx),
+      ])
   }
 
-  /** Number keys answer the card the agent waits on, but only while the input box is empty. */
+  /** Number keys answer the card the agent waits on, but only while the input box is empty and shown. */
   key(e, cx) {
-    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.composer.field.value() !== '') return
+    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.subtasks.path.length || this.composer.field.value() !== '') return
     if (this.asks.key(this.conn.chat.items, Number(e.keystroke), cx)) cx.stop_propagation()
   }
 
@@ -119,6 +126,7 @@ export class ChatPane {
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
     this.messages.release()
+    this.subtasks.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)

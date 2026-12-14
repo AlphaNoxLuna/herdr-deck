@@ -170,7 +170,8 @@ export class Cards {
   thinking(t, x) {
     const head = x.live
       ? [div().text_color(t.fg2).child(tr('Thinking…')), spinner(t, 10)]
-      : [div().child(tr('Thought for {n}s', { n: x.secs }))]
+      // A subagent's thinking, or one read from a log that doesn't say, has no duration.
+      : [div().child(x.secs ? tr('Thought for {n}s', { n: x.secs }) : tr('Thought'))]
     return this.fold(t, x.id, head, x.text.trim() ? () => div().w_full().border_l(2).border_color(t.line2).px(12).py(2)
       .text_size(12.5).line_height('20px').italic().text_color(t.muted).child(x.text.trim()) : null, { ui: true })
   }

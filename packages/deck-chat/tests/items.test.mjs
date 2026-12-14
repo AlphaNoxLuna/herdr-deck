@@ -161,3 +161,101 @@ test('a plan already shown as a plan card is not repeated on the card that asks 
   assert.equal(chat.items.find((x) => x.id === 'q2').planShown, undefined)
   assert.deepEqual(chat.items.filter((x) => x.t === 'plan').map((x) => x.md), ['# Plan'])
 })
+
+// ---- Subtasks
+
+const SUB = n([
+  { type: 'turn_start' },
+  { type: 'user', id: 'you-1', text: 'Survey the layouts' },
+  { type: 'subtask', id: 'g1', status: 'running', title: '' },
+  { type: 'subtask', id: 'g1', status: 'running', title: 'Survey layouts' },
+  { type: 'subtask', id: 'g1', agent: 'a1' },
+  { type: 'user', id: 'u1', parent: 'g1', text: 'List the layouts.' },
+  { type: 'tool', id: 'b1', parent: 'g1', status: 'running', body: { kind: 'command', cmd: 'ls', output: '' } },
+  { type: 'tool', id: 'b1', parent: 'g1', status: 'ok', body: { kind: 'command', cmd: 'ls', output: 'deck.json', exit: 0 } },
+  { type: 'thinking_start', id: 'k1', parent: 'g1' },
+  { type: 'thinking_delta', id: 'k1', parent: 'g1', text: 'One layout.' },
+  { type: 'thinking_end', id: 'k1', parent: 'g1' },
+  { type: 'text_start', id: 'x1', parent: 'g1' },
+  { type: 'text_delta', id: 'x1', parent: 'g1', text: 'Only deck.json.' },
+  { type: 'text_end', id: 'x1', parent: 'g1' },
+])
+
+test('a Subtask is a card holding its own conversation, which stays out of the main one', () => {
+  const chat = fold(SUB)
+  assert.deepEqual(chat.items, [
+    { t: 'user', id: 'you-1', text: 'Survey the layouts' },
+    {
+      t: 'subtask', id: 'g1', status: 'running', title: 'Survey layouts', agent: 'a1', items: [
+        { t: 'user', id: 'u1', text: 'List the layouts.' },
+        { t: 'tool', id: 'b1', status: 'ok', body: { kind: 'command', cmd: 'ls', output: 'deck.json', exit: 0 } },
+        // A subagent's thinking comes whole: how long it took is not known.
+        { t: 'thinking', id: 'k1', text: 'One layout.', secs: 0, live: false, since: null },
+        { t: 'text', id: 'x1', md: 'Only deck.json.', streaming: false },
+      ],
+    },
+  ])
+})
+
+test('a Subtask that finishes keeps its conversation and takes its report', () => {
+  const chat = fold(n([{ type: 'subtask', id: 'g1', status: 'ok', result: 'Only deck.json.', steps: 1 }], 20), fold(SUB))
+  const card = chat.items[1]
+  assert.equal(card.status, 'ok')
+  assert.equal(card.result, 'Only deck.json.')
+  assert.equal(card.steps, 1)
+  assert.equal(card.title, 'Survey layouts')
+  assert.equal(card.items.length, 4)
+})
+
+test('a Subtask inside a Subtask folds into its parent’s conversation', () => {
+  const chat = fold(n([
+    { type: 'subtask', id: 'g2', parent: 'g1', status: 'running', title: 'Look deeper' },
+    { type: 'tool', id: 'r2', parent: 'g2', status: 'ok', body: { kind: 'read', path: 'a.json', lines: 3 } },
+  ], 20), fold(SUB))
+  const inner = chat.items[1].items.at(-1)
+  assert.deepEqual(inner, { t: 'subtask', id: 'g2', status: 'running', title: 'Look deeper', items: [{ t: 'tool', id: 'r2', status: 'ok', body: { kind: 'read', path: 'a.json', lines: 3 } }] })
+  assert.equal(chat.items.length, 2)
+})
+
+test('events of a Subtask the chat doesn’t have are dropped', () => {
+  const chat = fold(n([{ type: 'tool', id: 'b9', parent: 'nope', status: 'ok', body: { kind: 'read', path: 'x' } }], 20), fold(SUB))
+  assert.deepEqual(chat.items, fold(SUB).items)
+})
+
+test('a turn that ends stops a Subtask still running in it, but not one in the background; the agent’s end stops both', () => {
+  const running = fold(n([
+    { type: 'subtask', id: 'g2', status: 'running', title: 'Later', background: true },
+    { type: 'tool', id: 'b2', parent: 'g2', status: 'running', body: { kind: 'command', cmd: 'sleep 9', output: '' } },
+    { type: 'tool', id: 'b3', parent: 'g1', status: 'running', body: { kind: 'command', cmd: 'sleep 9', output: '' } },
+  ], 20), fold(SUB))
+  const turned = fold(n([{ type: 'turn_end', ok: false, error: 'aborted' }], 30), running)
+  const [fg, bg] = turned.items.filter((x) => x.t === 'subtask')
+  assert.equal(fg.status, 'err')
+  assert.equal(fg.items.find((x) => x.id === 'b3').status, 'err')
+  assert.equal(bg.status, 'running')
+  assert.equal(bg.items[0].status, 'running')
+  const gone = fold(n([{ type: 'exit', code: 0, signal: null, stderr: '' }], 40), turned)
+  const [, bgEnded] = gone.items.filter((x) => x.t === 'subtask')
+  assert.equal(bgEnded.status, 'err')
+  assert.equal(bgEnded.items[0].status, 'err')
+})
+
+test('a real session with Subtasks folds into cards that hold what their subagents did', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { createClaude } = await import('../mods/deck-chat/lib/claude.js')
+  const lines = readFileSync(new URL('./fixtures/claude-subtask-turn.ndjson', import.meta.url), 'utf8').trim().split('\n')
+  const events = []
+  const adapter = createClaude({ cwd: '/work', sessionId: 'S1' }, { emit: (e) => events.push(e), write: () => {}, log: () => {}, status: () => {} })
+  for (const l of lines) adapter.line(l)
+  const chat = fold(n(events))
+  assert.deepEqual(chat.items.map((x) => x.t), ['user', 'subtask', 'thinking', 'text', 'user', 'subtask', 'text', 'text'])
+  const [fg, bg] = chat.items.filter((x) => x.t === 'subtask')
+  for (const sub of [fg, bg]) {
+    assert.equal(sub.status, 'ok')
+    assert.deepEqual(sub.items.map((x) => (x.t === 'tool' ? `${x.body.kind}:${x.status}` : x.t)), ['user', 'command:ok', 'thinking', 'text'])
+  }
+  assert.equal(fg.title, 'Run ls and report filenames')
+  assert.equal(fg.steps, 1)
+  assert.equal(bg.background, true)
+  assert.ok(bg.result.startsWith('The directory listing contains two files'))
+})
