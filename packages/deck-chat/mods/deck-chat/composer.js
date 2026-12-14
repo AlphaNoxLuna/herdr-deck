@@ -270,7 +270,7 @@ export class Composer {
     return div().w_full().flex_none().px(20).pt(6).pb(14)
       .child(v_flex().w_full().max_w(COLUMN).mx_auto()
         .when(queue.items.length > 0, (el) => el.child(this.queued(t, queue, ready)))
-        .child(Popup.new('chat-menu', box).anchor('bottom_left')
+        .child(Popup.new('chat-menu', box).w_full().anchor('bottom_left')
           .when(rows.length > 0, (el) => el.content(this.list(t, rows))))
         .when(Boolean(note), (el) => el.child(mono(t, note ?? '', 11.5, t.warn).px(12).pt(5))))
   }
