@@ -6,8 +6,10 @@
 //   { t: 'user', text }                       what the person sent
 //   { t: 'text', md, streaming }              an answer block, growing while streaming
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
-// The rest of the model (thinking, tool, subtask, todo, plan, approval, question, divider, meta)
-// comes with the parts of the chat that make them.
+//   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
+// The rest of the model (thinking, tool, subtask, todo, plan, divider, meta) comes with the parts
+// of the chat that make them.
+import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
 export const emptyChat = () => ({
@@ -64,6 +66,10 @@ export function reduce(chat, e) {
       const items = settle(chat.items)
       return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
     }
+    case 'approval':
+    case 'question':
+    case 'answered':
+      return { ...chat, items: foldAsk(chat.items, e) }
     case 'exit':
       return { ...chat, turn: null, items: settle(chat.items), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
     default:

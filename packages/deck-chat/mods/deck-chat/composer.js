@@ -1,5 +1,5 @@
 // The input box under the chat: a growing multi-line field and the send button. Enter sends,
-// Shift+Enter starts a new line. The bar under the field leaves room for the pickers.
+// Shift+Enter starts a new line. The bar under the field holds the pickers the pane gives it.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { Field, tr } from './ui.js'
@@ -35,8 +35,8 @@ export class Composer {
     cx.notify()
   }
 
-  /** ready: the agent can take a message now. */
-  render(t, { ready }, cx) {
+  /** ready: the agent can take a message now. tools: the pickers for the bar. */
+  render(t, { ready, tools = [] }, cx) {
     this.ready = ready
     this.field.sync(cx)
     const can = ready && Boolean(this.field.value().trim())
@@ -52,6 +52,7 @@ export class Composer {
         .border_color(this.focused ? t.accent + '80' : t.line2).bg(t.panel2).pl(12).pr(8).pt(8).pb(6)
         .child(Textarea.new(this.field.state()).w_full().text_size(13.5).text_color(t.foreground))
         .child(h_flex().w_full().mt(6).gap(2).items_center()
+          .children(tools)
           .child(div().flex_1())
           .child(send)))
   }

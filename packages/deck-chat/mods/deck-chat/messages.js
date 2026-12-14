@@ -11,7 +11,9 @@ import { duration, tildify } from './lib/format.js'
 const COLUMN = 780
 
 export class Messages {
-  constructor() {
+  /** asks: draws the cards the agent waits on (asks.js). */
+  constructor({ asks } = {}) {
+    this.asks = asks
     this.scroll = ScrollHandle.new()
     /** What the list showed last time, to tell when new output arrived. */
     this.shown = ''
@@ -62,6 +64,7 @@ export class Messages {
           .on_link_click((url, cx) => { if (/^[a-z][a-z0-9+.-]*:/i.test(url)) cx.open_url(url) }))
     }
     if (x.t === 'status') return mono(t, x.text, 12, t.warn).px(4)
+    if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
     return div()
   }
 
@@ -85,6 +88,7 @@ export class Messages {
     if (conn.state === 'replaced') return line(div(), tr('This chat is open in another pane.'), t.muted)
     if (conn.state === 'lost') return line(spinner(t), tr('Reconnecting…'), t.muted)
     if (conn.state !== 'live') return chat.items.length ? line(spinner(t), tr('Connecting…'), t.muted) : null
+    if (chat.status.state === 'blocked' && this.asks) return this.asks.waiting(t, chat.items)
     if (chat.turn || chat.status.state === 'working') {
       const since = chat.turn?.since
       return line(spinner(t), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
