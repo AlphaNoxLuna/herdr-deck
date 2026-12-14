@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv } from '../mods/deck-chat/lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, settling } from '../mods/deck-chat/lib/host.js'
 
 // herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
 // person's own `claude` wrapper are missing; an interactive login shell has both.
@@ -56,4 +56,15 @@ test('in CLI Mode an agent starts with the command Deck’s settings give it on 
   assert.deepEqual(cliArgv('claude', 'mac-mini', entries), ['claude'])
   assert.deepEqual(cliArgv('codex', 'company', null), ['codex'])
   assert.deepEqual(cliArgv('antigravity', null, undefined), ['agy'])
+})
+
+// On another machine Herdr can drop a pane split while the host terminal's adoption is still being
+// written there; the launch then splits again, and the dropped pane must not end the agent.
+test('a chat pane that goes away while its launch is still placing it isn’t the person closing it', () => {
+  const pending = { id: 'c-1', before: [], at: 1000 }
+  assert.equal(settling(pending, 'c-1', 3000), true)
+  assert.equal(settling(pending, 'c-2', 3000), false)
+  assert.equal(settling(null, 'c-1', 3000), false)
+  // A launch cut short doesn't spare its agent for good.
+  assert.equal(settling(pending, 'c-1', 60_000), false)
 })

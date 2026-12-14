@@ -4,10 +4,11 @@
 // where no Node 22 can run it, the agent starts in its terminal UI (CLI Mode) instead.
 import { appHome, exec, hc, focused, spaces, panes, run, shared, setShared, notify } from 'herdr'
 import { tr } from './ui.js'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv } from './lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv, newChatPane } from './lib/host.js'
 import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt } from './lib/remote.js'
 
-/** The chat pane a launch is about to split: { id, before (pane ids), at }. The new pane claims it. */
+/** The chat pane a launch is placing: { id, before (pane ids), at }. The new pane claims it; the
+ * launch clears it once the pane stays. */
 export const PENDING = 'deck.chat.pending'
 
 /** Product names, as the agent kinds are shown. */
@@ -92,9 +93,29 @@ export async function newChat(cx, { kind, model } = {}) {
   }
   if (!host) return fail(tr('The agent’s terminal didn’t show up in the tab.'))
 
-  setShared(PENDING, { id, before: panes().map((p) => p.pane), at: Date.now() })
-  // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
-  // without a frame of the two side by side.
-  if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
-  run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, machine } })
+  // Herdr can drop a split made while the host terminal's adoption is still being written to its
+  // machine (on mac-mini, most splits within a second of it): the chat pane is split again until one
+  // stays. Meanwhile deck.chat.pending names this chat, and a dropped pane leaves the agent be.
+  for (let tries = 1; ; tries++) {
+    const before = panes().map((p) => p.pane)
+    setShared(PENDING, { id, before, at: Date.now() })
+    // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
+    // without a frame of the two side by side.
+    if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
+    run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, machine } })
+    if ((await placed(cx, before)) !== 'dropped' || tries === 3) break
+  }
+  setShared(PENDING, null)
+}
+
+/** Watches the chat pane split after `before` (pane ids) for a moment: 'kept', 'dropped' (it showed,
+ * then went) or 'unseen'. */
+async function placed(cx, before) {
+  let seen = false
+  for (let i = 0; i < 25; i++) {
+    await cx.sleep(100)
+    if (newChatPane(panes(), before)) seen = true
+    else if (seen) return 'dropped'
+  }
+  return seen ? 'kept' : 'unseen'
 }

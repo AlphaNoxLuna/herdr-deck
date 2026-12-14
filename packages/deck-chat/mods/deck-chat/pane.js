@@ -9,7 +9,7 @@ import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
 import { PENDING } from './launch.js'
-import { newChatPane } from './lib/host.js'
+import { newChatPane, settling } from './lib/host.js'
 import { pickerFor } from './lib/models.js'
 
 /** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
@@ -63,7 +63,6 @@ export class ChatPane {
         return
       }
       this.pane = pane
-      setShared(PENDING, null)
       setShared(PANES, { ...map, [pane]: this.p.id })
       run('pane.rename', { pane, name: tr('Claude chat') })
       if (!panes().find((x) => x.pane === pane)?.zoomed) run('pane.zoom', { pane })
@@ -105,10 +104,13 @@ export class ChatPane {
     await cx.sleep(0)
     const gone = this.pane ? !panes().some((x) => x.pane === this.pane) : chatPanes() < before
     if (!gone) return this.conn.tunnel?.close()
-    run('terminal.kill', { terminal: this.p.terminal })
-    this.conn.forget()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)
+    // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
+    // carries on with the agent.
+    if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
+    run('terminal.kill', { terminal: this.p.terminal })
+    this.conn.forget()
   }
 }

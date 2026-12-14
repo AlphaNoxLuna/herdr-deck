@@ -37,6 +37,16 @@ export function bridgeArgs({ kind, hand, model }) {
 /** Where a chat's bridge writes its port and token (lib/protocol.js), private to this person. */
 export const handPath = (appHome, id) => `${appHome}/data/deck-chat/${id}.json`
 
+/** How long a launch may go on placing its chat pane (shared `deck.chat.pending`). */
+export const SETTLE_MS = 10_000
+
+/**
+ * Whether chat `id`'s launch is still placing its pane (`pending`: shared `deck.chat.pending`), so
+ * the pane going away is Herdr dropping the split, not the person closing the chat. Only for a
+ * while: a launch cut short doesn't spare its agent for good.
+ */
+export const settling = (pending, id, now) => Boolean(pending && pending.id === id && now - pending.at < SETTLE_MS)
+
 /** The deck-chat pane among `panes` that isn't in `before` (pane ids), or null. */
 export function newChatPane(panes, before) {
   const had = new Set(before)
