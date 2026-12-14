@@ -70,6 +70,11 @@ export class Messages {
     const chat = conn.chat
     const line = (lead, text, color = t.fg2) => h_flex().gap(8).items_center().mt(6).mb(4).p(4)
       .font_family(MONO).text_size(12).text_color(color).child(lead).child(text)
+    if (chat.ended?.missing) {
+      return v_flex().gap(4).mt(6).p(4)
+        .child(mono(t, tr('{command} wasn’t found on {machine}.', { command: chat.ended.missing, machine: conn.machine ?? tr('this computer') }), 12, t.warn))
+        .child(mono(t, tr('Install it there, or add it to the PATH your login shell sets up.'), 12, t.dim))
+    }
     if (conn.state === 'ended' || chat.ended) {
       const e = chat.ended
       return v_flex().gap(4).mt(6).p(4)
@@ -83,13 +88,18 @@ export class Messages {
         .child(mono(t, tr('It needs Node 22 or newer in your login shell. Its terminal shows why.'), 12, t.dim))
     }
     if (conn.state === 'replaced') return line(div(), tr('This chat is open in another pane.'), t.muted)
-    if (conn.state === 'lost') return line(spinner(t), tr('Reconnecting…'), t.muted)
-    if (conn.state !== 'live') return chat.items.length ? line(spinner(t), tr('Connecting…'), t.muted) : null
+    if (conn.state === 'lost') return this.trying(t, line(spinner(t), tr('Reconnecting…'), t.muted), conn)
+    if (conn.state !== 'live') return chat.items.length ? this.trying(t, line(spinner(t), tr('Connecting…'), t.muted), conn) : null
     if (chat.turn || chat.status.state === 'working') {
       const since = chat.turn?.since
       return line(spinner(t), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
     }
     return null
+  }
+
+  /** A line saying the pane is trying to reach its bridge, with why the last try failed, if it did. */
+  trying(t, el, conn) {
+    return conn.problem ? v_flex().child(el).child(mono(t, conn.problem, 11.5, t.dim).px(4)) : el
   }
 
   /** Before the first message: which agent this is, where it works, and with what. */
@@ -105,7 +115,7 @@ export class Messages {
       .child(tile)
       .child(div().text_size(15).text_color(t.foreground).child(program?.name && program.agent ? program.name : 'Claude Code'))
       .child(mono(t, where, 11.5, t.dim))
-      .when(conn.state === 'starting' || conn.state === 'connecting', (el) => el.child(h_flex().gap(8).items_center().mt(10)
-        .child(spinner(t)).child(mono(t, conn.state === 'starting' ? tr('Starting Claude…') : tr('Connecting…'), 12, t.muted))))
+      .when(conn.state === 'starting' || conn.state === 'connecting', (el) => el.child(this.trying(t, h_flex().gap(8).items_center().mt(10)
+        .child(spinner(t)).child(mono(t, conn.state === 'starting' ? tr('Starting Claude…') : tr('Connecting…'), 12, t.muted)), conn)))
   }
 }

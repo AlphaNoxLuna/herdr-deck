@@ -54,6 +54,11 @@ test('the CLI exiting marks the chat ended, with how and why', () => {
   assert.equal(chat.items.find((x) => x.t === 'text').streaming, false)
 })
 
+test('a CLI that was never found ends the chat with the command it looked for', () => {
+  const chat = fold(n([{ type: 'exit', code: 127, signal: null, stderr: 'spawn claude ENOENT', missing: 'claude' }], 10), fold(TURN))
+  assert.deepEqual(chat.ended, { code: 127, signal: null, stderr: 'spawn claude ENOENT', missing: 'claude' })
+})
+
 test('folding never changes the chat it was given', () => {
   const before = fold(TURN)
   const copy = structuredClone(before)

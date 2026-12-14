@@ -82,12 +82,13 @@ export class ChatPane {
 
   async close(cx) {
     // close() runs both when this pane closes and when the app quits. Only a closed pane is gone
-    // from panes() a moment later; then the agent ends with it.
+    // from panes() a moment later; then the agent ends with it. A tunnel to another machine goes
+    // either way: the pane makes a new one when it comes back.
     const chatPanes = () => panes().filter((x) => x.mod === 'deck-chat').length
     const before = chatPanes()
     await cx.sleep(0)
     const gone = this.pane ? !panes().some((x) => x.pane === this.pane) : chatPanes() < before
-    if (!gone) return
+    if (!gone) return this.conn.tunnel?.close()
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
     const map = { ...(shared(PANES) ?? {}) }

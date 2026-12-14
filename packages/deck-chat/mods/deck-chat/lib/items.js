@@ -20,7 +20,7 @@ export const emptyChat = () => ({
   items: [],
   /** The turn in progress ({ since: ms }), or null. */
   turn: null,
-  /** How the CLI ended ({ code, signal, stderr }), or null while it runs. */
+  /** How the CLI ended ({ code, signal, stderr, missing? }), or null while it runs. */
   ended: null,
 })
 
@@ -65,7 +65,7 @@ export function reduce(chat, e) {
       return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
     }
     case 'exit':
-      return { ...chat, turn: null, items: settle(chat.items), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
+      return { ...chat, turn: null, items: settle(chat.items), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '', ...(e.missing ? { missing: e.missing } : {}) } }
     default:
       return chat
   }

@@ -26,7 +26,8 @@ const { osc7501, logLine } = await import('./lib/terminal.js')
 
 /** A bridge no pane ever reached (its launch was cut short) ends after this long. */
 const ORPHAN_MS = 120_000
-/** After the CLI exits, the pane gets this long to hear about it before the bridge ends. */
+/** After the CLI exits, the pane gets this long to hear about it before the bridge ends; a bridge
+ * no pane has reached yet waits for one first (up to ORPHAN_MS). */
 const LINGER_MS = 1000
 
 const { values: opt } = parseArgs({
@@ -58,9 +59,12 @@ const server = createBridgeServer({
   },
 })
 
+/** The CLI's command, when it wasn't found on PATH: the exit event names it. */
+let missing = null
+
 const io = {
   emit(event) {
-    const e = server.emit(event)
+    const e = server.emit(event.type === 'exit' && missing ? { ...event, missing } : event)
     if (e.type === 'turn_end') log(`turn ended · ${e.ok ? 'ok' : `failed: ${e.error}`}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
   },
   write: (obj) => { if (cli.stdin.writable) cli.stdin.write(JSON.stringify(obj) + '\n') },
@@ -100,9 +104,17 @@ const cliEnded = (code, signal) => {
   ended = true
   log(`${command} exited (${signal ?? `code ${code}`})`)
   adapter.exit(code, signal)
-  setTimeout(() => shutdown(`${command} ended`), LINGER_MS)
+  const linger = () => {
+    if (server.everConnected()) setTimeout(() => shutdown(`${command} ended`), LINGER_MS)
+    else setTimeout(linger, 100)
+  }
+  linger()
 }
 cli.on('error', (err) => {
+  if (err.code === 'ENOENT') {
+    missing = command
+    log(`${command} was not found on PATH: ${process.env.PATH}`)
+  }
   adapter.stderr(`${err.message}\n`)
   cliEnded(127, null)
 })

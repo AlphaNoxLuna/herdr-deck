@@ -32,7 +32,8 @@
 //   text_delta  { id, text }                     …grows…
 //   text_end    { id }                           …and is complete
 //   turn_end    { ok, error?, usage?, costUsd?, ms? }   error: the agent's own words
-//   exit        { code, signal, stderr }         the CLI ended (stderr: its last words); the bridge ends after it
+//   exit        { code, signal, stderr, missing? }  the CLI ended (stderr: its last words; missing: its
+//                                                command, when that wasn't found on PATH); the bridge ends after it
 
 /**
  * @typedef {{ type: 'hello', after: number, bridge: string | null }
@@ -51,7 +52,7 @@
  *   | { type: 'text_delta', id: string, text: string }
  *   | { type: 'text_end', id: string }
  *   | { type: 'turn_end', ok: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
- *   | { type: 'exit', code: number | null, signal: string | null, stderr: string })} ChatEvent
+ *   | { type: 'exit', code: number | null, signal: string | null, stderr: string, missing?: string })} ChatEvent
  */
 
 /** Control lines, which carry no seq and are never buffered. */

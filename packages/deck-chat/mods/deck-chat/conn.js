@@ -1,12 +1,14 @@
 // The chat pane's line to its bridge (lib/protocol.js): reads the bridge's handshake file, connects
 // over TCP, shows the token, says hello with the last event it has, and folds every event into the
 // chat (lib/items.js). A dropped connection is tried again while the host terminal lives; the bridge
-// replays what was missed.
+// replays what was missed. A bridge on another machine is reached through an ssh tunnel (tunnel.js),
+// made afresh for every connection.
 import net from 'net'
 import { Buffer } from 'buffer'
-import { readTextFile, terminals } from 'herdr'
+import { readTextFile, terminals, machines } from 'herdr'
 import { CONTROL, createLineReader } from './lib/protocol.js'
 import { emptyChat, reduce } from './lib/items.js'
+import { Tunnel } from './tunnel.js'
 
 /** Chats by id, kept across reloads of the mod so a reloaded pane shows its chat at once and asks
  * the bridge only for what came after. */
@@ -18,21 +20,27 @@ const START_MS = 30_000
 const RETRY_MS = [250, 500, 1000, 2000, 4000]
 
 export class Connection {
-  /** props: the chat pane's { id, hand, terminal }. */
+  /** props: the chat pane's { id, hand, terminal, machine }. */
   constructor(p) {
     this.id = p.id
     this.hand = p.hand
     this.terminal = p.terminal
+    /** The machine the bridge runs on (null: this computer), and the tunnel there. */
+    this.machine = p.machine ?? null
+    this.tunnel = this.machine ? new Tunnel(this.id, this.machine) : null
     const k = kept().get(this.id)
     this.chat = k?.chat ?? emptyChat()
     this.bridge = k?.bridge ?? null
     /** starting (no bridge yet) | connecting | live | lost (trying again) | ended | replaced | failed */
     this.state = 'starting'
+    /** Why the last try to reach a bridge on another machine failed (ssh's words), or null. */
+    this.problem = null
     this.sock = null
   }
 
-  /** Whether the host terminal is still running. */
+  /** Whether the host terminal is still running; while its machine is out of reach, it may be. */
   hostAlive() {
+    if (this.machine && machines().find((m) => m.name === this.machine)?.layout !== 'ready') return true
     const t = terminals().find((x) => x.address === this.terminal)
     return t ? t.state === 'live' : false
   }
@@ -70,7 +78,7 @@ export class Connection {
 
   async handshake() {
     try {
-      const h = JSON.parse((await readTextFile(this.hand)) ?? 'null')
+      const h = JSON.parse((await readTextFile(this.hand, { on: this.machine })) ?? 'null')
       return h?.port && h?.token ? h : null
     } catch {
       return null
@@ -82,10 +90,13 @@ export class Connection {
   async session(cx, hand, changed) {
     let sock
     try {
-      sock = await net.connect('127.0.0.1', hand.port)
+      const port = this.tunnel ? await this.tunnel.open(hand.port) : hand.port
+      sock = await net.connect('127.0.0.1', port)
       await sock.write(`${hand.token}\n`)
       await sock.write(JSON.stringify({ type: 'hello', after: this.chat.seq, bridge: this.bridge }) + '\n')
-    } catch {
+    } catch (e) {
+      if (this.tunnel) this.problem = String(e?.message ?? e)
+      await this.tunnel?.close()
       return 'failed'
     }
     this.sock = sock
@@ -112,6 +123,7 @@ export class Connection {
             if (m.reset) this.chat = emptyChat()
             this.bridge = m.bridge
             this.state = 'live'
+            this.problem = null
             how = 'live'
           }
           continue
@@ -125,6 +137,7 @@ export class Connection {
     try {
       sock.close()
     } catch {}
+    await this.tunnel?.close()
     return how
   }
 
@@ -135,9 +148,10 @@ export class Connection {
     return true
   }
 
-  /** The pane is gone for good: forget its chat. */
+  /** The pane is gone for good: forget its chat, stop its tunnel. */
   forget() {
     kept().delete(this.id)
+    this.tunnel?.sweep()
     try {
       this.sock?.close()
     } catch {}
