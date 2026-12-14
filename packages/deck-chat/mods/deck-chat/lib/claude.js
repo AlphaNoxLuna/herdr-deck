@@ -129,12 +129,32 @@ export function createClaude(opts, io) {
   let sent = 0
   let asked = 0
   let stderr = ''
+  /** The CLI's commands as `initialize` lists them, for the / menu. */
+  let commands = null
+  /** Commands only the CLI's terminal UI runs (init's `terminal_slash_commands`): not for the menu. */
+  let tuiOnly = new Set(['doctor', 'send-to-project', 'color', 'focus', 'reload-plugins'])
+  let toldCommands = ''
+  /** A turn is running (from a message sent until its result). */
+  let busy = false
+  /** The person stopped the running turn; its result is the interruption, not a failure. */
+  let stopping = false
 
   const tellSession = (fields) => {
     const changed = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== undefined && session[k] !== v))
     if (!Object.keys(changed).length) return
     Object.assign(session, changed)
     io.emit({ type: 'session', ...changed })
+  }
+
+  const tellCommands = () => {
+    if (!commands) return
+    const list = commands
+      .filter((c) => c?.name && !c.name.startsWith('__') && !tuiOnly.has(c.name))
+      .map((c) => ({ name: c.name, about: c.description ?? '', hint: c.argumentHint ?? '' }))
+    const said = JSON.stringify(list)
+    if (said === toldCommands) return
+    toldCommands = said
+    io.emit({ type: 'session', commands: list })
   }
 
   /** Sends a control request; resolves with the CLI's `response`, or rejects with its error. */
@@ -222,10 +242,11 @@ export function createClaude(opts, io) {
     await readSettings()
   }
 
-  /** Hands a message to the CLI, under a line saying which model and effort answer it. */
-  function deliver(text) {
+  /** Hands a message (its content: words, or blocks with pictures) to the CLI, under a line saying
+   * which model and effort answer it. */
+  function deliver(content) {
     if (session.model) io.emit({ type: 'meta', model: session.model, effort: session.effort ?? null })
-    io.write({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' })
+    io.write({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' })
   }
 
   function streamed(m) {
@@ -308,12 +329,17 @@ export function createClaude(opts, io) {
 
   function finished(m) {
     for (const id of [...pending.keys()]) withdraw(id)
-    // A turn the person stopped (a denial interrupts it) ends as `aborted_…`: not a failure.
-    const ok = !m.is_error || /^aborted/.test(m.terminal_reason ?? '')
+    // A turn stopped (the stop button, or a denial, which interrupts it) ends as `aborted_…`: not a
+    // failure. Only the person's stop leaves the interrupted mark.
+    const aborted = /^aborted/.test(m.terminal_reason ?? '')
+    const ok = !m.is_error || aborted
+    const interrupted = stopping && (aborted || Boolean(m.is_error))
+    busy = false
+    stopping = false
     io.emit({
       type: 'turn_end',
       ok,
-      ...(ok ? {} : { error: m.result || (m.errors ?? []).join('\n') || m.subtype }),
+      ...(interrupted ? { interrupted: true } : ok ? {} : { error: m.result || (m.errors ?? []).join('\n') || m.subtype }),
       ...(m.usage ? { usage: m.usage } : {}),
       ...(m.total_cost_usd !== undefined ? { costUsd: m.total_cost_usd } : {}),
       ...(m.duration_ms !== undefined ? { ms: m.duration_ms } : {}),
@@ -326,15 +352,19 @@ export function createClaude(opts, io) {
     control,
 
     start() {
-      tellSession({ kind: 'claude', app: CLAUDE_APP, cwd: opts.cwd, sessionId: opts.resume ?? opts.sessionId })
+      tellSession({ kind: 'claude', app: CLAUDE_APP, cwd: opts.cwd, sessionId: opts.resume ?? opts.sessionId, images: true })
       io.status('idle')
       listModels()
       readSettings()
-      // The mode it begins in (the person's settings may name one) is known before the first message.
-      control({ subtype: 'initialize' }).then(
-        (r) => tellSession({ permissionMode: r?.current_permission_mode }),
-        (err) => io.log(`initialize failed: ${err.message}`),
-      )
+      // The mode it begins in (the person's settings may name one) is known before the first message,
+      // and so are the commands for the / menu. The reply also names the account: nothing else is kept.
+      control({ subtype: 'initialize' }).then((r) => {
+        tellSession({ permissionMode: r?.current_permission_mode })
+        if (Array.isArray(r?.commands)) {
+          commands = r.commands
+          tellCommands()
+        }
+      }, (err) => io.log(`initialize failed: ${err.message}`))
     },
 
     line(text) {
@@ -346,13 +376,20 @@ export function createClaude(opts, io) {
         return
       }
       if (m.type === 'stream_event') return streamed(m)
-      if (m.type === 'system' && m.subtype === 'init') return tellSession({ sessionId: m.session_id, model: m.model, permissionMode: m.permissionMode })
+      if (m.type === 'system' && m.subtype === 'init') {
+        if (Array.isArray(m.terminal_slash_commands)) {
+          tuiOnly = new Set(m.terminal_slash_commands)
+          tellCommands()
+        }
+        return tellSession({ sessionId: m.session_id, model: m.model, permissionMode: m.permissionMode })
+      }
       if (m.type === 'system' && m.subtype === 'status' && m.permissionMode) return tellSession({ permissionMode: m.permissionMode })
-      if (m.type === 'system' && m.subtype === 'compact_boundary') return io.emit({ type: 'boundary', boundary: 'compact' })
+      if (m.type === 'system' && m.subtype === 'compact_boundary') return io.emit({ type: 'boundary', kind: 'compact' })
       if (m.type === 'user' && m.isReplay) return echoed(m)
       if (m.type === 'user') return resulted(m)
       if (m.type === 'assistant') return said(m)
       if (m.type === 'result') return finished(m)
+      if (m.type === 'conversation_reset') return io.emit({ type: 'boundary', kind: 'clear' })
       if (m.type === 'control_request') return requested(m)
       if (m.type === 'control_response') return answered(m.response)
       if (m.type === 'control_cancel_request' && withdraw(m.request_id)) return stillWaiting()
@@ -365,18 +402,33 @@ export function createClaude(opts, io) {
     command(cmd) {
       if (cmd.type === 'send') {
         const id = `you-${++sent}`
+        const images = cmd.images ?? []
         unechoed.push(id)
+        // Pictures go as image blocks ahead of the words; plain words as a string.
+        const content = images.length
+          ? [...images.map((x) => ({ type: 'image', source: { type: 'base64', media_type: x.mediaType, data: x.data } })), ...(cmd.text ? [{ type: 'text', text: cmd.text }] : [])]
+          : cmd.text
+        busy = true
         io.emit({ type: 'turn_start' })
-        io.emit({ type: 'user', id, text: cmd.text })
+        io.emit({ type: 'user', id, text: cmd.text, ...(images.length ? { images: images.map(({ mediaType, ref }) => ({ mediaType, ref })) } : {}) })
         io.status('working')
         const staged = Boolean(cmd.model || cmd.effort)
-        if (!staged && !switching) return deliver(cmd.text)
+        if (!staged && !switching) return deliver(content)
         const mine = (switching ?? Promise.resolve())
           .then(() => staged && apply(cmd))
-          .then(() => deliver(cmd.text))
+          .then(() => deliver(content))
           .finally(() => { if (switching === mine) switching = null })
         switching = mine
+      } else if (cmd.type === 'clear') {
+        // The CLI starts a new session for /clear and doesn't echo it back.
+        if (busy) return
+        busy = true
+        io.write({ type: 'user', message: { role: 'user', content: '/clear' }, parent_tool_use_id: null, session_id: '' })
+        io.emit({ type: 'turn_start' })
+        io.status('working')
       } else if (cmd.type === 'interrupt') {
+        // Harmless when nothing runs; only a running turn ends as interrupted.
+        if (busy) stopping = true
         control({ subtype: 'interrupt' }).catch((e) => io.log(`interrupt failed: ${e.message}`))
       } else if (cmd.type === 'answer') {
         answer(cmd)
