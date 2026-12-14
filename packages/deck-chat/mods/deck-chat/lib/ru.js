@@ -20,4 +20,13 @@ export const RU = {
   'The chat bridge didn’t start.': 'Мост чата не запустился.',
   'It needs Node 22 or newer in your login shell. Its terminal shows why.': 'Нужен Node 22 или новее в оболочке входа. Причина видна в его терминале.',
   'This chat is open in another pane.': 'Этот чат открыт в другой панели.',
+  Model: 'Модель',
+  'Reasoning effort': 'Глубина рассуждений',
+  'effort {level}': 'глубина {level}',
+  '{name} · effort': '{name} · глубина рассуждений',
+  'Takes effect from your next message.': 'Применится со следующего сообщения.',
+  Next: 'Далее',
+  current: 'текущая',
+  'More models': 'Другие модели',
+  'No models listed yet.': 'Список моделей ещё не получен.',
 }

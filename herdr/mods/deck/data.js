@@ -21,7 +21,7 @@ import { agentEntriesConfig, tr } from './ui.js'
 // at the top level: a broken save runs its top-level code but keeps the old build (AGENTS.md).
 function store() {
   const s = (globalThis[Symbol.for('herdr.deck.data')] ??= {})
-  s.usage ??= new Map() // address → { kind, at, cfg, heartbeat, size, file, name, fresh, summary, error, inflight }
+  s.usage ??= new Map() // address → { kind, at, cfg, heartbeat, cost, size, file, name, fresh, summary, error, inflight }
   s.machines ??= new Map() // machine key → { at, accounts, error, inflight }
   s.agQuota ??= new Map() // machine key → { at, windows, error, inflight }
   s.claudeSetup ??= new Map() // `${machineKey}:${cfg}` → { inflight, error }
@@ -265,6 +265,8 @@ function loadUsage(cx, a) {
         kind: a.kind, at: Date.now(), inflight: 0,
         cfg: out.cfg ?? prev?.cfg ?? null,
         heartbeat: hb,
+        // What a Deck Chat bridge says its session has cost so far (null for an agent in its own UI).
+        cost: out.cost,
         file: out.file, size: out.size, name: out.name || hb?.title || null, fresh: out.fresh,
         error: r.code === 0 ? null : r.stderr.trim() || `exit ${r.code}`,
       }

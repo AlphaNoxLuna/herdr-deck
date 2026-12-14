@@ -8,14 +8,15 @@
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
 //   { t: 'status', interrupted: true }        the person stopped the turn here
 //   { t: 'divider', kind: 'clear' }           the context was cleared here; a new session follows
-// The rest of the model (thinking, tool, subtask, todo, plan, approval, question, meta)
+//   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
+// The rest of the model (thinking, tool, subtask, todo, plan, approval, question)
 // comes with the parts of the chat that make them.
 
 /** A chat before any event. */
 export const emptyChat = () => ({
   /** The highest event seq folded in. */
   seq: 0,
-  /** What the agent is: kind, app, cwd, sessionId, model, permissionMode. */
+  /** What the agent is: kind, app, cwd, sessionId, model, effort, models, permissionMode. */
   session: {},
   /** As OSC 7501 reports it: { state: 'idle' | 'working' | 'blocked', kind? }. */
   status: { state: 'idle' },
@@ -61,6 +62,10 @@ export function reduce(chat, e) {
       return { ...chat, turn: { since: e.at ?? null }, turns: (chat.turns ?? 0) + 1 }
     case 'user':
       return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text, ...(e.images?.length ? { images: e.images } : {}) }] }
+    case 'meta': {
+      const name = chat.session.models?.find((m) => m.id === e.model)?.name ?? e.model
+      return { ...chat, items: [...chat.items, { t: 'meta', id: `meta-${e.seq}`, model: name, effort: e.effort ?? null }] }
+    }
     case 'text_start':
       return { ...chat, items: [...chat.items, { t: 'text', id: e.id, md: '', streaming: true }] }
     case 'text_delta':
