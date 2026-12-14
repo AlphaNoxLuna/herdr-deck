@@ -11,10 +11,96 @@
 //   exit(code, sig)  the CLI ended
 // and it answers through io: emit(event), write(object for the CLI's stdin), log(text), status(state, kind?).
 
+import { claudeCard, claudeDone, claudeTodos, nextTasks } from './claudetools.js'
+import { PLAN_OPTIONS } from './protocol.js'
+
 export const CLAUDE_APP = 'claude-code'
 
 /** stderr kept for the exit event: the CLI's last words, not its whole life. */
 const STDERR_KEEP = 2000
+
+/**
+ * The card a `can_use_tool` request becomes (lib/protocol.js `approval` or `question`). "Always allow"
+ * offers only the request's own rules, and only for this session: sent back as suggested they would
+ * be written to the project's settings, and its mode suggestion would switch the whole session to
+ * accepting edits. A file edit has no rule to offer, only that mode, so for edits that is "always".
+ */
+function cardFor(id, r) {
+  const input = r.input ?? {}
+  const toolUseId = r.tool_use_id
+  if (r.tool_name === 'AskUserQuestion') {
+    const questions = (input.questions ?? []).map((q) => ({
+      text: q.question,
+      ...(q.header ? { header: q.header } : {}),
+      options: (q.options ?? []).map((o) => (o.description ? { label: o.label, about: o.description } : { label: o.label })),
+      ...(q.multiSelect ? { multi: true } : {}),
+    }))
+    return { type: 'question', id, questions, toolUseId }
+  }
+  if (r.tool_name === 'ExitPlanMode') return { type: 'question', id, kind: 'plan', plan: input.plan ?? '', toolUseId }
+  const rules = alwaysRules(r)
+  const detail = input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.pattern ?? input.query ?? r.description ?? JSON.stringify(input)
+  const about = input.command && r.description ? r.description : undefined
+  return {
+    type: 'approval', id, tool: r.display_name ?? r.tool_name, detail: String(detail),
+    ...(about ? { about } : {}),
+    ...(rules ? { always: rules.map((x) => x.ruleContent ?? x.toolName).join(', ') } : { alwaysEdits: true }),
+    toolUseId,
+  }
+}
+
+/** What the CLI hears for an approval card's choice ('once' | 'always' | 'deny'), or null. */
+function approvalAnswer(r, choice) {
+  const input = r.input ?? {}
+  if (choice === 'once') return { behavior: 'allow', updatedInput: input }
+  if (choice === 'always') {
+    const rules = alwaysRules(r)
+    const updatedPermissions = rules
+      ? [{ type: 'addRules', rules, behavior: 'allow', destination: 'session' }]
+      : [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]
+    return { behavior: 'allow', updatedInput: input, updatedPermissions }
+  }
+  // Interrupting ends the turn, so the agent waits for the person instead of trying another way.
+  if (choice === 'deny') return { behavior: 'deny', message: 'The user denied this.', interrupt: true }
+  return null
+}
+
+/**
+ * What the CLI hears for a question card's answers, one per question: { picks: option indexes,
+ * other?: the person's own words }. AskUserQuestion takes each answer as text under the question's
+ * own words, several picks joined with commas.
+ */
+function questionAnswer(r, answers) {
+  const input = r.input ?? {}
+  if (r.tool_name === 'ExitPlanMode') return planAnswer(input, answers?.[0])
+  const questions = input.questions ?? []
+  if (!Array.isArray(answers) || answers.length !== questions.length) return null
+  const text = (q, a) => [...(a.picks ?? []).map((i) => q.options?.[i]?.label).filter(Boolean), a.other?.trim()].filter(Boolean).join(', ')
+  return { behavior: 'allow', updatedInput: { ...input, answers: Object.fromEntries(questions.map((q, i) => [q.question, text(q, answers[i])])) } }
+}
+
+/** What the CLI hears for a plan card's answer: start (accepting edits or asking before them), keep
+ * planning and wait for the person, or keep planning with what the person wrote. */
+function planAnswer(input, a) {
+  if (!a) return null
+  const other = a.other?.trim()
+  if (other) return { behavior: 'deny', message: `The user wants changes to the plan before you start: ${other}` }
+  const pick = PLAN_OPTIONS[a.picks?.[0]]
+  if (pick === 'edit') return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] }
+  if (pick === 'ask') return { behavior: 'allow', updatedInput: input }
+  if (pick === 'keep') return { behavior: 'deny', message: 'The user wants to keep planning.', interrupt: true }
+  return null
+}
+
+/** The rules "always allow" adds: the request's own, or one for the whole tool when it suggests
+ * nothing; none (null) when the only suggestion is to accept edits. */
+function alwaysRules(r) {
+  const suggested = r.permission_suggestions ?? []
+  const rules = suggested.filter((s) => s.type === 'addRules').flatMap((s) => s.rules ?? [])
+  if (rules.length) return rules
+  if (suggested.some((s) => s.type === 'setMode' && s.mode === 'acceptEdits')) return null
+  return [{ toolName: r.tool_name }]
+}
 
 /**
  * opts: { cwd, sessionId (a new session's id) | resume (an existing one's), model? }.
@@ -23,6 +109,10 @@ export function createClaude(opts, io) {
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages', '--permission-prompt-tool', 'stdio',
+    // Without it thinking blocks stream empty (`-p` defaults to "updates"). Not in --help, works on 2.1.345+.
+    '--thinking-display', 'summarized',
+    // Without it the CLI refuses to switch to bypassPermissions later; it bypasses nothing by itself.
+    '--allow-dangerously-skip-permissions',
   ]
   if (opts.resume) args.push('--resume', opts.resume)
   else if (opts.sessionId) args.push('--session-id', opts.sessionId)
@@ -34,8 +124,14 @@ export function createClaude(opts, io) {
   const unechoed = []
   /** Content blocks being streamed, by `<message id>:<index>`, to their type. */
   const blocks = new Map()
+  /** Tool calls waiting for their result, by tool use id: { name, input }. */
+  const calls = new Map()
+  /** The task list TaskCreate and TaskUpdate keep: [{ id, text, state }]. */
+  let tasks = []
   /** Control requests sent to the CLI and waiting for its answer, by request id. */
   const waiting = new Map()
+  /** The CLI's requests waiting for the person, by request id: { r: the request, card: its event }. */
+  const pending = new Map()
   /** The last message still waiting on a switch of model or effort, so messages keep their order. */
   let switching = null
   let sent = 0
@@ -64,15 +160,43 @@ export function createClaude(opts, io) {
     else w.resolve(response.response ?? null)
   }
 
-  /** A request from the CLI. Approvals are refused until the pane can ask the person (approval cards). */
+  /** A request from the CLI. Asking to use a tool becomes a card the person answers (`answer`). */
   function requested(m) {
     const r = m.request ?? {}
     if (r.subtype === 'can_use_tool') {
-      io.log(`refused ${r.tool_name}: this chat can't ask for approval yet`)
-      io.write({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { behavior: 'deny', message: 'This chat cannot ask the person for approval yet, so the tool was not run.' } } })
+      const card = cardFor(m.request_id, r)
+      pending.set(m.request_id, { r, card })
+      io.emit(card)
+      io.status('blocked', card.type === 'approval' ? 'permission' : 'question')
       return
     }
     io.write({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `Unsupported control request subtype: ${r.subtype}` } })
+  }
+
+  /** The person answered a card (lib/protocol.js `answer`): tell the CLI, record it, work on. */
+  function answer(cmd) {
+    const p = pending.get(cmd.id)
+    if (!p) return
+    const response = p.card.type === 'approval' ? approvalAnswer(p.r, cmd.choice) : questionAnswer(p.r, cmd.answers)
+    if (!response) return
+    pending.delete(cmd.id)
+    io.write({ type: 'control_response', response: { subtype: 'success', request_id: cmd.id, response } })
+    io.emit({ type: 'answered', id: cmd.id, ...(p.card.type === 'approval' ? { choice: cmd.choice } : { answers: cmd.answers }) })
+    stillWaiting()
+  }
+
+  /** Cards the person can no longer answer (the CLI withdrew them, or stopped) are withdrawn. */
+  function withdraw(id) {
+    if (!pending.delete(id)) return false
+    io.emit({ type: 'answered', id, cancelled: true })
+    return true
+  }
+
+  /** Blocked while any card waits, on the newest one; working again once none does. */
+  function stillWaiting() {
+    const last = [...pending.values()].at(-1)
+    if (last) io.status('blocked', last.card.type === 'approval' ? 'permission' : 'question')
+    else io.status('working')
   }
 
   /** The models the CLI offers, for the model picker. */
@@ -113,17 +237,69 @@ export function createClaude(opts, io) {
   }
 
   function streamed(m) {
+    // A subagent's work is its Subtask's, not the main conversation's.
+    if (m.parent_tool_use_id) return
     const e = m.event ?? {}
     const key = `${m.api_message_id}:${e.index}`
     if (e.type === 'content_block_start') {
-      const kind = e.content_block?.type
+      const block = e.content_block ?? {}
+      const kind = block.type === 'redacted_thinking' ? 'thinking' : block.type
       blocks.set(key, kind)
       if (kind === 'text') io.emit({ type: 'text_start', id: key })
+      else if (kind === 'thinking') io.emit({ type: 'thinking_start', id: key })
+      else if (kind === 'tool_use') called(block.id, block.name, {})
     } else if (e.type === 'content_block_delta') {
-      if (e.delta?.type === 'text_delta' && blocks.get(key) === 'text') io.emit({ type: 'text_delta', id: key, text: e.delta.text })
+      const d = e.delta ?? {}
+      if (d.type === 'text_delta' && blocks.get(key) === 'text') io.emit({ type: 'text_delta', id: key, text: d.text })
+      else if (d.type === 'thinking_delta' && d.thinking && blocks.get(key) === 'thinking') io.emit({ type: 'thinking_delta', id: key, text: d.thinking })
     } else if (e.type === 'content_block_stop') {
       if (blocks.get(key) === 'text') io.emit({ type: 'text_end', id: key })
+      else if (blocks.get(key) === 'thinking') io.emit({ type: 'thinking_end', id: key })
       blocks.delete(key)
+    }
+  }
+
+  /** A tool call began (input still empty) or its whole input arrived: the card, list or plan it makes. */
+  function called(id, name, input) {
+    calls.set(id, { name, input })
+    if (name === 'TodoWrite') {
+      if (input.todos) io.emit({ type: 'todo', todos: claudeTodos(input) })
+      return
+    }
+    if (name === 'ExitPlanMode') {
+      if (typeof input.plan === 'string' && input.plan.trim()) io.emit({ type: 'plan', id, md: input.plan })
+      return
+    }
+    const body = claudeCard(name, input)
+    if (body) io.emit({ type: 'tool', id, status: 'running', body })
+  }
+
+  /** A whole assistant message: the complete input of each tool call it holds. Its text and thinking
+   * came streamed already. */
+  function said(m) {
+    if (m.parent_tool_use_id) return
+    for (const c of m.message?.content ?? []) {
+      if (c.type === 'tool_use') called(c.id, c.name, c.input ?? {})
+    }
+  }
+
+  /** Tool results, which come back as a user message. */
+  function resulted(m) {
+    if (m.parent_tool_use_id) return
+    const content = m.message?.content
+    if (!Array.isArray(content)) return
+    for (const block of content) {
+      if (block.type !== 'tool_result') continue
+      const call = calls.get(block.tool_use_id)
+      if (!call) continue
+      calls.delete(block.tool_use_id)
+      const next = nextTasks(tasks, call.name, call.input, block, m.tool_use_result)
+      if (next) {
+        tasks = next
+        io.emit({ type: 'todo', todos: tasks.map(({ text, state }) => ({ text, state })) })
+      }
+      const done = claudeDone(call.name, call.input, block, m.tool_use_result)
+      if (done) io.emit({ type: 'tool', id: block.tool_use_id, ...done })
     }
   }
 
@@ -139,7 +315,9 @@ export function createClaude(opts, io) {
   }
 
   function finished(m) {
-    const ok = !m.is_error
+    for (const id of [...pending.keys()]) withdraw(id)
+    // A turn the person stopped (a denial interrupts it) ends as `aborted_…`: not a failure.
+    const ok = !m.is_error || /^aborted/.test(m.terminal_reason ?? '')
     io.emit({
       type: 'turn_end',
       ok,
@@ -160,6 +338,11 @@ export function createClaude(opts, io) {
       io.status('idle')
       listModels()
       readSettings()
+      // The mode it begins in (the person's settings may name one) is known before the first message.
+      control({ subtype: 'initialize' }).then(
+        (r) => tellSession({ permissionMode: r?.current_permission_mode }),
+        (err) => io.log(`initialize failed: ${err.message}`),
+      )
     },
 
     line(text) {
@@ -172,10 +355,14 @@ export function createClaude(opts, io) {
       }
       if (m.type === 'stream_event') return streamed(m)
       if (m.type === 'system' && m.subtype === 'init') return tellSession({ sessionId: m.session_id, model: m.model, permissionMode: m.permissionMode })
+      if (m.type === 'system' && m.subtype === 'status' && m.permissionMode) return tellSession({ permissionMode: m.permissionMode })
       if (m.type === 'user' && m.isReplay) return echoed(m)
+      if (m.type === 'user') return resulted(m)
+      if (m.type === 'assistant') return said(m)
       if (m.type === 'result') return finished(m)
       if (m.type === 'control_request') return requested(m)
       if (m.type === 'control_response') return answered(m.response)
+      if (m.type === 'control_cancel_request' && withdraw(m.request_id)) return stillWaiting()
     },
 
     stderr(text) {
@@ -198,12 +385,20 @@ export function createClaude(opts, io) {
         switching = mine
       } else if (cmd.type === 'interrupt') {
         control({ subtype: 'interrupt' }).catch((e) => io.log(`interrupt failed: ${e.message}`))
+      } else if (cmd.type === 'answer') {
+        answer(cmd)
+      } else if (cmd.type === 'mode') {
+        control({ subtype: 'set_permission_mode', mode: cmd.mode }).then(
+          (r) => tellSession({ permissionMode: r?.mode ?? cmd.mode }),
+          (err) => io.log(`permission mode ${cmd.mode} refused: ${err.message}`),
+        )
       }
     },
 
     exit(code, signal) {
       for (const w of waiting.values()) w.reject(new Error('claude exited'))
       waiting.clear()
+      for (const id of [...pending.keys()]) withdraw(id)
       io.emit({ type: 'exit', code, signal, stderr: stderr.trim() })
       io.status('idle')
     },

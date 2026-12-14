@@ -66,6 +66,78 @@ test('folding never changes the chat it was given', () => {
   assert.deepEqual(before, copy)
 })
 
+test('thinking shows live while it streams, then how long it took', () => {
+  const live = fold(n([
+    { type: 'thinking_start', id: 'm2:0' },
+    { type: 'thinking_delta', id: 'm2:0', text: 'Read first, ' },
+    { type: 'thinking_delta', id: 'm2:0', text: 'then edit.' },
+  ], 10), fold(TURN))
+  const x = live.items.at(-1)
+  assert.equal(x.t, 'thinking')
+  assert.equal(x.text, 'Read first, then edit.')
+  assert.equal(x.live, true)
+  const done = reduce(live, { seq: 13, at: 1000 + 12 + 4600, type: 'thinking_end', id: 'm2:0' })
+  assert.equal(done.items.at(-1).live, false)
+  assert.equal(done.items.at(-1).secs, 5)
+})
+
+test('a tool card stays where it began while its status and body change', () => {
+  const chat = fold(n([
+    { type: 'tool', id: 't1', status: 'running', body: { kind: 'read', path: '' } },
+    { type: 'text_start', id: 'm3:1' },
+    { type: 'tool', id: 't1', status: 'ok', body: { kind: 'read', path: '/w/a.js', lines: 3 } },
+  ], 10), fold(TURN))
+  const i = chat.items.findIndex((x) => x.id === 't1')
+  assert.equal(i, 2)
+  assert.deepEqual(chat.items[i], { t: 'tool', id: 't1', status: 'ok', body: { kind: 'read', path: '/w/a.js', lines: 3 } })
+})
+
+test('the todo list is one card, moved to where it last changed', () => {
+  const chat = fold(n([
+    { type: 'todo', todos: [{ text: 'A', state: 'doing' }] },
+    { type: 'tool', id: 't1', status: 'ok', body: { kind: 'read', path: '/a' } },
+    { type: 'todo', todos: [{ text: 'A', state: 'done' }] },
+  ], 10), fold(TURN))
+  const todos = chat.items.filter((x) => x.t === 'todo')
+  assert.equal(todos.length, 1)
+  assert.deepEqual(chat.items.at(-1), { t: 'todo', id: 'todo', todos: [{ text: 'A', state: 'done' }] })
+})
+
+test('a plan is a plan card', () => {
+  const chat = fold(n([{ type: 'plan', id: 'p1', md: '# Plan' }], 10), fold(TURN))
+  assert.deepEqual(chat.items.at(-1), { t: 'plan', id: 'p1', md: '# Plan' })
+})
+
+test('when the turn ends nothing is left thinking or running', () => {
+  const chat = fold(n([
+    { type: 'thinking_start', id: 'm2:0' },
+    { type: 'tool', id: 't1', status: 'running', body: { kind: 'command', cmd: 'sleep 9', output: '' } },
+    { type: 'turn_end', ok: false, error: 'aborted' },
+  ], 10), fold(TURN))
+  assert.equal(chat.items.find((x) => x.t === 'thinking').live, false)
+  assert.equal(chat.items.find((x) => x.t === 'tool').status, 'err')
+})
+
+test('a real turn with tools folds into the items the pane draws, in order', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { createClaude } = await import('../mods/deck-chat/lib/claude.js')
+  const lines = readFileSync(new URL('./fixtures/claude-tools-turn.ndjson', import.meta.url), 'utf8').trim().split('\n')
+  const events = []
+  const adapter = createClaude({ cwd: '/work', sessionId: 'S1' }, { emit: (e) => events.push(e), write: () => {}, log: () => {}, status: () => {} })
+  for (const l of lines) adapter.line(l)
+  const chat = fold(n(events))
+  const shape = chat.items.map((x) => (x.t === 'tool' ? `${x.body.kind}:${x.status}` : x.t))
+  assert.deepEqual(shape, [
+    'user', 'thinking', 'thinking',
+    'read:ok', 'search:ok', 'edit:ok', 'edit:ok', 'command:ok', 'command:err', 'thinking',
+    'todo', 'text',
+    'user', 'thinking', 'search:ok', 'thinking', 'text',
+  ])
+  assert.ok(chat.items.every((x) => !x.live && !x.streaming && x.status !== 'running'))
+  assert.deepEqual(chat.items.find((x) => x.t === 'todo').todos.map((x) => x.state), ['done', 'done', 'done'])
+  assert.ok(chat.items.filter((x) => x.t === 'text')[0].md.includes('```js\n  return exp * 1000 <= clock.now()\n```'))
+})
+
 test('a turn opens with a line naming the model and effort that answer it, by the name the CLI lists', () => {
   const chat = fold(n([
     { type: 'session', kind: 'claude', models: [{ id: 'claude-haiku-5-5', name: 'Haiku 5.5', efforts: ['low', 'high'] }] },
@@ -82,4 +154,15 @@ test('a turn opens with a line naming the model and effort that answer it, by th
     { t: 'meta', id: 'meta-8', model: 'claude-haiku-4-5-20251001', effort: null },
   ])
   assert.deepEqual(chat.items.map((x) => x.t), ['user', 'meta', 'user', 'meta'])
+})
+
+test('a plan already shown as a plan card is not repeated on the card that asks to approve it', () => {
+  const chat = fold(n([
+    { type: 'plan', id: 'toolu_p', md: '# Plan' },
+    { type: 'question', id: 'q1', kind: 'plan', plan: '# Plan', toolUseId: 'toolu_p' },
+    { type: 'question', id: 'q2', kind: 'plan', plan: '# Other', toolUseId: 'toolu_x' },
+  ], 10), fold(TURN))
+  assert.equal(chat.items.find((x) => x.id === 'q1').planShown, true)
+  assert.equal(chat.items.find((x) => x.id === 'q2').planShown, undefined)
+  assert.deepEqual(chat.items.filter((x) => x.t === 'plan').map((x) => x.md), ['# Plan'])
 })

@@ -20,13 +20,13 @@ const START_MS = 30_000
 const RETRY_MS = [250, 500, 1000, 2000, 4000]
 
 export class Connection {
-  /** props: the chat pane's { id, hand, terminal, machine }. */
+  /** props: the chat pane's { id, hand, terminal, on }. */
   constructor(p) {
     this.id = p.id
     this.hand = p.hand
     this.terminal = p.terminal
     /** The machine the bridge runs on (null: this computer), and the tunnel there. */
-    this.machine = p.machine ?? null
+    this.machine = p.on ?? null
     this.tunnel = this.machine ? new Tunnel(this.id, this.machine) : null
     const k = kept().get(this.id)
     this.chat = k?.chat ?? emptyChat()

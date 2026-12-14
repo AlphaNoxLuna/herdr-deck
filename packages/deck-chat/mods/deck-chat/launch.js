@@ -102,7 +102,7 @@ export async function newChat(cx, { kind, model } = {}) {
     // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
     // without a frame of the two side by side.
     if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
-    run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, machine } })
+    run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, on: machine } })
     if ((await placed(cx, before)) !== 'dropped' || tries === 3) break
   }
   setShared(PENDING, null)

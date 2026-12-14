@@ -16,6 +16,12 @@
 //                             they staged in the pickers, which the bridge switches to before the message.
 //   interrupt {}              stop the turn in progress. Esc pressed in the host terminal (what
 //                             `hc interrupt` does) does the same.
+//   answer { id, choice }     the person's answer to approval card `id`: 'once' | 'always' | 'deny'.
+//   answer { id, answers }    …or to question card `id`: one { picks, other? } per question, picks
+//                             being option indexes and other what the person wrote instead. A plan
+//                             card has one question whose options are PLAN_OPTIONS.
+//   mode   { mode }           switch the agent's permission mode now (Claude: default, acceptEdits,
+//                             plan, bypassPermissions).
 //   end    {}                 end the agent: the bridge stops the CLI and exits.
 //
 // Bridge → pane control lines (not numbered, not buffered):
@@ -39,14 +45,38 @@
 //   text_start  { id }                           an answer block begins…
 //   text_delta  { id, text }                     …grows…
 //   text_end    { id }                           …and is complete
+//   thinking_start { id }                        thinking begins, grows and ends the same way
+//   thinking_delta { id, text }
+//   thinking_end   { id }
+//   tool        { id, status, body }             a tool call: status 'running' | 'ok' | 'err', body a card
+//                                                of lib/tools.js; a later one with the same id replaces it
+//   todo        { todos }                        the agent's todo list now: [{ text, state: 'todo' | 'doing' | 'done' }]
+//   plan        { id, md }                       a plan the agent asks to carry out
 //   turn_end    { ok, error?, usage?, costUsd?, ms? }   error: the agent's own words
+//   approval    { id, tool, detail, about?, always? | alwaysEdits?, toolUseId? }
+//                                                the agent asks to use a tool and waits. detail: the
+//                                                command, file or address; about: what it's for;
+//                                                always: what "always allow" lets through for the rest
+//                                                of the session, or alwaysEdits: it accepts every edit
+//   question    { id, questions: [{ text, header?, options: [{ label, about? }], multi? }], toolUseId? }
+//                                                the agent asks the person and waits; multi: several
+//                                                options may be picked. Every question also takes words
+//                                                of the person's own ("other").
+//   question    { id, kind: 'plan', plan, toolUseId? }   the agent asks to leave plan mode and start
+//                                                on its plan (Markdown, '' when it wrote none)
+//   answered    { id, choice? | answers? | cancelled? }   card `id` was answered (as in `answer`), or
+//                                                the agent withdrew it (cancelled: true)
 //   exit        { code, signal, stderr, missing? }  the CLI ended (stderr: its last words; missing: its
 //                                                command, when that wasn't found on PATH); the bridge ends after it
 
 /**
+ * @typedef {{ picks: number[], other?: string }} Answer
+ *
  * @typedef {{ type: 'hello', after: number, bridge: string | null }
  *   | { type: 'send', text: string, model?: string, effort?: string }
  *   | { type: 'interrupt' }
+ *   | { type: 'answer', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[] }
+ *   | { type: 'mode', mode: string }
  *   | { type: 'end' }} Command
  *
  * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number }
@@ -62,9 +92,21 @@
  *   | { type: 'text_start', id: string }
  *   | { type: 'text_delta', id: string, text: string }
  *   | { type: 'text_end', id: string }
+ *   | { type: 'thinking_start' | 'thinking_end', id: string }
+ *   | { type: 'thinking_delta', id: string, text: string }
+ *   | { type: 'tool', id: string, status: 'running' | 'ok' | 'err', body: object }
+ *   | { type: 'todo', todos: { text: string, state: 'todo' | 'doing' | 'done' }[] }
+ *   | { type: 'plan', id: string, md: string }
  *   | { type: 'turn_end', ok: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
- *   | { type: 'exit', code: number | null, signal: string | null, stderr: string, missing?: string })} ChatEvent
+ *   | { type: 'exit', code: number | null, signal: string | null, stderr: string, missing?: string }
+ *   | { type: 'approval', id: string, tool: string, detail: string, about?: string, always?: string, alwaysEdits?: boolean, toolUseId?: string }
+ *   | { type: 'question', id: string, questions: { text: string, header?: string, options: { label: string, about?: string }[], multi?: boolean }[], toolUseId?: string }
+ *   | { type: 'question', id: string, kind: 'plan', plan: string, toolUseId?: string }
+ *   | { type: 'answered', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[], cancelled?: boolean })} ChatEvent
  */
+
+/** A plan card's options, in order: start accepting edits, start asking before edits, keep planning. */
+export const PLAN_OPTIONS = ['edit', 'ask', 'keep']
 
 /** Control lines, which carry no seq and are never buffered. */
 export const CONTROL = new Set(['welcome', 'replaced', 'ping'])

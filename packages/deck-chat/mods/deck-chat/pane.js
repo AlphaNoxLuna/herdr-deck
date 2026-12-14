@@ -8,6 +8,8 @@ import { Connection } from './conn.js'
 import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
+import { Asks } from './asks.js'
+import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
 import { newChatPane, settling } from './lib/host.js'
 import { pickerFor } from './lib/models.js'
@@ -20,9 +22,11 @@ export class ChatPane {
   constructor(cx, p) {
     this.p = p
     this.conn = new Connection(p)
-    this.messages = new Messages()
+    this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
+    this.messages = new Messages({ asks: this.asks })
     this.models = new ModelPicker({ onClose: () => this.composer.focus() })
     this.composer = new Composer({ onSend: (text) => this.send(text), onCommand: (text) => this.command(text) })
+    this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
     if (checking()) return
@@ -90,9 +94,17 @@ export class ChatPane {
     const chat = this.conn.chat
     const ready = this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
     const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
+    this.asks.sync(chat.items)
     return v_flex().id('chat-root').size_full().bg(t.background)
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready, tools: this.models.render(t, chat.session, program) }, cx))
+      .on_key_down((e, cx) => this.key(e, cx))
+      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
+      .child(this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx))
+  }
+
+  /** Number keys answer the card the agent waits on, but only while the input box is empty. */
+  key(e, cx) {
+    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.composer.field.value() !== '') return
+    if (this.asks.key(this.conn.chat.items, Number(e.keystroke), cx)) cx.stop_propagation()
   }
 
   async close(cx) {
@@ -104,6 +116,7 @@ export class ChatPane {
     await cx.sleep(0)
     const gone = this.pane ? !panes().some((x) => x.pane === this.pane) : chatPanes() < before
     if (!gone) return this.conn.tunnel?.close()
+    this.messages.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)
