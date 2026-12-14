@@ -54,6 +54,22 @@ test('Claude: tool calls keep their id, input and result; a Subtask line is mark
   ])
 })
 
+test('Claude: a result keeps what the tool returned besides its text (toolUseResult), when its line holds only that result', () => {
+  const patch = { filePath: '/r/a.ts', structuredPatch: [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ['-a', '+b'] }] }
+  const log = lines(
+    { type: 'user', toolUseResult: patch, message: { content: [{ type: 'tool_result', tool_use_id: 'e1', content: 'updated' }] } },
+    { type: 'user', toolUseResult: 'Error: boom', message: { content: [{ type: 'tool_result', tool_use_id: 'e2', is_error: true, content: 'boom' }] } },
+    // Two results on one line: which one the extra belongs to can't be told.
+    { type: 'user', toolUseResult: { stdout: 'x' }, message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'x' }, { type: 'tool_result', tool_use_id: 'b2', content: 'y' }] } },
+  )
+  assert.deepEqual(decodeSessionLog('claude', log), [
+    { id: 'l0.e.e1', kind: 'result', call: 'e1', text: 'updated', isError: false, extra: patch },
+    { id: 'l1.e.e2', kind: 'result', call: 'e2', text: 'boom', isError: true, extra: 'Error: boom' },
+    { id: 'l2.e.b1', kind: 'result', call: 'b1', text: 'x', isError: false },
+    { id: 'l2.e.b2', kind: 'result', call: 'b2', text: 'y', isError: false },
+  ])
+})
+
 test('Claude: a compaction summary whose boundary is out of view marks one of its own; /clear is a clear boundary', () => {
   const log = lines(
     { type: 'user', message: { content: 'Old task' } },

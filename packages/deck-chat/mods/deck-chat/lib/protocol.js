@@ -51,6 +51,7 @@
 //   todo        { todos }                        the agent's todo list now: [{ text, state: 'todo' | 'doing' | 'done' }]
 //   plan        { id, md }                       a plan the agent asks to carry out
 //   turn_end    { ok, error?, usage?, costUsd?, ms? }   error: the agent's own words
+//   boundary    { boundary: 'clear' | 'compact' }  a Context Boundary: the context was cleared or compacted
 //   approval    { id, tool, detail, about?, always? | alwaysEdits?, toolUseId? }
 //                                                the agent asks to use a tool and waits. detail: the
 //                                                command, file or address; about: what it's for;
@@ -94,6 +95,7 @@
  *   | { type: 'todo', todos: { text: string, state: 'todo' | 'doing' | 'done' }[] }
  *   | { type: 'plan', id: string, md: string }
  *   | { type: 'turn_end', ok: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
+ *   | { type: 'boundary', boundary: 'clear' | 'compact' }
  *   | { type: 'exit', code: number | null, signal: string | null, stderr: string }
  *   | { type: 'approval', id: string, tool: string, detail: string, about?: string, always?: string, alwaysEdits?: boolean, toolUseId?: string }
  *   | { type: 'question', id: string, questions: { text: string, header?: string, options: { label: string, about?: string }[], multi?: boolean }[], toolUseId?: string }

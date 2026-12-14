@@ -12,7 +12,10 @@
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
-// The rest of the model (subtask, divider) comes with the parts of the chat that make them.
+//   { t: 'divider', kind, from?, model? }     a line across: 'clear', 'compact' (a Context Boundary),
+//                                             or 'handoff' (from: the program it came from)
+// History (lib/history.js) makes the same items from the session file. The rest of the model
+// (subtask) comes with the part of the chat that makes it.
 import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
@@ -113,6 +116,8 @@ export function reduce(chat, e) {
     case 'approval':
     case 'answered':
       return { ...chat, items: foldAsk(chat.items, e) }
+    case 'boundary':
+      return { ...chat, items: [...chat.items, { t: 'divider', id: `div-${e.seq}`, kind: e.boundary }] }
     case 'exit':
       return { ...chat, turn: null, items: settle(chat.items, e.at), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
     default:

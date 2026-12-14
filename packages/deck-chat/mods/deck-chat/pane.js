@@ -1,10 +1,12 @@
 // The chat pane: split beside its agent's host terminal and zoomed over it. It finds its own pane
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
-// and when the person closes it, ends the agent by killing the host terminal.
+// and when the person closes it, ends the agent by killing the host terminal. A chat that took a
+// session over also shows what the session said before (history.js).
 import { v_flex } from 'gpui-base'
 import { checking, panes, run, shared, setShared, nextCommand, window, terminals } from 'herdr'
 import { palette, tr } from './ui.js'
 import { Connection } from './conn.js'
+import { History } from './history.js'
 import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
@@ -18,10 +20,12 @@ import { pickerFor } from './lib/models.js'
 const PANES = 'deck.chat.panes'
 
 export class ChatPane {
-  /** p: { id, kind, hand, terminal, cwd }, as the launch split it. */
+  /** p: { id, kind, hand, terminal, cwd, resume?, until? }, as the launch split it (resume: the session
+   * it took over; until: how many lines its file had then). */
   constructor(cx, p) {
     this.p = p
     this.conn = new Connection(p)
+    this.history = p.resume ? new History(p) : null
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
     this.messages = new Messages({ asks: this.asks })
     this.models = new ModelPicker({ onClose: () => this.composer.focus() })
@@ -31,6 +35,7 @@ export class ChatPane {
     this.dirty = false
     if (checking()) return
     this.findPane(cx)
+    if (this.history && !this.history.pages().length) cx.timer.after(0, (cx) => this.history.load(cx))
     this.conn.start(cx, (cx) => {
       // A window nobody can see is drawn once it shows again (the clock below), not on every event.
       if (window()?.visible === false) this.dirty = true
@@ -98,7 +103,7 @@ export class ChatPane {
     this.asks.sync(chat.items)
     return v_flex().id('chat-root').size_full().bg(t.background)
       .on_key_down((e, cx) => this.key(e, cx))
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
+      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now(), history: this.history }, cx))
       .child(this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx))
   }
 
@@ -118,6 +123,7 @@ export class ChatPane {
     if (!gone) return
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
+    this.history?.forget()
     this.messages.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]

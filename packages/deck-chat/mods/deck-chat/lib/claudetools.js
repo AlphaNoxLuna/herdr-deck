@@ -121,6 +121,16 @@ export function claudeDone(name, input = {}, block, extra) {
   return { status: 'ok', body: { ...card, output, ...(more ? { more } : {}) } }
 }
 
+/** AskUserQuestion's questions as a question card asks them (lib/protocol.js `question`). */
+export function claudeQuestions(input) {
+  return (input?.questions ?? []).map((q) => ({
+    text: q.question,
+    ...(q.header ? { header: q.header } : {}),
+    options: (q.options ?? []).map((o) => (o.description ? { label: o.label, about: o.description } : { label: o.label })),
+    ...(q.multiSelect ? { multi: true } : {}),
+  }))
+}
+
 /** TodoWrite's list: pending, in progress and completed as todo, doing and done. */
 export function claudeTodos(input) {
   const state = { completed: 'done', in_progress: 'doing' }

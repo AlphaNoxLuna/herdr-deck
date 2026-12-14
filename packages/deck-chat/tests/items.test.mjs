@@ -161,3 +161,8 @@ test('a plan already shown as a plan card is not repeated on the card that asks 
   assert.equal(chat.items.find((x) => x.id === 'q2').planShown, undefined)
   assert.deepEqual(chat.items.filter((x) => x.t === 'plan').map((x) => x.md), ['# Plan'])
 })
+
+test('a context boundary is a divider, in history and live alike', () => {
+  const chat = fold(n([{ type: 'user', id: 'you-1', text: 'a' }, { type: 'boundary', boundary: 'compact' }]))
+  assert.deepEqual(chat.items.at(-1), { t: 'divider', id: 'div-2', kind: 'compact' })
+})

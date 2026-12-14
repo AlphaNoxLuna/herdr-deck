@@ -1,16 +1,25 @@
 // The chat's message list: the items of lib/items.js drawn as in the prototype (the person's messages
 // as bubbles on the right, the agent's answers, thinking, tool calls, todo list and plan as cards.js
 // draws them), and below them what the agent is doing now. It follows new output to the bottom
-// unless the reader has scrolled up.
+// unless the reader has scrolled up. A chat that took a session over shows the session's history
+// above (history.js), drawn the same way, a page at a time: scrolling to the top or "Show earlier"
+// loads the page before, and the reader stays where they were.
 import { div, image, svg } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
 import { terminals, home } from 'herdr'
 import { tr, MONO, mono, spinner } from './ui.js'
 import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
+import { withLive } from './lib/history.js'
 
 /** The column the conversation reads in, as wide as the prototype's. */
 const COLUMN = 780
+/** Room above the list, and the line at its top that loads earlier history: both fixed, so the
+ * list can keep the reader's place when a page comes in above it. */
+const TOP = 18
+const HEAD = 44
+/** Scrolling up this close to the top loads the page before. */
+const NEAR_TOP = 240
 
 export class Messages {
   /** asks: draws the cards the agent waits on (asks.js). */
@@ -35,31 +44,81 @@ export class Messages {
   }
 
   /**
-   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now }.
+   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, history (history.js, or null) }.
    */
-  render(t, conn, { cwd, on, now }, cx) {
+  render(t, conn, { cwd, on, now, history = null }, cx) {
     const chat = conn.chat
     this.cards.begin()
     // Tool calls sit close together, as in the prototype; everything else has room around it.
-    const rows = chat.items.map((x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, { cwd, on }, cx)))
+    const row = (x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, { cwd, on }, cx))
+    const pages = history ? history.pages().map((p) => ({ from: p.from, rows: withLive(p.items, chat.items).map(row) })) : []
+    const rows = chat.items.map(row)
     this.cards.end()
     const below = this.below(t, conn, now)
-    // Any event, or a code block's editor taking the place of its plain text, is new output.
-    const shown = `${chat.seq}:${chat.items.length}:${conn.state}:${this.cards.made}`
-    if (shown !== this.shown) {
-      if (this.atEnd()) this.scroll.scroll_to_item(1)
-      this.shown = shown
+    const column = () => v_flex().w_full().max_w(COLUMN).mx_auto()
+    const children = []
+    if (history && (history.more || history.loading || history.error)) children.push(this.head(t, history))
+    let anchored = false
+    for (const p of pages) {
+      if (history.anchor === p.from) anchored = this.keepPlace(children)
+      children.push(column().children(p.rows))
     }
-    const column = v_flex().w_full().max_w(COLUMN).mx_auto()
-      .when(!chat.items.length, (el) => el.child(this.empty(t, conn, cwd)))
+    if (history) history.anchor = null
+    const said = chat.items.length || pages.some((p) => p.rows.length)
+    children.push(column()
+      .when(!said, (el) => el.child(this.empty(t, conn, cwd)))
       .children(rows)
-      .when(Boolean(below), (el) => el.child(below))
+      .when(Boolean(below), (el) => el.child(below)))
     // The last child is an end mark that is also the bottom padding: scrolling to it shows the newest
     // output and leaves the list exactly at its end, so the next output follows too.
+    children.push(div().h(8).w_full().flex_none())
+    // Any event, a page of history, or a code block's editor taking the place of its plain text, is new output.
+    const shown = `${chat.seq}:${chat.items.length}:${conn.state}:${this.cards.made}:${history?.items.length ?? 0}`
+    if (shown !== this.shown) {
+      if (!anchored && this.atEnd()) this.scroll.scroll_to_item(children.length - 1)
+      this.shown = shown
+    }
+    // History that doesn't fill the list yet reads on by itself.
+    if (history?.more && !history.loading && !history.error && pages.length) {
+      const c = this.scroll.content_size()
+      if (c.height && c.height <= this.scroll.viewport_size().height + 1) cx.timer.after(0, (cx) => history.load(cx))
+    }
     return v_flex().id('chat-scroll').flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
-      .px(20).pt(18)
-      .child(column)
-      .child(div().h(8).w_full().flex_none())
+      .px(20).pt(TOP)
+      .when(Boolean(history), (el) => el.on_scroll_wheel((e, cx) => {
+        if (e.delta.y > 0 && history.more && !history.loading && !history.error && this.scroll.offset().y < NEAR_TOP) history.load(cx)
+      }))
+      .children(children)
+  }
+
+  /**
+   * A page just came in above the one the list began with: the reader stays where they were. The
+   * list can only be scrolled to reveal a child, so a mark as tall as the view (and taking no room:
+   * its negative margin gives it back) starts where the old first page now starts, lowered by how
+   * far the reader had scrolled past the history line, and is revealed from the bottom; that puts
+   * the old first page as far from the top of the view as it was. false: the view had no size yet.
+   */
+  keepPlace(children) {
+    const h = this.scroll.viewport_size().height + this.scroll.offset().y - TOP - HEAD
+    if (h <= 0) return false
+    children.push(div().w_full().flex_none().h(h).mb(-h))
+    this.scroll.scroll_to_item(children.length - 1)
+    return true
+  }
+
+  /** The line at the top of a session's history: what loads the page before, or that it is loading. */
+  head(t, history) {
+    const first = !history.pages().length
+    const pill = h_flex().id('chat-earlier').h(26).px(12).gap(8).items_center().rounded_full().border_1().border_color(t.line2)
+      .font_family(MONO).text_size(11.5).text_color(t.muted)
+    const go = (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground).border_color(t.muted))
+      .on_click((_e, cx) => history.load(cx))
+    return h_flex().w_full().h(HEAD).flex_none().justify_center().items_start()
+      .child(history.loading
+        ? pill.child(spinner(t, 11)).child(first ? tr('Loading the session’s history…') : tr('Loading earlier messages…'))
+        : history.error
+          ? go(pill.text_color(t.warn)).tooltip(history.error).child(tr('Couldn’t read the history · Try again'))
+          : go(pill).child(tr('Show earlier')))
   }
 
   item(t, x, ctx, cx) {
@@ -76,8 +135,23 @@ export class Messages {
     if (x.t === 'plan') return this.cards.plan(t, x, cx)
     if (x.t === 'status') return mono(t, x.text, 12, t.warn).px(4)
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
+    if (x.t === 'divider') return this.divider(t, x)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
     return div()
+  }
+
+  /** A line across the chat where the context was cleared or compacted, or another agent handed over. */
+  divider(t, x) {
+    const handoff = x.kind === 'handoff'
+    const label = x.kind === 'clear' ? tr('Context cleared')
+      : x.kind === 'compact' ? tr('Compacted')
+        : x.model ? tr('Handed off from {from} · {model}', { from: x.from ?? '?', model: x.model }) : tr('Handed off from {from}', { from: x.from ?? '?' })
+    const rule = () => div().flex_1().h(1).bg(handoff ? `${t.accent}59` : t.line2)
+    return h_flex().w_full().gap(12).items_center().mt(12).mb(8)
+      .child(rule())
+      .child(div().max_w('75%').text_center().font_family(MONO).text_size(10.5).font_medium().text_color(handoff ? t.accent : t.dim)
+        .child(label.toUpperCase()))
+      .child(rule())
   }
 
   /** What's going on after the last item: the agent at work, or the line to the bridge. */

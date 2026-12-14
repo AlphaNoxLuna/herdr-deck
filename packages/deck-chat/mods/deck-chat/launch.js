@@ -7,10 +7,17 @@ import { hostArgv, hcRunArgs, bridgeArgs, handPath } from './lib/host.js'
 /** The chat pane a launch is about to split: { id, before (pane ids), at }. The new pane claims it. */
 export const PENDING = 'deck.chat.pending'
 
-const fail = (body) => notify({ title: tr('Couldn’t start the chat'), body, level: 'error' })
+const fail = (body) => {
+  notify({ title: tr('Couldn’t start the chat'), body, level: 'error' })
+  return false
+}
 
-/** Starts a chat of `kind` ('claude') in the shown tab. Resolves once the chat pane is split. */
-export async function newChat(cx, { kind, model } = {}) {
+/**
+ * Starts a chat of `kind` ('claude') in the shown tab. Resolves true once the chat pane is split.
+ * resume: a session to take over (resume.js checked nobody else has it), until: how many lines its
+ * file had, so history shows only those; cwd: the folder to work in, else the shown one.
+ */
+export async function newChat(cx, { kind, model, resume, until, cwd: folder } = {}) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
@@ -21,9 +28,9 @@ export async function newChat(cx, { kind, model } = {}) {
 
   const id = `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   const hand = handPath(appHome(), id)
-  const cwd = f?.cwd || space.folder || home()
+  const cwd = folder || f?.cwd || space.folder || home()
   const shell = (await exec('sh', ['-c', 'printf %s "$SHELL"']).catch(() => null))?.stdout.trim()
-  const argv = hostArgv(shell, `${appHome()}/mods/deck-chat/bridge.mjs`, bridgeArgs({ kind, hand, model }))
+  const argv = hostArgv(shell, `${appHome()}/mods/deck-chat/bridge.mjs`, bridgeArgs({ kind, hand, model, resume }))
   const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv }))
   let terminal = null
   try {
@@ -43,5 +50,6 @@ export async function newChat(cx, { kind, model } = {}) {
   // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
   // without a frame of the two side by side.
   if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
-  run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd } })
+  run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, ...(resume ? { resume, until } : {}) } })
+  return true
 }
