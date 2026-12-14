@@ -43,7 +43,7 @@ test('a chat that takes a session over tells the bridge to resume it', () => {
 // Deck's "Continue in another agent" in Chat Mode: the Handoff Packet waits in a file on the agent's
 // machine, which the bridge sends as the chat's first message.
 test('a chat that starts with a message tells the bridge the file it is in', () => {
-  assert.deepEqual(bridgeArgs({ kind: 'codex', hand: '/h.json', first: '/tmp/herdr-handoffs/x.first.md' }), ['--kind', 'codex', '--hand', '/h.json', '--first', '/tmp/herdr-handoffs/x.first.md'])
+  assert.deepEqual(bridgeArgs({ kind: 'codex', hand: '/h.json', first: '/tmp/herdr-handoffs/x.first.json' }), ['--kind', 'codex', '--hand', '/h.json', '--first', '/tmp/herdr-handoffs/x.first.json'])
 })
 
 test('each chat’s handshake lives in the app’s data folder under its id', () => {

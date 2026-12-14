@@ -13,7 +13,8 @@
 //   { t: 'status', interrupted: true }        the person stopped the turn here
 //   { t: 'divider', kind, from?, model? }     a line across: 'clear' (a new session follows) or
 //                                             'compact' (a Context Boundary), or 'handoff' (from:
-//                                             the program it came from; history only for now)
+//                                             the program it came from: a message that is a Handoff
+//                                             Packet shows as this line and the person's own words)
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
 //   { t: 'subtask', status, title, items, background?, agent?, result?, steps? }
@@ -21,6 +22,7 @@
 //                                             its own conversation, made of these same items
 // History (lib/history.js) makes the same items from the session file.
 import { foldAsk } from './asks.js'
+import { packetItems } from './packet.js'
 
 /** A chat before any event. */
 export const emptyChat = () => ({
@@ -114,7 +116,7 @@ export function reduce(chat, e) {
     case 'turn_start':
       return { ...chat, turn: { since: e.at ?? null }, turns: (chat.turns ?? 0) + 1 }
     case 'user':
-      return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text, ...(e.images?.length ? { images: e.images } : {}) }] }
+      return { ...chat, items: [...chat.items, ...packetItems({ t: 'user', id: e.id, text: e.text, ...(e.images?.length ? { images: e.images } : {}) })] }
     case 'meta': {
       const name = chat.session.models?.find((m) => m.id === e.model)?.name ?? e.model
       return { ...chat, items: [...chat.items, { t: 'meta', id: `meta-${e.seq}`, model: name, effort: e.effort ?? null }] }

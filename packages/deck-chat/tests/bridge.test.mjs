@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { once } from 'node:events'
 import { mkdtempSync, copyFileSync, chmodSync, readFileSync, writeFileSync, existsSync, statSync, realpathSync } from 'node:fs'
+import { firstText } from '../mods/deck-chat/lib/protocol.js'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,8 +25,8 @@ function start(t, { claude = true, first = null } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
   const extra = []
   if (first !== null) {
-    writeFileSync(join(dir, 'first.md'), first)
-    extra.push('--first', join(dir, 'first.md'))
+    writeFileSync(join(dir, 'first.json'), first)
+    extra.push('--first', join(dir, 'first.json'))
   }
   if (claude) {
     copyFileSync(FAKE, join(dir, 'claude'))
@@ -97,14 +98,15 @@ test('the bridge writes a private handshake, drives claude, reports its state in
 // Deck's "Continue in another agent" in Chat Mode: the chat starts with the Handoff Packet, which
 // goes to the agent at once, before any pane has connected, and its file is gone afterwards.
 test('a chat that starts with a message sends it as soon as the CLI runs, and the pane sees it', async (t) => {
-  const b = start(t, { first: '<herdr-handoff from="t4">Continue the task.</herdr-handoff>\n' })
+  const b = start(t, { first: firstText({ text: '<herdr-handoff from="t4">Continue the task, 日本.</herdr-handoff>\n' }) })
   await until(() => existsSync(b.hand), 'the handshake file')
   const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
-  await until(() => !existsSync(join(b.dir, 'first.md')), 'the first message’s file to go')
+  await until(() => !existsSync(join(b.dir, 'first.json')), 'the first message’s file to go')
   const p = await pane(hand.port, hand.token)
   p.send({ type: 'hello', after: 0, bridge: null })
   await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the first turn')
-  assert.deepEqual(p.lines.filter((e) => e.type === 'user').map((e) => e.text), ['<herdr-handoff from="t4">Continue the task.</herdr-handoff>\n'])
+  assert.deepEqual(p.lines.filter((e) => e.type === 'user').map((e) => e.text), ['<herdr-handoff from="t4">Continue the task, 日本.</herdr-handoff>\n'])
+  assert.match(b.stdout, /the chat starts with a message of its own/)
   p.send({ type: 'end' })
   await until(() => b.exited, 'the bridge to exit')
 })
@@ -179,4 +181,17 @@ test('while it runs, the bridge keeps a session file that tells Deck which sessi
   b.proc.kill('SIGHUP')
   await until(() => b.exited, 'the bridge to exit')
   assert.equal(existsSync(file), false)
+})
+
+test('a first message file that can’t be read starts the agent without one', async (t) => {
+  const b = start(t, { first: 'not json' })
+  await until(() => existsSync(b.hand) && !existsSync(join(b.dir, 'first.json')), 'the handshake, and the bad file gone')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'status'), 'the agent to be up')
+  await new Promise((r) => setTimeout(r, 200))
+  assert.equal(p.lines.some((e) => e.type === 'turn_start'), false)
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
 })

@@ -4,7 +4,8 @@
 // output to the bottom unless the reader has scrolled up. An open Subtask's conversation is a list
 // of its own. A chat that took a session over shows the session's history above (history.js), drawn
 // the same way, a page at a time: scrolling to the top or "Show earlier" loads the page before, and
-// the reader stays where they were.
+// the reader stays where they were. A chat handed to another family keeps what the agents before said
+// above a line naming the one it went to, faded and read-only.
 import { div, image, svg } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
 import { terminals, home } from 'herdr'
@@ -12,6 +13,7 @@ import { tr, MONO, mono, spinner } from './ui.js'
 import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
 import { withLive } from './lib/history.js'
+import { withoutPacketLine } from './lib/switch.js'
 
 /** The column the conversation reads in, as wide as the prototype's. */
 const COLUMN = 780
@@ -21,6 +23,8 @@ const TOP = 18
 const HEAD = 44
 /** Scrolling up this close to the top loads the page before. */
 const NEAR_TOP = 240
+/** How faint what the agents before a handoff said is, as in the prototype. */
+const PAST = 0.55
 
 export class Messages {
   /** asks: draws the cards the agent waits on (asks.js); subtasks: draws Subtask cards (subtask.js);
@@ -52,32 +56,45 @@ export class Messages {
   }
 
   /**
-   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, session, agent, product, items?, history? };
-   * items: a Subtask's conversation to show instead of the chat's, with nothing below it; history: what
-   * the session said before the chat took it over (history.js), shown above the chat.
+   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, session, agent, product, items?,
+   * history?, past?, handing? }; items: a Subtask's conversation to show instead of the chat's, with
+   * nothing below it; history: what the session said before the chat took it over (history.js), shown
+   * above the chat; past: the conversations before the chat was handed to another family, oldest first,
+   * [{ items, history?, to: { agent, model } }] (only the first has a history); handing: { agent } while
+   * the chat is being handed to it.
    */
   render(t, conn, ctx, cx) {
     const { cwd, now } = ctx
     const chat = conn.chat
-    const items = ctx.items ?? chat.items
-    const history = ctx.items ? null : (ctx.history ?? null)
+    const past = ctx.items ? [] : (ctx.past ?? [])
+    // A chat that was handed over says where it came from on the line above it, not again below.
+    const items = ctx.items ?? (past.length ? withoutPacketLine(chat.items) : chat.items)
+    // The one history there is: this session's, or the first conversation's before a handoff.
+    const history = ctx.items ? null : (ctx.history ?? past[0]?.history ?? null)
+    const before = !ctx.history && past.length > 0
     this.cards.begin()
     // Tool calls sit close together, as in the prototype; everything else has room around it.
     const row = (x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, ctx, cx))
-    const pages = history ? history.pages().map((p) => ({ from: p.from, rows: withLive(p.items, chat.items).map(row) })) : []
+    const pages = history ? history.pages().map((p) => ({ from: p.from, rows: withLive(p.items, before ? past[0].items : chat.items).map(row) })) : []
+    const earlier = past.map((p) => ({ rows: p.items.map(row), to: p.to }))
     const rows = items.map(row)
     this.cards.end()
-    const below = ctx.items ? null : this.below(t, conn, now, ctx.agent ?? 'Claude')
+    const below = ctx.items ? null : this.below(t, conn, now, ctx.agent ?? 'Claude', ctx.handing)
     const column = () => v_flex().w_full().max_w(COLUMN).mx_auto()
+    const faded = (el, i) => el.id(`chat-past-${i}`).opacity(PAST).hover((s) => s.opacity(0.8))
     const children = []
     if (history && (history.more || history.loading || history.error)) children.push(this.head(t, history))
     let anchored = false
-    for (const p of pages) {
+    pages.forEach((p, i) => {
       if (history.anchor === p.from) anchored = this.keepPlace(children)
-      children.push(column().children(p.rows))
-    }
+      children.push(before ? faded(column(), `h${i}`).children(p.rows) : column().children(p.rows))
+    })
     if (history) history.anchor = null
-    const said = items.length || pages.some((p) => p.rows.length)
+    earlier.forEach((p, i) => {
+      children.push(faded(column(), i).children(p.rows))
+      children.push(column().child(this.divider(t, { kind: 'handoff', to: p.to.agent, model: p.to.model })))
+    })
+    const said = items.length || pages.some((p) => p.rows.length) || past.length
     children.push(column()
       .when(!said && !ctx.items, (el) => el.child(this.empty(t, conn, cwd, ctx.agent ?? 'Claude', ctx.product ?? 'Claude Code')))
       .children(rows)
@@ -86,7 +103,7 @@ export class Messages {
     // output and leaves the list exactly at its end, so the next output follows too.
     children.push(div().h(8).w_full().flex_none())
     // Any event, a page of history, or a code block's editor taking the place of its plain text, is new output.
-    const shown = `${chat.seq}:${items.length}:${conn.state}:${this.cards.made}:${history?.items.length ?? 0}`
+    const shown = `${chat.seq}:${items.length}:${conn.state}:${this.cards.made}:${history?.items.length ?? 0}:${past.length}:${ctx.handing ? 1 : 0}`
     // The input box growing (a queue, pictures, more lines) shrinks the list: one that was at its end stays there.
     const view = this.scroll.viewport_size().height
     const shrunk = this.wasEnd && view < this.view - 1
@@ -159,12 +176,14 @@ export class Messages {
     return div()
   }
 
-  /** A line across the chat where the context was cleared or compacted, or another agent handed over. */
+  /** A line across the chat where the context was cleared or compacted, or another agent handed over
+   * (from: who handed it here; to: who this chat handed it to). */
   divider(t, x) {
     const handoff = x.kind === 'handoff'
     const label = x.kind === 'clear' ? tr('Context cleared')
       : x.kind === 'compact' ? tr('Compacted')
-        : x.model ? tr('Handed off from {from} · {model}', { from: x.from ?? '?', model: x.model }) : tr('Handed off from {from}', { from: x.from ?? '?' })
+        : x.to ? (x.model ? tr('Handed off to {to} · {model}', { to: x.to, model: x.model }) : tr('Handed off to {to}', { to: x.to }))
+          : x.model ? tr('Handed off from {from} · {model}', { from: x.from ?? '?', model: x.model }) : tr('Handed off from {from}', { from: x.from ?? '?' })
     const rule = () => div().flex_1().h(1).bg(handoff ? `${t.accent}59` : t.line2)
     return h_flex().w_full().gap(12).items_center().mt(12).mb(8)
       .child(rule())
@@ -173,11 +192,13 @@ export class Messages {
       .child(rule())
   }
 
-  /** What's going on after the last item: the agent at work, or the line to the bridge. agent: its name. */
-  below(t, conn, now, agent) {
+  /** What's going on after the last item: the agent at work, or the line to the bridge. agent: its name;
+   * handing: { agent } while the chat is being handed to that one. */
+  below(t, conn, now, agent, handing = null) {
     const chat = conn.chat
     const line = (lead, text, color = t.fg2) => h_flex().gap(8).items_center().mt(6).mb(4).p(4)
       .font_family(MONO).text_size(12).text_color(color).child(lead).child(text)
+    if (handing) return line(spinner(t), tr('Handing off to {agent}…', { agent: handing.agent }), t.warn)
     if (chat.ended?.missing) {
       return v_flex().gap(4).mt(6).p(4)
         .child(mono(t, tr('{command} wasn’t found on {machine}.', { command: chat.ended.missing, machine: conn.machine ?? tr('this computer') }), 12, t.warn))

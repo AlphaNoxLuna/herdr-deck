@@ -2,11 +2,12 @@
 // panel above it. The model panel lists the agent families on the left and the pointed-at family's
 // models on the right; the effort panel lists the levels the next model takes. A pick is only staged
 // (lib/models.js): the next message takes it to the bridge, which switches before handing that message
-// to the CLI. The chip shows it, marked NEXT, until the bridge reports the agent uses it.
+// to the CLI. The chip shows it, marked NEXT, until the bridge reports the agent uses it. A model of
+// another family is a handoff instead (pane.js): its chip and NEXT mark take the warning color.
 import { div, svg, image } from 'gpui-kit'
 import { h_flex, v_flex, Popover } from 'gpui-base'
 import { tr, MONO, icon } from './ui.js'
-import { FAMILIES, stage, effortsOf } from './lib/models.js'
+import { FAMILIES, stage, effortsOf, catalogsOf, handoffTo } from './lib/models.js'
 
 /** Row heights in the panels. They are fixed so the model panel's height can be worked out. */
 const ROW = 26
@@ -17,8 +18,8 @@ const PAD = 5
 
 /** What the agent uses now, as the bridge reports it in the session. */
 const current = (session) => ({ kind: session.kind, model: session.model, effort: session.effort })
-/** The models the pickers know, by family. Only the agent's own family lists them for now. */
-const catalogs = (session) => (session.kind ? { [session.kind]: session.models ?? [] } : {})
+/** The models the pickers know, by family: the agent's own, and the other families' the bridge found. */
+const catalogs = (session) => catalogsOf(session)
 
 /** How tall a family's model list is: its title, its main models, and the older ones under their own title. */
 function listHeight(models) {
@@ -51,8 +52,16 @@ export class ModelPicker {
    * model while the bridge switches.
    */
   staged(session) {
-    const { model, effort } = stage(current(session), this.next, {}, catalogs(session))
+    const { kind, model, effort } = stage(current(session), this.next, {}, catalogs(session))
+    if (kind) return {}
     return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+  }
+
+  /** The family the next message hands the chat to, with its model and effort ({ kind, model, effort? }),
+   * or null when it stays in this one. */
+  handoff(session) {
+    if (!session.kind) return null
+    return handoffTo(current(session), stage(current(session), this.next, {}, catalogs(session)))
   }
 
   pick(session, p, cx) {
@@ -75,44 +84,48 @@ export class ModelPicker {
   }
 
   /**
-   * The chips for the input box's bar. session: the chat's session (kind, model, effort, models);
-   * program: how Herdr shows the agent's own program (its tile), or null.
+   * The chips for the input box's bar. session: the chat's session (kind, model, effort, models,
+   * catalogs); programs: how Herdr shows each family's program (its tile), by kind; machine: the
+   * agent's (null: this computer).
    */
-  render(t, session, program) {
+  render(t, session, programs = {}, machine = null) {
     if (!session.kind) return []
     const cats = catalogs(session)
     const cur = current(session)
     this.next = stage(cur, this.next, {}, cats)
     const kind = this.next.kind ?? cur.kind
+    const away = kind !== cur.kind
     const model = this.next.model ?? cur.model
-    const effort = this.next.effort ?? cur.effort
+    // Another family starts on its own effort unless one is picked for it.
+    const effort = this.next.effort ?? (away ? null : cur.effort)
     const family = FAMILIES.find((f) => f.kind === kind)
     const name = cats[kind]?.find((m) => m.id === model)?.name ?? model ?? family?.name ?? kind
     const levels = effortsOf(cats, kind, model)
-    const programs = { [cur.kind]: program }
+    const tip = away ? tr('Switches to {agent} when you send.', { agent: family?.name ?? kind })
+      : this.next.model ? tr('Takes effect from your next message.') : tr('Model')
     const out = [this.panel('chat-model-pop', 'model',
-      chip(t, 'chat-model', Boolean(this.next.model), this.next.model ? tr('Takes effect from your next message.') : tr('Model'), [
+      chip(t, 'chat-model', Boolean(this.next.model), tip, [
         tile(t, family ?? { kind, name: kind }, programs[kind], 13),
         div().min_w(0).truncate().child(name),
-      ]),
-      this.models(t, session, cats, programs, { kind, model }))]
+      ], away),
+      this.models(t, session, cats, programs, { kind, model }, machine))]
     if (levels.length) {
       out.push(this.panel('chat-effort-pop', 'effort',
         chip(t, 'chat-effort', Boolean(this.next.effort), this.next.effort ? tr('Takes effect from your next message.') : tr('Reasoning effort'), [
           div().child(tr('effort {level}', { level: effort ?? '–' })),
-        ]),
+        ], away && Boolean(this.next.effort)),
         this.efforts(t, session, family?.name ?? kind, levels, effort)))
     }
     return out
   }
 
   /** The model panel: families on the left, a family's models on the right. */
-  models(t, session, cats, programs, shown) {
-    const families = FAMILIES.filter((f) => cats[f.kind])
-    const open = cats[this.family] ? this.family : shown.kind
+  models(t, session, cats, programs, shown, machine) {
+    const families = FAMILIES
+    const open = families.some((f) => f.kind === this.family) ? this.family : shown.kind
     // Every family's list is as tall as the tallest, so the panel, which grows upward from the chip,
     // keeps its height and the family rows stay under the pointer while it moves between them.
-    const height = Math.min(LIST_MAX, Math.max(listHeight([]), ...families.map((f) => listHeight(cats[f.kind]))))
+    const height = Math.min(LIST_MAX, Math.max(listHeight([]), ...families.map((f) => listHeight(cats[f.kind] ?? []))))
     const cur = current(session)
     const row = (f, m) => {
       const isNext = f.kind === shown.kind && m.id === shown.model
@@ -126,9 +139,13 @@ export class ModelPicker {
       const all = cats[f.kind] ?? []
       const main = all.filter((m) => !m.more)
       const more = all.filter((m) => m.more)
+      // undefined: the bridge is still asking that family's CLI; null: it isn't on the machine.
+      const why = cats[f.kind] === undefined ? tr('Looking for its models…')
+        : cats[f.kind] === null ? tr('Not installed on {machine}.', { machine: machine ?? tr('this computer') })
+          : tr('No models listed yet.')
       return v_flex().w_full().p(PAD)
         .child(heading(t, f.name))
-        .when(!all.length, (el) => el.child(h_flex().h(ROW).px(8).items_center().text_size(12).text_color(t.dim).child(tr('No models listed yet.'))))
+        .when(!all.length, (el) => el.child(h_flex().h(ROW).px(8).items_center().text_size(12).text_color(t.dim).truncate().child(why)))
         .children(main.map((m) => row(f, m)))
         .when(Boolean(main.length && more.length), (el) => el.child(heading(t, tr('More models'))))
         .children(more.map((m) => row(f, m)))
@@ -168,21 +185,22 @@ export class ModelPicker {
 }
 
 /** A picker's chip in the input box's bar: what it shows, then a chevron. A staged one is outlined in the
- * accent and marked NEXT. */
-function chip(t, id, staged, tip, children) {
+ * accent and marked NEXT; in the warning color when it hands the chat to another family (away). */
+function chip(t, id, staged, tip, children, away = false) {
+  const ink = away ? t.warn : t.accent
   return h_flex().id(id).h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6).border_1()
-    .border_color(staged ? t.accent + '80' : '#00000000').when(staged, (el) => el.border_dashed())
-    .font_family(MONO).text_size(11).text_color(staged ? t.accent : t.fg2)
-    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(staged ? t.accent : t.foreground))
+    .border_color(staged ? ink + (away ? '99' : '80') : '#00000000').when(staged, (el) => el.border_dashed())
+    .font_family(MONO).text_size(11).text_color(staged ? ink : t.fg2)
+    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(staged ? ink : t.foreground))
     .tooltip(tip)
     .children(children)
-    .when(staged, (el) => el.child(nextMark(t)))
+    .when(staged, (el) => el.child(nextMark(t, ink)))
     .child(icon('chevron-down', 10).text_color(t.dim))
 }
 
 /** The NEXT mark on a chip whose value waits for the next message. */
-function nextMark(t) {
-  return div().flex_none().px(4).py(2).rounded(3).bg(t.accent + '24').text_color(t.accent)
+function nextMark(t, ink = t.accent) {
+  return div().flex_none().px(4).py(2).rounded(3).bg(ink + '24').text_color(ink)
     .font_family(MONO).text_size(9).font_semibold().child(tr('Next').toUpperCase())
 }
 

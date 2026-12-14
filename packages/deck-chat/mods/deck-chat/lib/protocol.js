@@ -43,6 +43,8 @@
 //               models: what the CLI offers, as lib/models.js describes them. commands: the agent's
 //               own / commands, [{ name, about, hint }]; images: it takes pictures. modes: the
 //               permission modes the agent itself lists, [{ id, name, about }] (Antigravity's session).
+//               catalogs: the other families' models on the bridge's machine, { [kind]: models | null }
+//               (null: that CLI isn't there), for a switch to another family (lib/catalogs.js).
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
 //   turn_start  {}
 //   user        { id, text, images? }            the person's message as the agent got it; images:
@@ -103,7 +105,7 @@
  *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[] }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], catalogs?: Record<string, object[] | null> }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
  *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string }[] }
@@ -126,6 +128,33 @@
  *   | { type: 'subtask', id: string, status?: 'running' | 'ok' | 'err', title?: string, background?: boolean, agent?: string, result?: string, steps?: number }
  * ) & { parent?: string }} ChatEvent
  */
+
+/**
+ * The first message file: a chat can start with a message already on its way (a Handoff Packet), which
+ * the bridge, started with `--first <file>`, reads and removes, then sends as soon as the agent starts,
+ * as the pane's `send` would. The file is one JSON object, { text, model?, effort?, images? } as in
+ * `send`, written as ASCII (other characters escaped) so it can be written in pieces cut anywhere.
+ */
+export function firstText(first) {
+  return JSON.stringify(first).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/** A first message file's text as the `send` command it stands for, or null when it holds no message. */
+export function firstCommand(text) {
+  let m
+  try {
+    m = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (typeof m?.text !== 'string' || !m.text) return null
+  return {
+    type: 'send', text: m.text,
+    ...(typeof m.model === 'string' && m.model ? { model: m.model } : {}),
+    ...(typeof m.effort === 'string' && m.effort ? { effort: m.effort } : {}),
+    ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
+  }
+}
 
 /** A plan card's options, in order: start accepting edits, start asking before edits, keep planning. */
 export const PLAN_OPTIONS = ['edit', 'ask', 'keep']

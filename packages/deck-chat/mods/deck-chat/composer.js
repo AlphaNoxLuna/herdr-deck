@@ -78,6 +78,17 @@ export class Composer {
     this.field.focus()
   }
 
+  /** The chat went on with an agent of family `kind` (a cross-family switch): the empty field names it. */
+  retarget(kind) {
+    this.field.placeholder = kind === 'codex' ? 'Message Codex…  / for commands, @ for files'
+      : kind === 'antigravity' ? 'Message Antigravity…  / for commands, @ for files'
+        : 'Message Claude…  / for commands, @ for files'
+    // A new state carries the new words; the old one is freed with the field, what was typed goes along.
+    const old = this.field.s
+    this.field.make(old.value())
+    this.field.old.push(old)
+  }
+
   /** The text changed: which menu it calls up now. Plain typing redraws only when the box turns empty or not. */
   typed(cx) {
     const value = this.field.value()

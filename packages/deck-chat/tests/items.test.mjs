@@ -299,3 +299,14 @@ test('a context boundary is a divider, in history and live alike', () => {
   const chat = fold(n([{ type: 'user', id: 'you-1', text: 'a' }, { type: 'boundary', kind: 'compact' }]))
   assert.deepEqual(chat.items.at(-1), { t: 'divider', id: 'boundary-2', kind: 'compact' })
 })
+
+// A chat that began with a Handoff Packet (another agent's work handed to this one) shows the
+// person's own words, under a line saying where the work came from, as its history does.
+test('a message that is a Handoff Packet is a handoff line and the person’s own words', () => {
+  const packet = '<herdr-handoff v="2" from="w1:t2" program="Claude Code" model="claude-haiku-5-5" folder="/w">\nHandoff from w1:t2.\n[you] old\n</herdr-handoff>\n\nUser message:\nCarry on'
+  const chat = fold(n([{ type: 'user', id: 'you-1', text: packet }]))
+  assert.deepEqual(chat.items, [
+    { t: 'divider', id: 'you-1.h', kind: 'handoff', from: 'Claude Code', model: 'claude-haiku-5-5' },
+    { t: 'user', id: 'you-1', text: 'Carry on' },
+  ])
+})

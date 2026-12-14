@@ -532,7 +532,7 @@ export function createClaude(opts, io) {
  * Claude's `list_models` as the pickers' models (lib/models.js). A model goes by its full id, so the
  * `default` entry and the alias it stands for are one model, listed once under the alias's name.
  */
-function claudeModels(list) {
+export function claudeModels(list) {
   const out = []
   /** Ids listed so far only as `default`, whose entry takes the alias's name when it comes. */
   const unnamed = new Set()

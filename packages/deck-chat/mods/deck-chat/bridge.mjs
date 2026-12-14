@@ -5,13 +5,13 @@
 //
 //   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>] [--first <file>]
 //
-// --first: a file whose text goes to the agent as the chat's first message (Deck's "Continue in
-// another agent" hands its Handoff Packet over this way); the bridge deletes it once read.
-//
 // The handshake file (mode 0600, removed on exit) tells the pane where to connect:
 // { bridge, port, token, pid, terminal }. The token never goes in argv or the log. While it runs, the
 // bridge also keeps ~/.cache/herdr-deck/chat/sessions/<pid>.txt, which tells Deck's usage collector the
-// session its CLI runs (lib/sessionfile.js).
+// session its CLI runs (lib/sessionfile.js). --first names a file holding the message the agent starts
+// with (a Handoff Packet, lib/protocol.js `firstText`): the bridge reads and removes it, and sends it
+// as soon as the agent starts. It also lists the other agent families' models for the model picker
+// (lib/catalogs.js).
 
 const major = Number(process.versions.node.split('.')[0])
 if (major < 22) {
@@ -30,6 +30,8 @@ const { ADAPTERS } = await import('./lib/adapters.js')
 const { createBridgeServer } = await import('./lib/server.js')
 const { osc7501, logLine } = await import('./lib/terminal.js')
 const { createSessionFile, SESSION_DIR } = await import('./lib/sessionfile.js')
+const { firstCommand } = await import('./lib/protocol.js')
+const { createCatalogs } = await import('./lib/catalogs.js')
 
 /** A bridge no pane ever reached (its launch was cut short) ends after this long. */
 const ORPHAN_MS = 120_000
@@ -59,6 +61,18 @@ let closing = false
 /** Tells Deck's usage collector which session this bridge's CLI runs (lib/sessionfile.js). */
 const sessionFile = createSessionFile({ dir: join(homedir(), SESSION_DIR), pid: process.pid, log })
 
+/** The message the agent starts with: read once, and the file removed, whether it could be read or not. */
+let first = null
+if (opt.first) {
+  try {
+    first = firstCommand(readFileSync(opt.first, 'utf8'))
+    if (!first) log(`${opt.first} holds no message: starting without one`)
+  } catch (e) {
+    log(`couldn't read the first message: ${e.message}`)
+  }
+  rmSync(opt.first, { force: true })
+}
+
 function onCommand(cmd) {
   if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
   if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
@@ -71,11 +85,14 @@ const server = createBridgeServer({ token, log, onCommand })
 
 /** The CLI's command, when it wasn't found on PATH: the exit event names it. */
 let missing = null
+/** The other families' models, for a switch to one of them (the pane's model picker); set up once the agent started. */
+let catalogs = null
 
 const io = {
   emit(event) {
     const e = server.emit(event.type === 'exit' && missing ? { ...event, missing } : event)
     sessionFile.note(e)
+    if (e.type === 'session' && e.models) catalogs?.own(e.models)
     if (e.type === 'turn_end') log(`turn ended · ${e.ok ? 'ok' : e.interrupted ? 'interrupted' : `failed: ${e.error}`}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
   },
   write: (obj) => { if (cli.stdin.writable) cli.stdin.write(JSON.stringify(obj) + '\n') },
@@ -131,17 +148,17 @@ cli.on('error', (err) => {
 })
 cli.on('exit', cliEnded)
 adapter.start()
-
-if (opt.first) {
-  let text = ''
-  try {
-    text = readFileSync(opt.first, 'utf8')
-  } catch (err) {
-    log(`the first message couldn't be read: ${err.message}`)
-  }
-  rmSync(opt.first, { force: true })
-  if (text.trim()) onCommand({ type: 'send', text })
+if (first) {
+  log('the chat starts with a message of its own (a Handoff Packet)')
+  onCommand(first)
 }
+
+catalogs = createCatalogs({
+  home: homedir(),
+  own: opt.kind,
+  emit: (found) => io.emit({ type: 'session', catalogs: found }),
+  log,
+})
 
 setTimeout(() => { if (!server.everConnected()) shutdown('no chat pane connected') }, ORPHAN_MS).unref()
 
@@ -151,6 +168,7 @@ function shutdown(why) {
   log(`ending: ${why}`)
   rmSync(opt.hand, { force: true })
   sessionFile.remove()
+  catalogs?.stop()
   if (!ended) cli.kill('SIGTERM')
   server.close()
   setTimeout(() => process.exit(0), 200)

@@ -31,7 +31,8 @@ export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
 }
 
 /** resume: the id of a session the chat takes over, which the CLI then goes on writing. first: a
- * file on the bridge's machine whose text the chat sends first (a Handoff Packet). */
+ * file on the bridge's machine holding the message the chat sends first (lib/protocol.js `firstText`:
+ * a Handoff Packet). */
 export function bridgeArgs({ kind, hand, model, resume, first }) {
   return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...(first ? ['--first', first] : [])]
 }

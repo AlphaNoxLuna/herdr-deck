@@ -241,8 +241,9 @@ export class ContinueCard {
         if (!written) launchText = packet.fallbackText
       }
       // Chat Mode: the packet waits in a file on the agent's machine, which the chat's bridge sends
-      // first and then deletes. Where it can't be written, the agent starts in its terminal UI below.
-      const first = chat ? await writeArchiveFile(`${HANDOFF_ARCHIVE_DIR}/handoff-${s.handoffId}.first.md`, launchText, a.machine).catch(() => null) : null
+      // first and then deletes (as deck-chat's lib/protocol.js `firstText` describes it: { text } as
+      // JSON). Where it can't be written, the agent starts in its terminal UI below.
+      const first = chat ? await writeArchiveFile(`${HANDOFF_ARCHIVE_DIR}/handoff-${s.handoffId}.first.json`, JSON.stringify({ text: launchText }), a.machine).catch(() => null) : null
       if (first) {
         run('tab.new', {
           name, mod: 'deck-chat',
