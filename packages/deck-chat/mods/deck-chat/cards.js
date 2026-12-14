@@ -14,7 +14,7 @@ import { openFileTab } from './filetab.js'
 
 /** Code in an editor: its text size and the height of one of its lines. */
 const CODE_SIZE = 12
-const CODE_LINE = 18
+const CODE_LINE = 19
 /** A long block scrolls inside its editor past this many lines. */
 const CODE_MAX_LINES = 24
 const DIFF_ROW = 19
@@ -114,12 +114,13 @@ export class Cards {
       .child(Editor.new(e.state).font_family(s.font_family).text_size(CODE_SIZE).size_full())
   }
 
-  /** Asks for an editor for this block; a task right after the render makes it. */
+  /** Asks for an editor for this block; a timer right after the render makes it (a state can't be
+   * made in render, and a task from cx.spawn runs in it up to its first await). */
   want(key, part, t, cx) {
     this.wanted.set(key, { code: part.code, lang: fenceLang(part.lang), theme: themeKey(t) })
     if (this.making) return
     this.making = true
-    cx.spawn(async (cx) => {
+    cx.timer.after(0, (cx) => {
       this.making = false
       const t = palette()
       for (const [key, w] of this.wanted) {

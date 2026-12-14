@@ -52,11 +52,12 @@ export class Messages {
       .when(!chat.items.length, (el) => el.child(this.empty(t, conn, cwd)))
       .children(rows)
       .when(Boolean(below), (el) => el.child(below))
-    // The last child is a 1px end mark: scrolling to it shows the newest output.
+    // The last child is an end mark that is also the bottom padding: scrolling to it shows the newest
+    // output and leaves the list exactly at its end, so the next output follows too.
     return v_flex().id('chat-scroll').flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
-      .px(20).pt(18).pb(8)
+      .px(20).pt(18)
       .child(column)
-      .child(div().h(1).w_full().flex_none())
+      .child(div().h(8).w_full().flex_none())
   }
 
   item(t, x, ctx, cx) {
