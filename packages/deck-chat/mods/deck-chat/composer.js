@@ -26,8 +26,9 @@ export class Composer {
    *   isn't sent, the field is cleared, and this works while the agent is busy too.
    * onStop(cx): stop the turn in progress.
    * queue: { send(id, cx), edit(id, text, cx), remove(id, cx) } for the messages waiting their turn.
+   * kind: the agent's family, which the empty field names.
    */
-  constructor({ chat, onSend, onCommand, onStop, queue }) {
+  constructor({ chat, onSend, onCommand, onStop, queue, kind }) {
     this.chat = chat
     this.onSend = onSend
     this.onCommand = onCommand
@@ -53,7 +54,9 @@ export class Composer {
     this.agent = { name: 'Claude', images: false, commands: [] }
     this.width = 0
     this.blank = true
-    this.field = new Field('Message Claude…  / for commands, @ for files', { area: true, rows: 1 })
+    this.field = kind === 'antigravity'
+      ? new Field('Message Antigravity…  / for commands, @ for files', { area: true, rows: 1 })
+      : new Field('Message Claude…  / for commands, @ for files', { area: true, rows: 1 })
     // Field remakes its state when the language changes; each new one grows with its text too.
     const make = this.field.make.bind(this.field)
     this.field.make = (value) => {

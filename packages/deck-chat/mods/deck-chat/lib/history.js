@@ -4,11 +4,12 @@
 // lines asked for travel; lib/sessionlog.js decodes them. Pure, like lib/items.js.
 //
 // Families: the file is found by each one's own rules (Deck's lib/collect.js), and what its entries
-// look like as items is per family (FAMILIES). Claude is done; Codex and Antigravity find their
-// files and come next.
+// look like as items is per family (FAMILIES). Claude and Antigravity (lib/agytools.js) are done;
+// Codex finds its files and comes next.
 import { decodeSessionLog } from './sessionlog.js'
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
+import { agyHistoryItems } from './agytools.js'
 
 /** How many items a page shows at least, when the file has that many. */
 export const PAGE_ITEMS = 100
@@ -68,12 +69,21 @@ tail -n $((total - start + part)) "$f" | head -n $((end - start)) | F=$f LC_ALL=
     if (index($0, "\"data\":\"")) gsub(/"data":"[^"\\]*"/, "\"data\":\"\"")
     if (index($0, "\"signature\":\"")) gsub(/"signature":"[^"\\]*"/, "\"signature\":\"\"")
     if (index($0, "\"originalFile\":\"")) gsub(/"originalFile":"([^"\\]|\\.)*"/, "\"originalFile\":\"\"")
+  } else if (kind == "antigravity") {
+    if (!index($0, "\"type\":\"USER_INPUT\"") && !index($0, "\"type\":\"PLANNER_RESPONSE\"") && !index($0, "\"type\":\"GENERIC\"")) { row[NR] = ""; next }
+    result[NR] = index($0, "\"type\":\"GENERIC\"") > 0
   }
   row[NR] = length($0) < bytes ? $0 : ""
 }
 END {
   size = 0
   for (k = NR; k >= 1 && size + length(row[k]) + 1 <= bytes; k--) size += length(row[k]) + 1
+  # Antigravity pairs results with the calls before them in order: results at the top of a page go
+  # to the page before it, with their calls, unless the page holds nothing else.
+  if (kind == "antigravity" && start + k > 0) {
+    for (j = k + 1; j <= NR && (result[j] || row[j] == ""); j++) ;
+    if (j <= NR) k = j - 1
+  }
   printf "F\t%d\t%d\t%d\t%s\n", total, start + k, end, ENVIRON["F"]
   for (i = k + 1; i <= NR; i++) print row[i]
 }'`
@@ -227,6 +237,7 @@ function claudeItems(entries, { log } = {}) {
 /** Per family: its entries as the chat's items. */
 const FAMILIES = {
   claude: { items: claudeItems },
+  antigravity: { items: agyHistoryItems },
 }
 
 /**

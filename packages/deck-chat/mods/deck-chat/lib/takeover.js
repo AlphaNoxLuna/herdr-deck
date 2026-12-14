@@ -17,7 +17,7 @@ export const RECENT_SEC = 10
  * Claude: a process whose arguments name the id (`--resume <id>`, `--session-id <id>`, a chat
  * bridge), or Claude's own record of a process (<config>/sessions/<pid>.json). Codex: whoever holds
  * the thread's writer lock, or names it. Antigravity: whoever has the conversation's database or
- * presence lock open, or names it.
+ * presence lock open for writing (`agy acp` takes no presence lock), or names it.
  */
 export const TAKEOVER_SH = String.raw`kind=$1 id=$2 cfg=$3
 [ -n "$cfg" ] || cfg=$HOME/.claude
@@ -33,6 +33,24 @@ if [ -n "$f" ]; then
   case $kind in
     claude) d=$(tail -n 400 "$f" | grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' | tail -n 1) ;;
     codex) d=$(head -n 1 "$f" | grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' | head -n 1) ;;
+    antigravity)
+      # The transcript names no folder: Deck's statusLine heartbeat does, else agy's last conversation
+      # per folder, else agy's own record of the conversation (a file:// URL).
+      ag="$HOME/.gemini/antigravity-cli"
+      [ -f "$ag/deck-heartbeats/$id.json" ] && d=$(grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' "$ag/deck-heartbeats/$id.json" | head -n 1)
+      [ -z "$d" ] && [ -f "$ag/cache/last_conversations.json" ] && d=$(awk -v id="$id" '
+        $0 ~ ("\"" id "\",?[ \t]*$") && match($0, /"([^"\\]|\\.)*"[ \t]*:/) {
+          k = substr($0, RSTART, RLENGTH); sub(/[ \t]*:$/, "", k); print "\"cwd\":" k; exit }' "$ag/cache/last_conversations.json")
+      [ -z "$d" ] && [ -f "$ag/cache/conversation_metadata.json" ] && d=$(LC_ALL=C awk -v id="$id" '
+        function hex(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+        index($0, "\"ID\"") { mine = index($0, "\"" id "\"") > 0; next }
+        mine && match($0, /"file:\/\/[^"]*"/) {
+          p = substr($0, RSTART + 8, RLENGTH - 9); u = ""
+          while (match(p, /%[0-9A-Fa-f][0-9A-Fa-f]/)) { u = u substr(p, 1, RSTART - 1) sprintf("%c", hex(substr(p, RSTART + 1, 1)) * 16 + hex(substr(p, RSTART + 2, 1))); p = substr(p, RSTART + 3) }
+          p = u p
+          gsub(/\\/, "\\\\", p); gsub(/"/, "\\\"", p)
+          print "\"cwd\":\"" p "\""; exit }' "$ag/cache/conversation_metadata.json")
+      ;;
   esac
   [ -n "$d" ] && printf 'D\t%s\n' "$d"
 fi
@@ -50,6 +68,15 @@ holders() {  # processes that have a file open
   if command -v lsof >/dev/null 2>&1; then lsof -t -- "$1" 2>/dev/null
   else for q in /proc/[0-9]*; do ls -l "$q/fd" 2>/dev/null | grep -qF -- " -> $1" && basename "$q"; done; fi
 }
+writers() {  # processes that have a file open for writing; Linux keeps the access mode in fdinfo's flags (octal)
+  if command -v lsof >/dev/null 2>&1; then lsof -F pa -- "$1" 2>/dev/null | awk '/^p/ { p = substr($0, 2) } /^a[wu]/ { print p }' | sort -u
+  else for q in /proc/[0-9]*; do
+    for fd in "$q"/fd/*; do
+      [ "$(readlink "$fd" 2>/dev/null)" = "$1" ] || continue
+      case $(sed -n 's/^flags:[[:space:]]*//p' "$q/fdinfo/$(basename "$fd")" 2>/dev/null) in *[123567]) basename "$q"; break ;; esac
+    done
+  done; fi
+}
 found=$(
   if [ "$kind" = claude ]; then
     byargv claude
@@ -66,9 +93,10 @@ found=$(
     [ -e "$lock" ] && holders "$lock" | while IFS= read -r p; do printf 'P\t%s\tlock\n' "$p"; done
     byargv codex
   else
+    # Antigravity's desktop app has every CLI conversation's database open, but only to read it.
     ag="$HOME/.gemini/antigravity-cli"
     for g in "$ag/conversations/$id.db" "$ag/presence/$id.lock"; do
-      [ -e "$g" ] && holders "$g" | while IFS= read -r p; do printf 'P\t%s\topen\n' "$p"; done
+      [ -e "$g" ] && writers "$g" | while IFS= read -r p; do printf 'P\t%s\topen\n' "$p"; done
     done
     byargv agy
   fi

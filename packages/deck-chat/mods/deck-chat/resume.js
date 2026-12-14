@@ -11,7 +11,7 @@ import { newChat } from './launch.js'
 import { TAKEOVER_SH, parseTakeover, occupied, holderTerminal } from './lib/takeover.js'
 
 /** Which agent families a chat can take a session of. */
-const NAMES = { claude: 'Claude' }
+const NAMES = { claude: 'Claude', antigravity: 'Antigravity' }
 
 /**
  * The machine's live terminals as `hc get` describes them: { address, pid, fg, name, where, chat }.

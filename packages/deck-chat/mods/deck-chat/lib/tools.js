@@ -53,6 +53,69 @@ export function replaceDiff(old, next) {
   return [...out, ...into].join('\n')
 }
 
+/** The most line pairs fileDiff compares one by one; past it the changed middle goes out and in whole. */
+const DIFF_CELLS = 4_000_000
+
+/**
+ * Unified hunks (`context` lines around each change) between a whole file before and after a
+ * change, for tools that report the file rather than the patch. The lines both ends share are set
+ * aside first, so only the changed middle is compared.
+ */
+export function fileDiff(before, after, context = 3) {
+  const a = before ? lines(before) : []
+  const b = after ? lines(after) : []
+  let p = 0
+  while (p < a.length && p < b.length && a[p] === b[p]) p++
+  let s = 0
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
+  const am = a.slice(p, a.length - s)
+  const bm = b.slice(p, b.length - s)
+  const same = (from, to) => a.slice(from, to).map((l) => [' ', l])
+  const ops = [...same(0, p), ...middle(am, bm), ...same(a.length - s, a.length)]
+  // Each hunk runs from `context` lines before a change to `context` after the last change near it.
+  const changed = ops.flatMap((op, i) => (op[0] === ' ' ? [] : [i]))
+  const out = []
+  let i = 0
+  while (i < changed.length) {
+    let j = i
+    while (j + 1 < changed.length && changed[j + 1] - changed[j] <= 2 * context) j++
+    const from = Math.max(0, changed[i] - context)
+    const to = Math.min(ops.length, changed[j] + context + 1)
+    const before = ops.slice(0, from)
+    const o = before.filter((op) => op[0] !== '+').length
+    const n = before.filter((op) => op[0] !== '-').length
+    const hunk = ops.slice(from, to)
+    const ol = hunk.filter((op) => op[0] !== '+').length
+    const nl = hunk.filter((op) => op[0] !== '-').length
+    out.push(`@@ -${ol ? o + 1 : o},${ol} +${nl ? n + 1 : n},${nl} @@`, ...hunk.map(([k, l]) => k + l))
+    i = j + 1
+  }
+  return out.join('\n')
+}
+
+/** The changed middle of two files as [' ' | '-' | '+', line] steps: a longest common subsequence. */
+function middle(a, b) {
+  if (!a.length || !b.length || a.length * b.length > DIFF_CELLS) return [...a.map((l) => ['-', l]), ...b.map((l) => ['+', l])]
+  const w = b.length + 1
+  const t = new Uint32Array((a.length + 1) * w)
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) t[i * w + j] = a[i] === b[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1])
+  }
+  const ops = []
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      ops.push([' ', a[i++]])
+      j++
+    } else if (t[(i + 1) * w + j] >= t[i * w + j + 1]) ops.push(['-', a[i++]])
+    else ops.push(['+', b[j++]])
+  }
+  while (i < a.length) ops.push(['-', a[i++]])
+  while (j < b.length) ops.push(['+', b[j++]])
+  return ops
+}
+
 /** How many lines a diff adds and removes. */
 export function diffCount(diff) {
   let add = 0
