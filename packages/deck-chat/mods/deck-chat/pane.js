@@ -2,7 +2,7 @@
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
 // and when the person closes it, ends the agent by killing the host terminal.
 import { v_flex } from 'gpui-base'
-import { checking, panes, run, shared, setShared, nextCommand, window, terminals } from 'herdr'
+import { checking, panes, run, shared, setShared, nextCommand, window, terminals, exec, appHome } from 'herdr'
 import { palette, tr } from './ui.js'
 import { Connection } from './conn.js'
 import { Messages } from './messages.js'
@@ -13,25 +13,44 @@ import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
 import { newChatPane, settling } from './lib/host.js'
 import { pickerFor } from './lib/models.js'
+import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
 
 /** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
 const PANES = 'deck.chat.panes'
+/** Each chat's queued messages, kept across reloads of the mod like its events (conn.js). */
+const QUEUES = Symbol.for('herdr.deck-chat.queues')
+const queues = () => (globalThis[QUEUES] ??= new Map())
+/** The agents' names, for the words that name them. */
+const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 
 export class ChatPane {
-  /** p: { id, kind, hand, terminal, cwd }, as the launch split it. */
+  /** p: { id, kind, hand, terminal, cwd, on? }, as the launch split it (on: the agent's machine). */
   constructor(cx, p) {
     this.p = p
     this.conn = new Connection(p)
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
     this.messages = new Messages({ asks: this.asks })
     this.models = new ModelPicker({ onClose: () => this.composer.focus() })
-    this.composer = new Composer({ onSend: (text) => this.send(text), onCommand: (text) => this.command(text) })
+    this.queue = queues().get(p.id) ?? emptyQueue()
+    this.queued = 0
+    this.composer = new Composer({
+      chat: p.id,
+      onSend: (msg) => this.submit(msg),
+      onCommand: (text) => this.command(text),
+      onStop: (cx) => this.stop(cx),
+      queue: {
+        send: (id, cx) => this.sendNow(id, cx),
+        edit: (id, text, cx) => { this.setQueue(edit(this.queue, id, text)); cx.notify() },
+        remove: (id, cx) => { this.setQueue(remove(this.queue, id)); cx.notify() },
+      },
+    })
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
     if (checking()) return
     this.findPane(cx)
     this.conn.start(cx, (cx) => {
+      this.drain()
       // A window nobody can see is drawn once it shows again (the clock below), not on every event.
       if (window()?.visible === false) this.dirty = true
       else cx.notify()
@@ -77,32 +96,101 @@ export class ChatPane {
     look(cx)
   }
 
-  /** A message to the agent, with the model and effort staged for it. */
-  send(text) {
-    return this.conn.send({ type: 'send', text, ...this.models.staged(this.conn.chat.session) })
+  /** The agent can take a message now. */
+  ready() {
+    const chat = this.conn.chat
+    return this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
   }
 
-  /** `/model` and `/effort` open their picker here instead of going to the agent. */
+  setQueue(q) {
+    this.queue = q
+    queues().set(this.p.id, q)
+  }
+
+  /** What the person sends from the input box: out now if the agent can take it, else into the queue. */
+  submit(msg) {
+    if (this.conn.state !== 'live' || this.conn.chat.ended) return false
+    if (route(this.queue, { ready: this.ready() }) === 'send') return this.dispatch(msg)
+    this.setQueue(enqueue(this.queue, { id: `q${++this.queued}-${Date.now().toString(36)}`, ...msg }))
+    return true
+  }
+
+  /** Sends one message, or /clear, to the bridge now; the queue then waits for its turn to start. */
+  dispatch(msg) {
+    const ok = msg.clear ? this.conn.send({ type: 'clear' }) : this.send(msg)
+    if (ok) this.setQueue(sent(this.queue, this.conn.chat.turns))
+    return ok
+  }
+
+  /** A message to the agent, with its pictures and the model and effort staged for it. */
+  send({ text, images = [] }) {
+    const pictures = images.map(({ mediaType, data, ref }) => ({ mediaType, data, ref }))
+    return this.conn.send({ type: 'send', text, ...(pictures.length ? { images: pictures } : {}), ...this.models.staged(this.conn.chat.session) })
+  }
+
+  /** After the bridge's events: the next queued message goes out once its turn may. */
+  drain() {
+    const q = observe(this.queue, { turns: this.conn.chat.turns ?? 0, live: this.conn.state === 'live' })
+    if (q !== this.queue) this.setQueue(q)
+    const next = due(this.queue, { ready: this.ready() })
+    if (!next) return
+    const before = this.queue
+    this.setQueue(next.queue)
+    if (!this.dispatch(next.msg)) this.setQueue(before)
+  }
+
+  /** "Send now" on a queued message, when the agent is free. */
+  sendNow(id, cx) {
+    const got = this.ready() && this.queue.waiting === null ? take(this.queue, id) : null
+    if (!got) return
+    const before = this.queue
+    this.setQueue(got.queue)
+    if (!this.dispatch(got.msg)) this.setQueue(before)
+    cx.notify()
+  }
+
+  /** Stops the turn in progress; what waits in the queue stays until the person sends again. */
+  stop(cx) {
+    this.setQueue(hold(this.queue))
+    this.conn.send({ type: 'interrupt' })
+    cx.notify()
+  }
+
+  /** `/model` and `/effort` open their picker, `/clear` starts a new session here; none goes to the agent as text. */
   command(text) {
     const which = pickerFor(text)
     if (which) this.models.show(which)
-    return Boolean(which)
+    else if (text.trim() === '/clear') this.submit({ text: '/clear', images: [], clear: true })
+    else return false
+    return true
   }
 
   render(cx) {
     const t = palette()
     const chat = this.conn.chat
-    const ready = this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
+    const ready = this.ready()
+    const working = this.conn.state === 'live' && !chat.ended && Boolean(chat.turn || chat.status.state !== 'idle')
     const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
+    const s = chat.session
+    const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
+    const tools = [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)]
     this.asks.sync(chat.items)
     return v_flex().id('chat-root').size_full().bg(t.background)
-      .on_key_down((e, cx) => this.key(e, cx))
+      .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
+      .on_key_down((e, cx) => this.key(e, working, cx))
       .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx))
+      .child(this.composer.render(t, { ready, working, agent, queue: this.queue, tools }, cx))
   }
 
-  /** Number keys answer the card the agent waits on, but only while the input box is empty. */
-  key(e, cx) {
+  /**
+   * Esc stops the turn (the input box's menu, when open, takes Esc first). Number keys answer the card
+   * the agent waits on, but only while the input box is empty.
+   */
+  key(e, working, cx) {
+    if (e.key === 'escape' && working) {
+      cx.stop_propagation()
+      return this.stop(cx)
+    }
     if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.composer.field.value() !== '') return
     if (this.asks.key(this.conn.chat.items, Number(e.keystroke), cx)) cx.stop_propagation()
   }
@@ -125,5 +213,8 @@ export class ChatPane {
     if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
+    queues().delete(this.p.id)
+    // The pictures this chat sent or meant to send, kept for its thumbnails.
+    exec('rm', ['-rf', `${appHome()}/data/deck-chat/images/${this.p.id}`]).catch(() => {})
   }
 }
