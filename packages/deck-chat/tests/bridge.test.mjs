@@ -75,7 +75,7 @@ test('the bridge writes a private handshake, drives claude, reports its state in
   await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
   const events = p.lines.filter((e) => e.seq)
   assert.deepEqual(events.map((e) => e.seq), events.map((_e, i) => i + 1))
-  assert.deepEqual(events.filter((e) => e.type === 'session')[0], { seq: 1, at: events[0].at, type: 'session', kind: 'claude', app: 'claude-code', cwd: b.dir, sessionId: args[args.indexOf('--session-id') + 1] })
+  assert.deepEqual(events.filter((e) => e.type === 'session')[0], { seq: 1, at: events[0].at, type: 'session', kind: 'claude', app: 'claude-code', cwd: b.dir, sessionId: args[args.indexOf('--session-id') + 1], images: true })
   assert.deepEqual(events.filter((e) => e.type.startsWith('text_') || e.type === 'user').map((e) => e.text ?? e.type), ['Say hi', 'text_start', 'Hi', ' there', 'text_end'])
   await until(() => p.lines.filter((e) => e.type === 'status').at(-1)?.state === 'idle' && p.lines.some((e) => e.type === 'turn_end'), 'idle')
 

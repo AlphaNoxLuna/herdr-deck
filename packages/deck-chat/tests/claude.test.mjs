@@ -36,11 +36,31 @@ test('resuming a session names it instead of a new id', () => {
   assert.ok(!adapter.spawn.args.includes('--session-id'))
 })
 
-test('on start the pane learns what this agent is, and that it is idle', () => {
+test('on start the pane learns what this agent is, that it takes pictures, and that it is idle', () => {
   const r = harness()
   r.adapter.start()
-  assert.deepEqual(r.events, [{ type: 'session', kind: 'claude', app: 'claude-code', cwd: '/work', sessionId: 'S1' }])
+  assert.deepEqual(r.events, [{ type: 'session', kind: 'claude', app: 'claude-code', cwd: '/work', sessionId: 'S1', images: true }])
   assert.deepEqual(r.states, ['idle'])
+})
+
+test('on start the CLI is asked for its commands; the / menu gets them, less those only its terminal UI runs', async () => {
+  const r = harness()
+  r.adapter.start()
+  const ask = r.writes.find((w) => w.request?.subtype === 'initialize')
+  assert.ok(ask, JSON.stringify(r.writes))
+  r.events.length = 0
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, response: { commands: [
+    { name: 'compact', description: 'Clear conversation history but keep a summary in context', argumentHint: '<optional custom summarization instructions>' },
+    { name: 'doctor', description: 'Diagnose and verify your Claude Code installation and settings', argumentHint: '' },
+    { name: '__remote-workflow', description: 'internal', argumentHint: '' },
+    { name: 'forge:tdd', description: '(forge) Red to green', argumentHint: '', aliases: ['tdd'] },
+  ], account: { email: 'someone@example.com' } } } }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(r.events, [{ type: 'session', commands: [
+    { name: 'compact', about: 'Clear conversation history but keep a summary in context', hint: '<optional custom summarization instructions>' },
+    { name: 'forge:tdd', about: '(forge) Red to green', hint: '' },
+  ] }])
+  assert.ok(!r.logs.join('\n').includes('someone@example.com'))
 })
 
 test('sending writes a user message to the CLI and shows it at once; the CLI echo of it is not shown twice', () => {
@@ -147,4 +167,70 @@ test('lines that are not JSON go to the log, not the pane', () => {
   r.adapter.line('Warning: something')
   assert.deepEqual(r.events, [])
   assert.deepEqual(r.logs, ['claude: Warning: something'])
+})
+
+// A real turn stopped by the person (2.1.345, haiku): the model runs Bash with `sleep 20`, the
+// interrupt lands mid-tool, the CLI refuses the tool, says "[Request interrupted…]" and ends the turn.
+const INTERRUPTED = readFileSync(new URL('./fixtures/claude-interrupted-tool.ndjson', import.meta.url), 'utf8').trim().split('\n')
+
+test('stopping a turn asks the CLI to interrupt it, and the turn ends as interrupted rather than failed', () => {
+  const r = harness()
+  r.adapter.command({ type: 'send', text: 'Use the Bash tool to run exactly: sleep 20 && touch t4-a.txt   . Then reply "done".' })
+  for (const line of INTERRUPTED.slice(0, -3)) r.adapter.line(line)
+  r.events.length = 0
+  r.states.length = 0
+  r.adapter.command({ type: 'interrupt' })
+  const ask = r.writes.at(-1)
+  assert.deepEqual([ask.type, ask.request], ['control_request', { subtype: 'interrupt' }])
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, response: { still_queued: [] } } }))
+  for (const line of INTERRUPTED.slice(-3)) r.adapter.line(line)
+  assert.deepEqual(r.events.filter((e) => e.type === 'turn_end').map(({ ok, interrupted, error }) => ({ ok, interrupted, error })), [{ ok: false, interrupted: true, error: undefined }])
+  assert.equal(r.events.filter((e) => e.type === 'user').length, 0)
+  assert.deepEqual(r.states, ['idle'])
+})
+
+test('stopping when nothing runs asks nothing of the CLI', () => {
+  const r = harness()
+  r.adapter.command({ type: 'interrupt' })
+  assert.deepEqual(r.writes, [])
+})
+
+// What a real `/clear` prints (2.1.345): the reset, the SessionStart:clear hook, the new session's
+// init and an empty result. The CLI does not echo `/clear` back.
+const CLEARED = readFileSync(new URL('./fixtures/claude-clear.ndjson', import.meta.url), 'utf8').trim().split('\n')
+
+test('clearing sends /clear as a turn of its own: no message is shown, a boundary is, and the new session id follows', () => {
+  const r = harness({ sessionId: 'd8f957ae-2b3a-426c-8701-4fe65a6a59d6' })
+  r.adapter.start()
+  r.events.length = 0
+  r.states.length = 0
+  r.adapter.command({ type: 'clear' })
+  assert.deepEqual(r.writes.at(-1), { type: 'user', message: { role: 'user', content: '/clear' }, parent_tool_use_id: null, session_id: '' })
+  for (const line of CLEARED) r.adapter.line(line)
+  assert.deepEqual(r.events.map((e) => e.type), ['turn_start', 'boundary', 'session', 'turn_end'])
+  assert.deepEqual(r.events[1], { type: 'boundary', kind: 'clear' })
+  assert.equal(r.events[2].sessionId, '7845e915-b4b0-41ac-81f8-1a8a08f1ef5e')
+  assert.equal(r.events[3].ok, true)
+  assert.deepEqual(r.states, ['working', 'idle'])
+  // The next message's echo is still recognised as the one just sent.
+  r.adapter.command({ type: 'send', text: 'fresh' })
+  r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: 'fresh' }, isReplay: true }))
+  assert.equal(r.events.filter((e) => e.type === 'user').length, 1)
+})
+
+test('pictures go to the CLI as image blocks before the text; the pane hears which, without their bytes', () => {
+  const r = harness()
+  r.adapter.command({ type: 'send', text: 'What color?', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=', ref: 'data/deck-chat/images/c1/1.png' }] })
+  assert.deepEqual(r.writes.at(-1).message, { role: 'user', content: [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+    { type: 'text', text: 'What color?' },
+  ] })
+  const shown = r.events.find((e) => e.type === 'user')
+  assert.deepEqual([shown.text, shown.images], ['What color?', [{ mediaType: 'image/png', ref: 'data/deck-chat/images/c1/1.png' }]])
+})
+
+test('a picture alone is a message too', () => {
+  const r = harness()
+  r.adapter.command({ type: 'send', text: '', images: [{ mediaType: 'image/jpeg', data: '/9j/', ref: 'x.jpg' }] })
+  assert.deepEqual(r.writes.at(-1).message.content, [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/' } }])
 })

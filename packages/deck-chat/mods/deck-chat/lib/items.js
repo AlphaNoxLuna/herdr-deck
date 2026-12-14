@@ -3,10 +3,12 @@
 // turn in progress. Pure: `reduce(chat, event)` returns a new chat and never changes the old one.
 //
 // Items, each with an `id`:
-//   { t: 'user', text }                       what the person sent
+//   { t: 'user', text, images? }              what the person sent; images: [{ mediaType, ref }]
 //   { t: 'text', md, streaming }              an answer block, growing while streaming
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
-// The rest of the model (thinking, tool, subtask, todo, plan, approval, question, divider, meta)
+//   { t: 'status', interrupted: true }        the person stopped the turn here
+//   { t: 'divider', kind: 'clear' }           the context was cleared here; a new session follows
+// The rest of the model (thinking, tool, subtask, todo, plan, approval, question, meta)
 // comes with the parts of the chat that make them.
 
 /** A chat before any event. */
@@ -20,6 +22,8 @@ export const emptyChat = () => ({
   items: [],
   /** The turn in progress ({ since: ms }), or null. */
   turn: null,
+  /** How many turns have started. */
+  turns: 0,
   /** How the CLI ended ({ code, signal, stderr }), or null while it runs. */
   ended: null,
 })
@@ -38,6 +42,9 @@ function update(items, id, fn) {
 /** Every text block stops streaming: its turn is over, however it ended. */
 const settle = (items) => (items.some((x) => x.streaming) ? items.map((x) => (x.streaming ? { ...x, streaming: false } : x)) : items)
 
+/** A stopped turn's tools that never reported back count as failed. */
+const stopTools = (items) => items.map((x) => (x.t === 'tool' && x.status === 'running' ? { ...x, status: 'err' } : x))
+
 export function reduce(chat, e) {
   if (typeof e.seq === 'number') {
     if (e.seq <= chat.seq) return chat
@@ -51,17 +58,20 @@ export function reduce(chat, e) {
     case 'status':
       return { ...chat, status: e.kind ? { state: e.state, kind: e.kind } : { state: e.state } }
     case 'turn_start':
-      return { ...chat, turn: { since: e.at ?? null } }
+      return { ...chat, turn: { since: e.at ?? null }, turns: (chat.turns ?? 0) + 1 }
     case 'user':
-      return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text }] }
+      return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text, ...(e.images?.length ? { images: e.images } : {}) }] }
     case 'text_start':
       return { ...chat, items: [...chat.items, { t: 'text', id: e.id, md: '', streaming: true }] }
     case 'text_delta':
       return { ...chat, items: update(chat.items, e.id, (x) => ({ ...x, md: x.md + e.text })) }
     case 'text_end':
       return { ...chat, items: update(chat.items, e.id, (x) => ({ ...x, streaming: false })) }
+    case 'boundary':
+      return { ...chat, items: [...chat.items, { t: 'divider', id: `boundary-${e.seq}`, kind: e.kind }] }
     case 'turn_end': {
       const items = settle(chat.items)
+      if (e.interrupted) return { ...chat, turn: null, items: [...stopTools(items), { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
       return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
     }
     case 'exit':
