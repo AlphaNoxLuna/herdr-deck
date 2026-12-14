@@ -11,8 +11,9 @@
 //   { t: 'plan', md }                         a plan the agent asks to carry out
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
-// The rest of the model (subtask, approval, question, divider) comes with the parts of the chat that
-// make them.
+//   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
+// The rest of the model (subtask, divider) comes with the parts of the chat that make them.
+import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
 export const emptyChat = () => ({
@@ -103,6 +104,15 @@ export function reduce(chat, e) {
       const items = settle(chat.items, e.at)
       return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
     }
+    case 'question': {
+      // A plan to approve that the chat already shows as a plan card: its card asks without repeating it.
+      const items = foldAsk(chat.items, e)
+      const shown = e.kind === 'plan' && chat.items.some((x) => x.t === 'plan' && x.id === e.toolUseId)
+      return { ...chat, items: shown ? update(items, e.id, (x) => ({ ...x, planShown: true })) : items }
+    }
+    case 'approval':
+    case 'answered':
+      return { ...chat, items: foldAsk(chat.items, e) }
     case 'exit':
       return { ...chat, turn: null, items: settle(chat.items, e.at), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
     default:

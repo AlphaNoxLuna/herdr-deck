@@ -150,3 +150,14 @@ test('a turn opens with a line naming the model and effort that answer it, by th
   ])
   assert.deepEqual(chat.items.map((x) => x.t), ['user', 'meta', 'user', 'meta'])
 })
+
+test('a plan already shown as a plan card is not repeated on the card that asks to approve it', () => {
+  const chat = fold(n([
+    { type: 'plan', id: 'toolu_p', md: '# Plan' },
+    { type: 'question', id: 'q1', kind: 'plan', plan: '# Plan', toolUseId: 'toolu_p' },
+    { type: 'question', id: 'q2', kind: 'plan', plan: '# Other', toolUseId: 'toolu_x' },
+  ], 10), fold(TURN))
+  assert.equal(chat.items.find((x) => x.id === 'q1').planShown, true)
+  assert.equal(chat.items.find((x) => x.id === 'q2').planShown, undefined)
+  assert.deepEqual(chat.items.filter((x) => x.t === 'plan').map((x) => x.md), ['# Plan'])
+})
