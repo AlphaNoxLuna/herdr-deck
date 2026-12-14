@@ -6,6 +6,7 @@
 // session's history has only its card; its conversation is in the subagent's own log, which
 // SUBTASK_LOG_SH prints (on the agent's machine, through `exec(…, { on })`) and subtaskItems reads.
 import { claudeCard, claudeDone, claudeTodos, resultText } from './claudetools.js'
+import { putTodo } from './tools.js'
 
 /** The tool that starts a Subtask: Claude lists it as Task, and the model calls it Agent. */
 export const SUBTASK_TOOLS = new Set(['Agent', 'Task'])
@@ -125,11 +126,8 @@ export function subtaskItems(text, { ended = false } = {}) {
           const input = c.input ?? {}
           calls.set(c.id, { name: c.name, input })
           if (SUBTASK_TOOLS.has(c.name)) put({ t: 'subtask', id: c.id, status: 'running', ...subtaskCard(input), items: [] })
-          else if (c.name === 'TodoWrite') {
-            const at = items.findIndex((x) => x.t === 'todo')
-            if (at >= 0) items.splice(at, 1)
-            items.push({ t: 'todo', id: 'todo', todos: claudeTodos(input) })
-          } else {
+          else if (c.name === 'TodoWrite') putTodo(items, { t: 'todo', id: 'todo', todos: claudeTodos(input) })
+          else {
             const body = claudeCard(c.name, input)
             if (body) put({ t: 'tool', id: c.id, status: 'running', body })
           }

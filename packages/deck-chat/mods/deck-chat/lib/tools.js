@@ -161,3 +161,11 @@ export function diffRows(diff) {
 
 /** How many hits a search body lists. */
 export const hitCount = (hits) => String(hits ?? '').split('\n').filter((l) => l.trim()).length
+
+/** Puts the agent's todo list `item` at the end of `items` (changed in place), in place of the one
+ * there before: a chat shows one todo card, where the list last changed. */
+export function putTodo(items, item) {
+  const i = items.findIndex((x) => x.t === 'todo')
+  if (i >= 0) items.splice(i, 1)
+  items.push(item)
+}

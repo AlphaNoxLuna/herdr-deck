@@ -4,7 +4,7 @@
 // file before and after. Its transcript (history) holds the same name and arguments, each value
 // written as JSON, and the result as text. The todo list is a tool here too (update_steps), and so
 // is a question (ask_question), which the agent then asks through an elicitation (lib/agy.js).
-import { tail, head, addedDiff, replaceDiff, fileDiff, editBody } from './tools.js'
+import { tail, head, addedDiff, replaceDiff, fileDiff, editBody, putTodo } from './tools.js'
 import { commandResult } from './sessionlog.js'
 
 /** Tools that are no card: the todo list shows update_steps, a question card ask_question. */
@@ -194,11 +194,8 @@ export function agyHistoryItems(entries) {
     else if (e.kind === 'tool') {
       const input = agyArgs(e.input)
       let index = -1
-      if (e.name === 'update_steps') {
-        const i = items.findIndex((x) => x.t === 'todo')
-        if (i >= 0) items.splice(i, 1)
-        items.push({ t: 'todo', id: 'h:todo', todos: agyTodos(input), line })
-      } else if (e.name === 'ask_question') {
+      if (e.name === 'update_steps') putTodo(items, { t: 'todo', id: 'h:todo', todos: agyTodos(input), line })
+      else if (e.name === 'ask_question') {
         index = items.push({ t: 'question', id: `h:${e.call}`, questions: agyQuestions(input), cancelled: true, line }) - 1
       } else {
         const body = agyCard(e.name, input)

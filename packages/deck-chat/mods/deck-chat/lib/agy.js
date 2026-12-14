@@ -17,11 +17,10 @@ import { openSync, readSync, fstatSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { agyLive, agyTodos } from './agytools.js'
+import { sessionTeller, waitList, lastWords, userEcho } from './adapterkit.js'
 
 export const AGY_APP = 'antigravity'
 
-/** stderr kept for the exit event: agy's last words, not its whole life. */
-const STDERR_KEEP = 2000
 /** How much of a transcript's end is read for the model it last ran on. */
 const TAIL_BYTES = 1 << 20
 /** Commands agy lists that a chat leaves out: logout would sign every Antigravity chat here out. */
@@ -131,9 +130,9 @@ function approvalOf(call, options) {
 /** opts: { cwd, resume? (a conversation to go on with), model? (agy's model id), home? (where ~ is) }. */
 export function createAgy(opts, io) {
   /** What the pane was last told about the session, so an unchanged update says nothing. */
-  const session = {}
+  const { session, tell: tellSession } = sessionTeller(io)
   /** Our requests waiting for agy's answer, by id. */
-  const waiting = new Map()
+  const waiting = waitList()
   /** agy's requests waiting for the person, by card id: { rpc: its id, form?, options?, card }. */
   const pending = new Map()
   /** Tool calls as reported so far, by tool call id, and the card last shown for each. */
@@ -167,27 +166,16 @@ export function createAgy(opts, io) {
    * every edit ('edit'), or one call (`<tool>\n<detail>`). */
   let allowed = new Set()
 
-  const tellSession = (fields) => {
-    const changed = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== undefined && JSON.stringify(session[k]) !== JSON.stringify(v)))
-    if (!Object.keys(changed).length) return
-    Object.assign(session, changed)
-    io.emit({ type: 'session', ...changed })
-  }
-
   function request(method, params) {
     const id = ++asked
     io.write({ jsonrpc: '2.0', id, method, params })
-    return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
+    return waiting.wait(id)
   }
   const notify = (method, params) => io.write({ jsonrpc: '2.0', method, params })
   const reply = (id, result) => io.write({ jsonrpc: '2.0', id, result })
 
   function answered(m) {
-    const w = waiting.get(m.id)
-    if (!w) return
-    waiting.delete(m.id)
-    if (m.error) w.reject(Object.assign(new Error(m.error.message ?? 'error'), { code: m.error.code, data: m.error.data }))
-    else w.resolve(m.result ?? null)
+    waiting.settle(m.id, m.error ? Object.assign(new Error(m.error.message ?? 'error'), { code: m.error.code, data: m.error.data }) : null, m.result ?? null)
   }
 
   /** The model in use and its effort (null: the model takes none), as configOptions say now. */
@@ -521,15 +509,14 @@ export function createAgy(opts, io) {
     },
 
     stderr(text) {
-      stderr = (stderr + text).slice(-STDERR_KEEP)
+      stderr = lastWords(stderr, text)
     },
 
     command(cmd) {
       if (cmd.type === 'send') {
         const id = `you-${++sent}`
-        const images = cmd.images ?? []
         begin(() => turn(cmd))
-        io.emit({ type: 'user', id, text: cmd.text, ...(images.length ? { images: images.map(({ mediaType, ref }) => ({ mediaType, ref })) } : {}) })
+        io.emit(userEcho(id, cmd))
       } else if (cmd.type === 'clear') {
         if (!busy) begin(cleared)
       } else if (cmd.type === 'interrupt') {
@@ -547,8 +534,7 @@ export function createAgy(opts, io) {
 
     exit(code, signal) {
       gone = true
-      for (const w of waiting.values()) w.reject(new Error('agy exited'))
-      waiting.clear()
+      waiting.failAll(new Error('agy exited'))
       close()
       withdrawAll(false)
       io.emit({ type: 'exit', code, signal, stderr: stderr.trim() })

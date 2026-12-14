@@ -12,11 +12,10 @@ import {
   codexCards, codexSubtask, codexActivity, activityStatus, codexAgentsDone, userText, reasoningText, codexQuestions, codexAnswers,
   codexModels, codexMode, codexPolicy, codexTodos, shellCommand, SANDBOX_MODE,
 } from './codextools.js'
+import { sessionTeller, waitList, lastWords, userEcho } from './adapterkit.js'
 
 export const CODEX_APP = 'codex'
 
-/** stderr kept for the exit event: the server's last words, not its whole life. */
-const STDERR_KEEP = 2000
 /** Notifications the chat has no use for; Codex leaves them out when told so at initialize. Its
  * warnings are on its stderr too, which the bridge logs. */
 const QUIET = [
@@ -40,9 +39,9 @@ const DECISIONS = { once: 'accept', always: 'acceptForSession', deny: 'cancel' }
  */
 export function createCodex(opts, io) {
   /** What the pane was last told about the session, so an unchanged report says nothing. */
-  const session = {}
+  const { session, tell: tellSession } = sessionTeller(io)
   /** Requests sent to the server and waiting for its answer, by id. */
-  const waiting = new Map()
+  const waiting = waitList()
   let asked = 0
   /** The server's requests waiting for the person, by card id: { rpc, method, params, card }. */
   const pending = new Map()
@@ -78,13 +77,6 @@ export function createCodex(opts, io) {
   let sent = 0
   let stderr = ''
 
-  const tellSession = (fields) => {
-    const changed = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== undefined && JSON.stringify(session[k]) !== JSON.stringify(v)))
-    if (!Object.keys(changed).length) return
-    Object.assign(session, changed)
-    io.emit({ type: 'session', ...changed })
-  }
-
   const modelOf = (id) => models.find((m) => m.id === id)
   /** Whether the model in use takes pictures (one Codex doesn't list is given the benefit of the doubt). */
   const tellModel = (model, effort) => tellSession({ model, effort, images: modelOf(model)?.images ?? true })
@@ -92,7 +84,7 @@ export function createCodex(opts, io) {
   function request(method, params) {
     const id = ++asked
     io.write({ id, method, ...(params !== undefined ? { params } : {}) })
-    return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
+    return waiting.wait(id)
   }
   const notify = (method, params) => io.write({ method, ...(params !== undefined ? { params } : {}) })
   const respond = (id, result) => io.write({ id, result })
@@ -521,15 +513,11 @@ export function createCodex(opts, io) {
       }
       if (m.method && m.id !== undefined) return requested(m)
       if (m.method) return notified(m)
-      const w = waiting.get(m.id)
-      if (!w) return
-      waiting.delete(m.id)
-      if (m.error) w.reject(new Error(m.error.message ?? 'error'))
-      else w.resolve(m.result ?? null)
+      waiting.settle(m.id, m.error ? new Error(m.error.message ?? 'error') : null, m.result ?? null)
     },
 
     stderr(text) {
-      stderr = (stderr + text).slice(-STDERR_KEEP)
+      stderr = lastWords(stderr, text)
     },
 
     command(cmd) {
@@ -538,7 +526,7 @@ export function createCodex(opts, io) {
         const images = cmd.images ?? []
         busy = true
         io.emit({ type: 'turn_start' })
-        io.emit({ type: 'user', id, text: cmd.text, ...(images.length ? { images: images.map(({ mediaType, ref }) => ({ mediaType, ref })) } : {}) })
+        io.emit(userEcho(id, cmd))
         io.status('working')
         // /compact is Codex's own: it compacts the thread as a turn of its own.
         if (cmd.text?.trim() === '/compact' && !images.length) {
@@ -569,8 +557,7 @@ export function createCodex(opts, io) {
     },
 
     exit(code, signal) {
-      for (const w of waiting.values()) w.reject(new Error('codex exited'))
-      waiting.clear()
+      waiting.failAll(new Error('codex exited'))
       for (const id of [...pending.keys()]) withdraw(id)
       io.emit({ type: 'exit', code, signal, stderr: stderr.trim() })
       io.status('idle')

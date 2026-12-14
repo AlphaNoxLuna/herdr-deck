@@ -12,6 +12,7 @@ import { codexEntries, codexItems } from './codextools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 import { agyHistoryItems } from './agytools.js'
 import { packetItems } from './packet.js'
+import { putTodo } from './tools.js'
 
 /** How many items a page shows at least, when the file has that many. */
 export const PAGE_ITEMS = 100
@@ -196,11 +197,7 @@ function claudeItems(entries, { log } = {}) {
   const calls = new Map()
   let tasks = []
   let before = null
-  const todo = (todos, line) => {
-    const i = items.findIndex((x) => x.t === 'todo')
-    if (i >= 0) items.splice(i, 1)
-    items.push({ t: 'todo', id: 'h:todo', todos, line })
-  }
+  const todo = (todos, line) => putTodo(items, { t: 'todo', id: 'h:todo', todos, line })
   for (const e of entries) {
     if (e.sidechain) continue
     const id = `h:${e.id}`

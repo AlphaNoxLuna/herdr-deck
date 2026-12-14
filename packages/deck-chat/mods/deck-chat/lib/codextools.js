@@ -7,7 +7,7 @@
 // `codex app-server generate-json-schema`). A paginated rollout (Codex 0.177 on) writes the same items
 // in its `event_msg` `item_completed` records, with PascalCase types and snake_case fields; fromRollout
 // turns those into ThreadItems, so history and the live chat draw them the same way.
-import { tail, head, editBody, addedDiff } from './tools.js'
+import { tail, head, editBody, addedDiff, putTodo } from './tools.js'
 import { decodeSessionLog, commandResult } from './sessionlog.js'
 
 // ---- commands
@@ -459,11 +459,7 @@ export function codexItems(entries) {
   const calls = new Map()
   /** Subtasks by the thread their subagent runs in. */
   const subs = new Map()
-  const todo = (todos, line) => {
-    const i = items.findIndex((x) => x.t === 'todo')
-    if (i >= 0) items.splice(i, 1)
-    items.push({ t: 'todo', id: 'h:todo', todos, line })
-  }
+  const todo = (todos, line) => putTodo(items, { t: 'todo', id: 'h:todo', todos, line })
   for (const e of entries) {
     const id = `h:${e.id}`
     const line = lineOf(e.id)
