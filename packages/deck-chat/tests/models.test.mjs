@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stage, pickerFor, catalogsOf, handoffTo } from '../mods/deck-chat/lib/models.js'
+import { stage, pickerFor, catalogsOf, handoffTo, NAMES, productOf } from '../mods/deck-chat/lib/models.js'
 
 // Models as the pickers know them, by family: Claude's as its CLI lists them (2.1.346), trimmed.
 const ALL = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -76,4 +76,10 @@ test('a model of another family staged for the next message is a handoff to that
   assert.deepEqual(handoffTo(NOW, { kind: 'codex', model: 'gpt-5.5', effort: 'high' }), { kind: 'codex', model: 'gpt-5.5', effort: 'high' })
   assert.deepEqual(handoffTo(NOW, { kind: 'codex', model: 'gpt-5.5' }), { kind: 'codex', model: 'gpt-5.5' })
   assert.equal(handoffTo(NOW, { kind: 'claude', model: 'claude-opus-5-5' }), null)
+})
+
+test('each family is named once, in the picker’s order; Claude’s program is Claude Code', () => {
+  assert.deepEqual(NAMES, { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' })
+  assert.deepEqual(Object.keys(NAMES), ['claude', 'codex', 'antigravity'])
+  assert.deepEqual(['claude', 'codex', 'antigravity', 'other'].map(productOf), ['Claude Code', 'Codex', 'Antigravity', 'other'])
 })

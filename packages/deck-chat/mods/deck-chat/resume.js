@@ -6,9 +6,7 @@ import { exec, hc, focused, spaces, terminals } from 'herdr'
 import { tr } from './ui.js'
 import { newChat } from './launch.js'
 import { TAKEOVER_SH, parseTakeover, occupied, holderTerminal } from './lib/takeover.js'
-
-/** Which agent families a chat can take a session of, in the order a bare session id is looked for. */
-const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
+import { NAMES } from './lib/models.js'
 
 /**
  * The machine's live terminals as `hc get` describes them: { address, pid, fg, name, where, chat }.
@@ -73,6 +71,7 @@ export async function continueChat(cx, { kind = null, session, cfg = '', recent 
   const on = space?.machine ?? null
   let t = null
   let found = null
+  // A bare session id is looked for in every family, in the model picker's order.
   for (const k of kind ? [kind] : Object.keys(NAMES)) {
     try {
       const r = await exec('sh', ['-c', TAKEOVER_SH, 'deck-chat', k, session, cfg], { on, timeout: 30_000 })

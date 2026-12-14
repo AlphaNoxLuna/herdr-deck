@@ -9,6 +9,9 @@ export const MODES_KEY = 'deck.chat.modes'
 export const STAY_KEY = 'deck.chat.stay'
 /** The CLI agent a switch to Chat Mode is under way for: { terminal, at }, else null. */
 export const CONVERTING_KEY = 'deck.chat.converting'
+/** Which chat each Deck Chat pane shows, { [pane id]: chat id }, which the deck-chat mod keeps: a mod
+ * pane's props aren't in panes(). */
+export const PANES_KEY = 'deck.chat.panes'
 
 /** The kinds that have a Chat Mode, in the order settings list them. */
 export const CHAT_KINDS = ['claude', 'codex', 'antigravity']

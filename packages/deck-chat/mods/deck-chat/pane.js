@@ -21,12 +21,12 @@ import { ModelPicker } from './models.js'
 import { Asks } from './asks.js'
 import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
-import { PENDING, PANES, startHost } from './launch.js'
+import { PENDING, startHost } from './launch.js'
 import { toCli } from './convert.js'
 import { handoffMessage, writeFirst } from './switch.js'
 import { newChatPane, settling } from './lib/host.js'
-import { MODES_KEY, readModes } from './lib/modes.js'
-import { pickerFor, catalogsOf, FAMILIES } from './lib/models.js'
+import { MODES_KEY, PANES_KEY, readModes } from './lib/modes.js'
+import { pickerFor, catalogsOf, FAMILIES, NAMES, productOf } from './lib/models.js'
 import { followHandoffs, handOn, forgetChain, withoutPacketLine } from './lib/switch.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
 
@@ -40,10 +40,6 @@ const PAST = Symbol.for('herdr.deck-chat.past')
 const pasts = () => (globalThis[PAST] ??= new Map())
 /** How long the new agent's bridge may take to let the pane in before the handoff gives up. */
 const HANDOFF_MS = 60_000
-/** The agents' names, for the words that name them. */
-const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
-/** Their programs' names, where those differ. */
-const PRODUCTS = { claude: 'Claude Code' }
 
 export class ChatPane {
   /** p: { id, kind, hand, terminal, cwd, on?, resume?, until?, quiet? }, as the launch split it (on: the
@@ -137,7 +133,7 @@ export class ChatPane {
   /** Its own pane: remembered from before, or the new one the launch that started this chat made. */
   findPane(cx) {
     const live = new Set(panes().map((x) => x.pane))
-    const map = Object.fromEntries(Object.entries(shared(PANES) ?? {}).filter(([pane]) => live.has(pane)))
+    const map = Object.fromEntries(Object.entries(shared(PANES_KEY) ?? {}).filter(([pane]) => live.has(pane)))
     this.pane = Object.keys(map).find((pane) => map[pane] === this.p.id) ?? null
     const want = shared(PENDING)
     if (this.pane || want?.id !== this.p.id) return
@@ -149,7 +145,7 @@ export class ChatPane {
         return
       }
       this.pane = pane
-      setShared(PANES, { ...map, [pane]: this.p.id })
+      setShared(PANES_KEY, { ...map, [pane]: this.p.id })
       run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[this.p.kind] ?? 'Claude' }) })
       if (!panes().find((x) => x.pane === pane)?.zoomed) run('pane.zoom', { pane })
       if (!this.p.quiet) {
@@ -275,7 +271,7 @@ export class ChatPane {
     const cwd = s.cwd ?? this.p.cwd
     const first = await handoffMessage({
       kind, session: s.sessionId ?? null, cfg: this.p.cfg ?? '', on: this.p.on ?? null, cwd,
-      terminal: this.p.terminal, program: PRODUCTS[kind] ?? NAMES[kind] ?? kind, model: s.model ?? '',
+      terminal: this.p.terminal, program: productOf(kind), model: s.model ?? '',
     }, msg, to)
     const file = await writeFirst(first, this.p.on ?? null)
     const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, first: file })
@@ -313,7 +309,7 @@ export class ChatPane {
     pasts().delete(old.id)
     pasts().set(next.id, this.past.map(({ history: _h, ...x }) => x))
     setShared(HANDED, handOn(shared(HANDED), old.id, { to: next, from, label: to }, Date.now()))
-    if (this.pane) setShared(PANES, { ...(shared(PANES) ?? {}), [this.pane]: next.id })
+    if (this.pane) setShared(PANES_KEY, { ...(shared(PANES_KEY) ?? {}), [this.pane]: next.id })
     queues().delete(old.id)
     this.ids.add(next.id)
     const host = this.p.terminal
@@ -357,7 +353,7 @@ export class ChatPane {
     this.asks.sync(chat.items)
     const ctx = {
       cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history, agent: agent.name,
-      product: PRODUCTS[s.kind ?? this.p.kind] ?? agent.name, past: this.past, handing: this.handing,
+      product: productOf(s.kind ?? this.p.kind), past: this.past, handing: this.handing,
     }
     // An open Subtask takes the place of the main conversation and the input box.
     const subtask = this.subtasks.view(t, this.conn, ctx, cx)
@@ -412,9 +408,9 @@ export class ChatPane {
     if (!gone) return this.conn.tunnel?.close()
     this.messages.release()
     this.subtasks.release()
-    const map = { ...(shared(PANES) ?? {}) }
+    const map = { ...(shared(PANES_KEY) ?? {}) }
     if (this.pane) delete map[this.pane]
-    setShared(PANES, map)
+    setShared(PANES_KEY, map)
     if (this.past.length) setShared(HANDED, forgetChain(shared(HANDED), [...this.ids]))
     // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
     // carries on with the agent.

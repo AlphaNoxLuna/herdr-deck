@@ -6,17 +6,13 @@ import { appHome, exec, hc, focused, spaces, panes, run, shared, setShared, noti
 import { tr } from './ui.js'
 import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv, resumeArgv, newChatPane } from './lib/host.js'
 import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt } from './lib/remote.js'
-import { STAY_KEY, stayKey } from './lib/modes.js'
+import { STAY_KEY, PANES_KEY, stayKey } from './lib/modes.js'
 import { firstCommand, HANDOFFS, linkHandoff } from './lib/handoff.js'
+import { NAMES } from './lib/models.js'
 
 /** The chat pane a launch is placing: { id, before (pane ids), at }. The new pane claims it; the
  * launch clears it once the pane stays. */
 export const PENDING = 'deck.chat.pending'
-/** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
-export const PANES = 'deck.chat.panes'
-
-/** Product names, as the agent kinds are shown. */
-export const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 
 const fail = (body) => {
   notify({ title: tr('Couldn’t start the chat'), body, level: 'error' })
@@ -168,7 +164,7 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder, spa
   // its chat, so it finds itself whenever it starts, and gives it its name and the zoom now.
   const pane = newChatPane(panes(), before)
   if (pane) {
-    setShared(PANES, { ...(shared(PANES) ?? {}), [pane]: id })
+    setShared(PANES_KEY, { ...(shared(PANES_KEY) ?? {}), [pane]: id })
     run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[kind] ?? kind }) })
     if (!panes().find((p) => p.pane === pane)?.zoomed) run('pane.zoom', { pane })
   }

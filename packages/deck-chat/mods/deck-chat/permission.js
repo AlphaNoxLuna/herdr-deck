@@ -5,6 +5,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Popover } from 'gpui-base'
 import { tr, MONO, icon } from './ui.js'
+import { productOf } from './lib/models.js'
 
 /** Each family's own permission modes, in the order the list shows them, until the agent lists its own.
  * Codex's are presets of an approval policy and a sandbox (lib/codextools.js). */
@@ -27,8 +28,6 @@ const ABOUT = {
   'codex:auto': () => [tr('Auto'), tr('Edits and runs in the workspace, asks outside it')],
   'codex:full-access': () => [tr('Full access'), tr('No sandbox, never asks')],
 }
-
-const NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }
 
 export class PermissionPicker {
   /** send(cmd): a command to the bridge. onClose(): the list closed after a pick. */
@@ -65,7 +64,7 @@ export class PermissionPicker {
       .child(icon('chevron-down', 10).text_color(t.dim))
     const list = v_flex().min_w(290).p(5).mb(6).bg(t.popover).border_1().border_color(t.line2).rounded(9).shadow_lg()
       .child(h_flex().h(24).px(8).items_center().font_family(MONO).text_size(10).font_semibold().text_color(t.muted)
-        .child(tr('{name} · permission mode', { name: NAMES[session.kind] ?? session.kind }).toUpperCase()))
+        .child(tr('{name} · permission mode', { name: productOf(session.kind) }).toUpperCase()))
       .children(modes.map((m) => {
         const [label, about] = words(m)
         return h_flex().id(`chat-perm-${m}`).w_full().px(8).py(6).gap(8).items_center().rounded(6).cursor_pointer()
