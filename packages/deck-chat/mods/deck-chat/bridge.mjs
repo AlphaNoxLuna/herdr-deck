@@ -59,7 +59,9 @@ const server = createBridgeServer({
   log,
   onCommand(cmd) {
     if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
-    if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters)`)
+    if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
+    if (cmd.type === 'interrupt') log('stop pressed in the chat: interrupting the turn')
+    if (cmd.type === 'clear') log('/clear: a new session in the same chat')
     adapter.command(cmd)
   },
 })
@@ -68,7 +70,7 @@ const io = {
   emit(event) {
     const e = server.emit(event)
     sessionFile.note(e)
-    if (e.type === 'turn_end') log(`turn ended · ${e.ok ? 'ok' : `failed: ${e.error}`}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
+    if (e.type === 'turn_end') log(`turn ended · ${e.ok ? 'ok' : e.interrupted ? 'interrupted' : `failed: ${e.error}`}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
   },
   write: (obj) => { if (cli.stdin.writable) cli.stdin.write(JSON.stringify(obj) + '\n') },
   log,

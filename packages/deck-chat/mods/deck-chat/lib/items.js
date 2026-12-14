@@ -3,16 +3,18 @@
 // turn in progress. Pure: `reduce(chat, event)` returns a new chat and never changes the old one.
 //
 // Items, each with an `id`:
-//   { t: 'user', text }                       what the person sent
+//   { t: 'user', text, images? }              what the person sent; images: [{ mediaType, ref }]
 //   { t: 'text', md, streaming }              an answer block, growing while streaming
 //   { t: 'thinking', text, secs, live, since } thinking: live while it streams, then how long it took
 //   { t: 'tool', status, body }               a tool call: 'running' | 'ok' | 'err'; body as lib/tools.js
 //   { t: 'todo', todos }                      the agent's todo list: one card, where it last changed
 //   { t: 'plan', md }                         a plan the agent asks to carry out
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
+//   { t: 'status', interrupted: true }        the person stopped the turn here
+//   { t: 'divider', kind: 'clear' }           the context was cleared here; a new session follows
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
-// The rest of the model (subtask, divider) comes with the parts of the chat that make them.
+// The rest of the model (subtask) comes with the parts of the chat that make them.
 import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
@@ -26,6 +28,8 @@ export const emptyChat = () => ({
   items: [],
   /** The turn in progress ({ since: ms }), or null. */
   turn: null,
+  /** How many turns have started. */
+  turns: 0,
   /** How the CLI ended ({ code, signal, stderr }), or null while it runs. */
   ended: null,
 })
@@ -62,6 +66,7 @@ function settle(items, at) {
   })
 }
 
+
 export function reduce(chat, e) {
   if (typeof e.seq === 'number') {
     if (e.seq <= chat.seq) return chat
@@ -75,9 +80,9 @@ export function reduce(chat, e) {
     case 'status':
       return { ...chat, status: e.kind ? { state: e.state, kind: e.kind } : { state: e.state } }
     case 'turn_start':
-      return { ...chat, turn: { since: e.at ?? null } }
+      return { ...chat, turn: { since: e.at ?? null }, turns: (chat.turns ?? 0) + 1 }
     case 'user':
-      return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text }] }
+      return { ...chat, items: [...chat.items, { t: 'user', id: e.id, text: e.text, ...(e.images?.length ? { images: e.images } : {}) }] }
     case 'meta': {
       const name = chat.session.models?.find((m) => m.id === e.model)?.name ?? e.model
       return { ...chat, items: [...chat.items, { t: 'meta', id: `meta-${e.seq}`, model: name, effort: e.effort ?? null }] }
@@ -100,8 +105,11 @@ export function reduce(chat, e) {
       return { ...chat, items: [...chat.items.filter((x) => x.t !== 'todo'), { t: 'todo', id: 'todo', todos: e.todos }] }
     case 'plan':
       return { ...chat, items: upsert(chat.items, { t: 'plan', id: e.id, md: e.md }) }
+    case 'boundary':
+      return { ...chat, items: [...chat.items, { t: 'divider', id: `boundary-${e.seq}`, kind: e.kind }] }
     case 'turn_end': {
       const items = settle(chat.items, e.at)
+      if (e.interrupted) return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
       return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
     }
     case 'question': {
