@@ -2,11 +2,30 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createClaude } from '../mods/deck-chat/lib/claude.js'
+import { PLAN_OPTIONS } from '../mods/deck-chat/lib/protocol.js'
 
 // One real turn from `claude -p` 2.1.345 (haiku), trimmed: the model calls Bash, the call is refused,
 // it thinks, then answers "refused" in two text deltas.
 const TURN = readFileSync(new URL('./fixtures/claude-refused-turn.ndjson', import.meta.url), 'utf8').trim().split('\n')
 const PROMPT = 'Use the Bash tool to run exactly: rm t2-now.txt  . If it is refused, reply "refused".'
+
+// Real requests from `claude -p` 2.1.345 (haiku), paths shortened, one per line: approvals for Bash
+// and Write, AskUserQuestion, ExitPlanMode with and without a plan file, a withdrawn approval, the
+// result of a turn stopped by a denial, and a permission mode change.
+const ASKS = readFileSync(new URL('./fixtures/claude-asks.ndjson', import.meta.url), 'utf8').trim().split('\n')
+const ASK = {
+  Bash: ASKS[0],
+  Write: ASKS[1],
+  Question: ASKS[2],
+  Plan: ASKS[3],
+  PlanNoFile: ASKS[4],
+  Cancel: ASKS[5],
+  Stopped: ASKS[6],
+  Mode: ASKS[7],
+}
+const idOf = (line) => JSON.parse(line).request_id
+/** What the adapter wrote back to the CLI for request `id`. */
+const sentBack = (r, id) => r.writes.find((w) => w.type === 'control_response' && w.response.request_id === id)?.response
 
 /** An adapter whose output is recorded: events for the pane, lines for the CLI, log lines, states. */
 function harness(opts = {}) {
@@ -20,12 +39,15 @@ function harness(opts = {}) {
   return r
 }
 
-test('a new chat starts claude -p in stream-json both ways, with partial messages, echoes and stdio approvals, under its own session id', () => {
+test('a new chat starts claude -p in stream-json both ways, with partial messages, echoes, stdio approvals and thinking text, under its own session id', () => {
   const { adapter } = harness({ model: 'haiku' })
   assert.equal(adapter.spawn.command, 'claude')
   assert.deepEqual(adapter.spawn.args, [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages', '--permission-prompt-tool', 'stdio',
+    '--thinking-display', 'summarized',
+    // Lets the person pick bypassPermissions later; it changes nothing until they do.
+    '--allow-dangerously-skip-permissions',
     '--session-id', 'S1', '--model', 'haiku',
   ])
 })
@@ -63,6 +85,43 @@ test('on start the CLI is asked for its commands; the / menu gets them, less tho
   assert.ok(!r.logs.join('\n').includes('someone@example.com'))
 })
 
+test('on start the adapter asks the CLI which permission mode it begins in, and tells the pane', async () => {
+  const r = harness()
+  r.adapter.start()
+  const ask = r.writes.find((w) => w.type === 'control_request' && w.request.subtype === 'initialize')
+  assert.ok(ask)
+  r.events.length = 0
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, response: { current_permission_mode: 'acceptEdits', models: [] } } }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(r.events, [{ type: 'session', permissionMode: 'acceptEdits' }])
+})
+
+test('picking a permission mode switches the CLI to it at once, and the pane hears the new mode', async () => {
+  const r = harness()
+  r.adapter.command({ type: 'mode', mode: 'bypassPermissions' })
+  const ask = r.writes.at(-1)
+  assert.deepEqual(ask.request, { subtype: 'set_permission_mode', mode: 'bypassPermissions' })
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, response: { mode: 'bypassPermissions' } } }))
+  r.adapter.line(ASK.Mode)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(r.events, [{ type: 'session', permissionMode: 'bypassPermissions' }])
+})
+
+test('a mode the CLI turns down leaves the mode as it was, and the log says why', async () => {
+  const r = harness()
+  r.adapter.command({ type: 'mode', mode: 'bypassPermissions' })
+  r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: r.writes.at(-1).request_id, error: 'bypass_not_launched' } }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(r.events, [])
+  assert.ok(r.logs.some((l) => /bypassPermissions/.test(l) && /bypass_not_launched/.test(l)), r.logs.join('\n'))
+})
+
+test('when the CLI changes mode itself (an approved plan) the pane hears that too', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' }))
+  assert.deepEqual(r.events, [{ type: 'session', permissionMode: 'acceptEdits' }])
+})
+
 test('sending writes a user message to the CLI and shows it at once; the CLI echo of it is not shown twice', () => {
   const r = harness()
   r.adapter.command({ type: 'send', text: PROMPT })
@@ -93,7 +152,7 @@ test('a turn streams its answer word by word into one block, then ends idle with
   assert.equal(end.ok, true)
   assert.equal(end.costUsd, 0.004772040000000001)
   assert.equal(end.ms, 2286)
-  assert.deepEqual(r.states, ['idle'])
+  assert.equal(r.states.at(-1), 'idle')
 })
 
 test('the session line from the CLI fills in model and permission mode once', () => {
@@ -106,14 +165,182 @@ test('the session line from the CLI fills in model and permission mode once', ()
   assert.equal(r.events.filter((e) => e.type === 'session').length, 1)
 })
 
-test('until approval cards exist, a tool that needs approval is refused over stdio and the log says so', () => {
+test('a command that needs approval becomes an approval card, and the agent waits for the person', () => {
   const r = harness()
-  for (const line of TURN) r.adapter.line(line)
-  const answer = r.writes.find((w) => w.type === 'control_response')
-  assert.deepEqual(answer.response.request_id, '83b098d2-80f8-4772-b733-d66edd2e2b87')
-  assert.equal(answer.response.subtype, 'success')
-  assert.equal(answer.response.response.behavior, 'deny')
-  assert.ok(r.logs.some((l) => /Bash/.test(l) && /refused/i.test(l)), r.logs.join('\n'))
+  r.adapter.command({ type: 'send', text: 'x' })
+  r.events.length = 0
+  r.states.length = 0
+  r.writes.length = 0
+  r.adapter.line(ASK.Bash)
+  assert.deepEqual(r.events, [{
+    type: 'approval', id: 'fcd30305-76eb-425c-b151-215fe5bac7f4', tool: 'Bash',
+    detail: 'date > t2-now.txt', about: 'Write current date to t2-now.txt', always: 'date > t2-now.txt',
+    toolUseId: 'toolu_01LmTGoseFn7pbH3a5BeUsWP',
+  }])
+  assert.deepEqual(r.states, ['blocked:permission'])
+  assert.deepEqual(r.writes, [])
+})
+
+/** An adapter in a turn with request `line` open, its output so far cleared. */
+function asked(line, opts) {
+  const r = harness(opts)
+  r.adapter.command({ type: 'send', text: 'x' })
+  r.adapter.line(line)
+  r.events.length = 0
+  r.states.length = 0
+  r.writes.length = 0
+  return r
+}
+
+test('allowing once runs the tool as asked, records the answer, and the agent works on', () => {
+  const r = asked(ASK.Bash)
+  const id = idOf(ASK.Bash)
+  r.adapter.command({ type: 'answer', id, choice: 'once' })
+  assert.deepEqual(sentBack(r, id), { subtype: 'success', request_id: id, response: { behavior: 'allow', updatedInput: { command: 'date > t2-now.txt', description: 'Write current date to t2-now.txt' } } })
+  assert.deepEqual(r.events, [{ type: 'answered', id, choice: 'once' }])
+  assert.deepEqual(r.states, ['working'])
+})
+
+test('always allowing a command adds its rule for this session only: nothing written to settings, no mode switch', () => {
+  const r = asked(ASK.Bash)
+  const id = idOf(ASK.Bash)
+  r.adapter.command({ type: 'answer', id, choice: 'always' })
+  assert.deepEqual(sentBack(r, id).response, {
+    behavior: 'allow',
+    updatedInput: { command: 'date > t2-now.txt', description: 'Write current date to t2-now.txt' },
+    updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'date > t2-now.txt' }], behavior: 'allow', destination: 'session' }],
+  })
+  assert.deepEqual(r.events, [{ type: 'answered', id, choice: 'always' }])
+})
+
+test('a file edit offers no rule, so always allowing it accepts edits for the rest of this session', () => {
+  const r = harness()
+  r.adapter.line(ASK.Write)
+  const id = idOf(ASK.Write)
+  assert.deepEqual(r.events.at(-1), { type: 'approval', id, tool: 'Write', detail: '/work/t3-plan.txt', alwaysEdits: true, toolUseId: 'toolu_01EXMPJmUhxQHrohbrojgFPp' })
+  r.adapter.command({ type: 'answer', id, choice: 'always' })
+  assert.deepEqual(sentBack(r, id).response.updatedPermissions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
+})
+
+test('denying refuses the tool and stops the turn; the stopped turn ends quietly and the agent waits for the next message', () => {
+  const r = asked(ASK.Bash)
+  const id = idOf(ASK.Bash)
+  r.adapter.command({ type: 'answer', id, choice: 'deny' })
+  const answer = sentBack(r, id).response
+  assert.equal(answer.behavior, 'deny')
+  assert.equal(answer.interrupt, true)
+  assert.ok(answer.message)
+  r.adapter.line(ASK.Stopped)
+  assert.deepEqual(r.events.map((e) => e.type), ['answered', 'turn_end'])
+  assert.equal(r.events[0].choice, 'deny')
+  assert.deepEqual(r.events[1], { type: 'turn_end', ok: true, costUsd: 0.00330397, ms: 2193 })
+  assert.equal(r.states.at(-1), 'idle')
+})
+
+test('AskUserQuestion becomes a question card with its options, and the agent waits on a question', () => {
+  const r = harness()
+  r.adapter.line(ASK.Question)
+  assert.deepEqual(r.events, [{
+    type: 'question', id: idOf(ASK.Question),
+    questions: [{ text: 'Which color do you prefer?', header: 'Color', options: [{ label: 'red', about: 'Choose red' }, { label: 'blue', about: 'Choose blue' }] }],
+    toolUseId: 'toolu_01UiqETwKXa2uRjCW5nXtf4L',
+  }])
+  assert.deepEqual(r.states, ['blocked:question'])
+})
+
+test('a picked option goes back as its label under the question’s own words, and the answer is recorded', () => {
+  const r = asked(ASK.Question)
+  const id = idOf(ASK.Question)
+  r.adapter.command({ type: 'answer', id, answers: [{ picks: [1] }] })
+  const input = JSON.parse(ASK.Question).request.input
+  assert.deepEqual(sentBack(r, id).response, { behavior: 'allow', updatedInput: { ...input, answers: { 'Which color do you prefer?': 'blue' } } })
+  assert.deepEqual(r.events, [{ type: 'answered', id, answers: [{ picks: [1] }] }])
+  assert.deepEqual(r.states, ['working'])
+})
+
+test('"other" goes back as the person wrote it, and several picks of a multi-select join with commas', () => {
+  const line = JSON.stringify({ type: 'control_request', request_id: 'q2', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [
+    { question: 'Which colors?', header: 'Colors', options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }], multiSelect: true },
+    { question: 'Why?', header: 'Why', options: [{ label: 'Taste' }], multiSelect: false },
+  ] } } })
+  const r = asked(line)
+  r.adapter.command({ type: 'answer', id: 'q2', answers: [{ picks: [0, 2] }, { picks: [], other: 'they look calm' }] })
+  assert.deepEqual(sentBack(r, 'q2').response.updatedInput.answers, { 'Which colors?': 'Red, Blue', 'Why?': 'they look calm' })
+})
+
+test('leaving plan mode asks the person to approve the plan, on a question card that shows it', () => {
+  const r = harness()
+  r.adapter.line(ASK.Plan)
+  r.adapter.line(ASK.PlanNoFile)
+  assert.deepEqual(r.events, [
+    { type: 'question', id: idOf(ASK.Plan), kind: 'plan', plan: '# Plan\n\nWrite `hi` to `/work/t3b.txt`; verify with `cat`.\n', toolUseId: 'toolu_01QFfAkUNo8U2qVgXN9Sq6db' },
+    { type: 'question', id: idOf(ASK.PlanNoFile), kind: 'plan', plan: '', toolUseId: 'toolu_0167PEkFb38L5daekS1btPNp' },
+  ])
+  assert.deepEqual(r.states, ['blocked:question', 'blocked:question'])
+})
+
+test('approving a plan starts the work, accepting edits or asking before them; keeping on planning stops the turn', () => {
+  const id = idOf(ASK.Plan)
+  const input = JSON.parse(ASK.Plan).request.input
+  const answer = (picks) => {
+    const r = asked(ASK.Plan)
+    r.adapter.command({ type: 'answer', id, answers: [{ picks }] })
+    return sentBack(r, id).response
+  }
+  assert.equal(PLAN_OPTIONS.length, 3)
+  assert.deepEqual(answer([PLAN_OPTIONS.indexOf('edit')]), { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] })
+  assert.deepEqual(answer([PLAN_OPTIONS.indexOf('ask')]), { behavior: 'allow', updatedInput: input })
+  const keep = answer([PLAN_OPTIONS.indexOf('keep')])
+  assert.equal(keep.behavior, 'deny')
+  assert.equal(keep.interrupt, true)
+})
+
+test('what the person writes instead sends the plan back with it, and the agent keeps planning', () => {
+  const r = asked(ASK.Plan)
+  const id = idOf(ASK.Plan)
+  r.adapter.command({ type: 'answer', id, answers: [{ picks: [], other: 'Use printf instead' }] })
+  const answer = sentBack(r, id).response
+  assert.equal(answer.behavior, 'deny')
+  assert.equal(answer.interrupt, undefined)
+  assert.match(answer.message, /Use printf instead/)
+  assert.deepEqual(r.states, ['working'])
+})
+
+test('while two cards wait the agent stays blocked; answering one leaves it waiting on the other', () => {
+  const r = asked(ASK.Bash)
+  r.adapter.line(ASK.Question)
+  r.adapter.command({ type: 'answer', id: idOf(ASK.Question), answers: [{ picks: [0] }] })
+  assert.deepEqual(r.states, ['blocked:question', 'blocked:permission'])
+  r.adapter.command({ type: 'answer', id: idOf(ASK.Bash), choice: 'once' })
+  assert.equal(r.states.at(-1), 'working')
+})
+
+test('a card answered already, or never asked, takes no second answer', () => {
+  const r = asked(ASK.Bash)
+  const id = idOf(ASK.Bash)
+  r.adapter.command({ type: 'answer', id, choice: 'once' })
+  r.adapter.command({ type: 'answer', id, choice: 'deny' })
+  r.adapter.command({ type: 'answer', id: 'nope', choice: 'once' })
+  assert.equal(r.writes.length, 1)
+  assert.equal(r.events.length, 1)
+})
+
+test('when the CLI withdraws a request (the turn was stopped) its card is withdrawn too', () => {
+  const r = asked(ASK.Bash)
+  r.adapter.line(ASK.Cancel)
+  assert.deepEqual(r.events, [{ type: 'answered', id: idOf(ASK.Bash), cancelled: true }])
+  assert.deepEqual(r.states, ['working'])
+  assert.deepEqual(r.writes, [])
+})
+
+test('cards still open when the turn ends or the CLI exits are withdrawn, so none waits forever', () => {
+  const r = asked(ASK.Bash)
+  r.adapter.line(ASK.Stopped)
+  assert.deepEqual(r.events.map((e) => e.type), ['answered', 'turn_end'])
+  assert.equal(r.events[0].cancelled, true)
+  const q = asked(ASK.Question)
+  q.adapter.exit(1, null)
+  assert.deepEqual(q.events.map((e) => e.type), ['answered', 'exit'])
 })
 
 test('a control request the bridge does not know is answered with an error, so the CLI never waits on it', () => {
@@ -192,7 +419,7 @@ test('stopping a turn asks the CLI to interrupt it, and the turn ends as interru
   assert.deepEqual([ask.type, ask.request], ['control_request', { subtype: 'interrupt' }])
   r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, response: { still_queued: [] } } }))
   for (const line of INTERRUPTED.slice(-3)) r.adapter.line(line)
-  assert.deepEqual(r.events.filter((e) => e.type === 'turn_end').map(({ ok, interrupted, error }) => ({ ok, interrupted, error })), [{ ok: false, interrupted: true, error: undefined }])
+  assert.deepEqual(r.events.filter((e) => e.type === 'turn_end').map(({ ok, interrupted, error }) => ({ ok, interrupted, error })), [{ ok: true, interrupted: true, error: undefined }])
   assert.equal(r.events.filter((e) => e.type === 'user').length, 0)
   assert.deepEqual(r.states, ['idle'])
 })
@@ -244,6 +471,80 @@ test('a picture alone is a message too', () => {
   const r = harness()
   r.adapter.command({ type: 'send', text: '', images: [{ mediaType: 'image/jpeg', data: '/9j/', ref: 'x.jpg' }] })
   assert.deepEqual(r.writes.at(-1).message.content, [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/' } }])
+})
+
+// A real session with tools (`claude -p` 2.1.346, haiku, --thinking-display summarized, with
+// CLAUDE_CODE_ENABLE_TODO_TOOLS=1): it thinks, loads the task tools, makes three tasks, reads, runs
+// `rg`, edits, writes, runs `ls` and a failing `cat`, then answers with a code block; a second turn
+// runs a web search. Trimmed to the fields the adapter reads, paths made neutral.
+const TOOLS = readFileSync(new URL('./fixtures/claude-tools-turn.ndjson', import.meta.url), 'utf8').trim().split('\n')
+const toolEvents = (r, id) => r.events.filter((e) => e.type === 'tool' && e.id === id).map(({ status, body }) => ({ status, body }))
+
+test('thinking streams as its own block: start, its words, end', () => {
+  const r = harness()
+  for (const line of TOOLS) r.adapter.line(line)
+  const id = 'msg_011Ci25UFztyyQY8TF6isAu1:0'
+  const mine = r.events.filter((e) => e.type.startsWith('thinking_') && e.id === id)
+  assert.equal(mine[0].type, 'thinking_start')
+  assert.equal(mine.at(-1).type, 'thinking_end')
+  const text = mine.filter((e) => e.type === 'thinking_delta').map((e) => e.text).join('')
+  assert.ok(text.startsWith('The user wants me to think briefly about the steps first'), text)
+  assert.equal(r.events.filter((e) => e.type === 'thinking_start').length, 5)
+})
+
+test('a tool call is a card from its first streamed byte: running, then with its input, then done', () => {
+  const r = harness()
+  for (const line of TOOLS) r.adapter.line(line)
+  assert.deepEqual(toolEvents(r, 'toolu_01CzGxFWBF3x4JXpfN2wnnNn'), [
+    { status: 'running', body: { kind: 'read', path: '' } },
+    { status: 'running', body: { kind: 'read', path: '/work/notes.txt' } },
+    { status: 'ok', body: { kind: 'read', path: '/work/notes.txt', lines: 6 } },
+  ])
+  assert.deepEqual(toolEvents(r, 'toolu_01GsTiMKHFvJX2LVz7N3NhJB').at(-1), {
+    status: 'err', body: { kind: 'command', cmd: 'cat missing.txt', output: 'cat: missing.txt: No such file or directory', exit: 1 },
+  })
+  assert.equal(toolEvents(r, 'toolu_01QArNpLgEkkiWNiioyNxAus').at(-1).body.kind, 'search')
+  assert.equal(toolEvents(r, 'toolu_01HH86W65RxzDr7Kg68FjxSZ').at(-1).body.kind, 'edit')
+  assert.equal(toolEvents(r, 'toolu_01Sq5Ke3AJS2LwEeaFoWKn7s').at(-1).body.kind, 'search')
+})
+
+test('tool loading and the task tools make no cards; the tasks are the todo list, sent whole on each change', () => {
+  const r = harness()
+  for (const line of TOOLS) r.adapter.line(line)
+  const ids = new Set(r.events.filter((e) => e.type === 'tool').map((e) => e.id))
+  // Read, rg, Edit, Write, ls, cat, WebSearch.
+  assert.equal(ids.size, 7)
+  const todos = r.events.filter((e) => e.type === 'todo').map((e) => e.todos.map((x) => x.state).join(' '))
+  assert.deepEqual(todos, [
+    'todo',
+    'todo todo',
+    'todo todo todo',
+    'doing todo todo',
+    'done todo todo',
+    'done done todo',
+    'done done done',
+  ])
+  assert.deepEqual(r.events.filter((e) => e.type === 'todo').at(-1).todos.map((x) => x.text), ['Read notes', 'Fix clock', 'Check files'])
+})
+
+test('TodoWrite sends its list as the todo list', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tw1', name: 'TodoWrite', input: { todos: [{ content: 'A', status: 'in_progress', activeForm: 'Doing A' }] } }] }, parent_tool_use_id: null }))
+  assert.deepEqual(r.events, [{ type: 'todo', todos: [{ text: 'A', state: 'doing' }] }])
+})
+
+test('a plan to approve is a plan card', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'p1', name: 'ExitPlanMode', input: { plan: '# Plan\n\nWrite hi.', planFilePath: '/p.md' } }] }, parent_tool_use_id: null }))
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use', id: 'p2', name: 'ExitPlanMode', input: { allowedPrompts: [] } }] }, parent_tool_use_id: null }))
+  assert.deepEqual(r.events, [{ type: 'plan', id: 'p1', md: '# Plan\n\nWrite hi.' }])
+})
+
+test('what a subagent does stays out of the main conversation', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'ls' } }] }, parent_tool_use_id: 'toolu_agent' }))
+  r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: 'a' }] }, parent_tool_use_id: 'toolu_agent', tool_use_result: { stdout: 'a', stderr: '' } }))
+  assert.deepEqual(r.events, [])
 })
 
 /** Lets the adapter's promises run, then answers its newest control request of `subtype` the way the CLI does. */

@@ -5,12 +5,17 @@
 // Items, each with an `id`:
 //   { t: 'user', text, images? }              what the person sent; images: [{ mediaType, ref }]
 //   { t: 'text', md, streaming }              an answer block, growing while streaming
+//   { t: 'thinking', text, secs, live, since } thinking: live while it streams, then how long it took
+//   { t: 'tool', status, body }               a tool call: 'running' | 'ok' | 'err'; body as lib/tools.js
+//   { t: 'todo', todos }                      the agent's todo list: one card, where it last changed
+//   { t: 'plan', md }                         a plan the agent asks to carry out
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
 //   { t: 'status', interrupted: true }        the person stopped the turn here
 //   { t: 'divider', kind: 'clear' }           the context was cleared here; a new session follows
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
-// The rest of the model (thinking, tool, subtask, todo, plan, approval, question)
-// comes with the parts of the chat that make them.
+//   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
+// The rest of the model (subtask) comes with the parts of the chat that make them.
+import { foldAsk } from './asks.js'
 
 /** A chat before any event. */
 export const emptyChat = () => ({
@@ -40,11 +45,27 @@ function update(items, id, fn) {
   return items
 }
 
-/** Every text block stops streaming: its turn is over, however it ended. */
-const settle = (items) => (items.some((x) => x.streaming) ? items.map((x) => (x.streaming ? { ...x, streaming: false } : x)) : items)
+/** The items with `item` in place of the one with its id, or added at the end. */
+function upsert(items, item) {
+  const next = update(items, item.id, () => item)
+  return next === items ? [...items, item] : next
+}
 
-/** A stopped turn's tools that never reported back count as failed. */
-const stopTools = (items) => items.map((x) => (x.t === 'tool' && x.status === 'running' ? { ...x, status: 'err' } : x))
+/** Whole seconds from `since` to `at` (both the bridge's clock), at least one; 0 when either is unknown. */
+const secs = (since, at) => (typeof since === 'number' && typeof at === 'number' ? Math.max(1, Math.round((at - since) / 1000)) : 0)
+
+/** Its turn is over, however it ended: text stops streaming, thinking stops, a tool still running failed. */
+function settle(items, at) {
+  const busy = (x) => x.streaming || x.live || x.status === 'running'
+  if (!items.some(busy)) return items
+  return items.map((x) => {
+    if (x.streaming) return { ...x, streaming: false }
+    if (x.live) return { ...x, live: false, secs: secs(x.since, at) }
+    if (x.status === 'running') return { ...x, status: 'err' }
+    return x
+  })
+}
+
 
 export function reduce(chat, e) {
   if (typeof e.seq === 'number') {
@@ -72,15 +93,36 @@ export function reduce(chat, e) {
       return { ...chat, items: update(chat.items, e.id, (x) => ({ ...x, md: x.md + e.text })) }
     case 'text_end':
       return { ...chat, items: update(chat.items, e.id, (x) => ({ ...x, streaming: false })) }
+    case 'thinking_start':
+      return { ...chat, items: [...chat.items, { t: 'thinking', id: e.id, text: '', secs: 0, live: true, since: e.at ?? null }] }
+    case 'thinking_delta':
+      return { ...chat, items: update(chat.items, e.id, (x) => ({ ...x, text: x.text + e.text })) }
+    case 'thinking_end':
+      return { ...chat, items: update(chat.items, e.id, (x) => ({ ...x, live: false, secs: secs(x.since, e.at) })) }
+    case 'tool':
+      return { ...chat, items: upsert(chat.items, { t: 'tool', id: e.id, status: e.status, body: e.body }) }
+    case 'todo':
+      return { ...chat, items: [...chat.items.filter((x) => x.t !== 'todo'), { t: 'todo', id: 'todo', todos: e.todos }] }
+    case 'plan':
+      return { ...chat, items: upsert(chat.items, { t: 'plan', id: e.id, md: e.md }) }
     case 'boundary':
       return { ...chat, items: [...chat.items, { t: 'divider', id: `boundary-${e.seq}`, kind: e.kind }] }
     case 'turn_end': {
-      const items = settle(chat.items)
-      if (e.interrupted) return { ...chat, turn: null, items: [...stopTools(items), { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
+      const items = settle(chat.items, e.at)
+      if (e.interrupted) return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
       return { ...chat, turn: null, items: e.ok || !e.error ? items : [...items, { t: 'status', id: `end-${e.seq}`, text: e.error }] }
     }
+    case 'question': {
+      // A plan to approve that the chat already shows as a plan card: its card asks without repeating it.
+      const items = foldAsk(chat.items, e)
+      const shown = e.kind === 'plan' && chat.items.some((x) => x.t === 'plan' && x.id === e.toolUseId)
+      return { ...chat, items: shown ? update(items, e.id, (x) => ({ ...x, planShown: true })) : items }
+    }
+    case 'approval':
+    case 'answered':
+      return { ...chat, items: foldAsk(chat.items, e) }
     case 'exit':
-      return { ...chat, turn: null, items: settle(chat.items), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
+      return { ...chat, turn: null, items: settle(chat.items, e.at), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
     default:
       return chat
   }

@@ -8,6 +8,8 @@ import { Connection } from './conn.js'
 import { Messages } from './messages.js'
 import { Composer } from './composer.js'
 import { ModelPicker } from './models.js'
+import { Asks } from './asks.js'
+import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
 import { newChatPane } from './lib/host.js'
 import { pickerFor } from './lib/models.js'
@@ -22,11 +24,12 @@ const queues = () => (globalThis[QUEUES] ??= new Map())
 const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 
 export class ChatPane {
-  /** p: { id, kind, hand, terminal, cwd, machine? }, as the launch split it. */
+  /** p: { id, kind, hand, terminal, cwd, on? }, as the launch split it (on: the agent's machine). */
   constructor(cx, p) {
     this.p = p
     this.conn = new Connection(p)
-    this.messages = new Messages()
+    this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
+    this.messages = new Messages({ asks: this.asks })
     this.models = new ModelPicker({ onClose: () => this.composer.focus() })
     this.queue = queues().get(p.id) ?? emptyQueue()
     this.queued = 0
@@ -41,6 +44,7 @@ export class ChatPane {
         remove: (id, cx) => { this.setQueue(remove(this.queue, id)); cx.notify() },
       },
     })
+    this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
     if (checking()) return
@@ -169,17 +173,27 @@ export class ChatPane {
     const working = this.conn.state === 'live' && !chat.ended && Boolean(chat.turn || chat.status.state !== 'idle')
     const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
     const s = chat.session
-    const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.machine ?? null }
+    const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
+    const tools = [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)]
+    this.asks.sync(chat.items)
     return v_flex().id('chat-root').size_full().bg(t.background)
       .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
-      // Esc stops the turn. The input box's menu, when open, takes Esc first.
-      .on_key_down((e, cx) => {
-        if (e.key !== 'escape' || !working) return
-        cx.stop_propagation()
-        this.stop(cx)
-      })
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready, working, agent, queue: this.queue, tools: this.models.render(t, chat.session, program) }, cx))
+      .on_key_down((e, cx) => this.key(e, working, cx))
+      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
+      .child(this.composer.render(t, { ready, working, agent, queue: this.queue, tools }, cx))
+  }
+
+  /**
+   * Esc stops the turn (the input box's menu, when open, takes Esc first). Number keys answer the card
+   * the agent waits on, but only while the input box is empty.
+   */
+  key(e, working, cx) {
+    if (e.key === 'escape' && working) {
+      cx.stop_propagation()
+      return this.stop(cx)
+    }
+    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.composer.field.value() !== '') return
+    if (this.asks.key(this.conn.chat.items, Number(e.keystroke), cx)) cx.stop_propagation()
   }
 
   async close(cx) {
@@ -195,6 +209,7 @@ export class ChatPane {
     queues().delete(this.p.id)
     // The pictures this chat sent or meant to send, kept for its thumbnails.
     exec('rm', ['-rf', `${appHome()}/data/deck-chat/images/${this.p.id}`]).catch(() => {})
+    this.messages.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)
