@@ -9,17 +9,37 @@ Herdr 桌面终端管理器上的三栏布局与扩展模块，用于多机并�
 _避免_：Workspace、Project、Window
 
 **Agent**：
-运行在某个终端窗格内的编码代理进程（如 Claude Code、Codex、Antigravity 或自定义 CLI），由其终端地址唯一标识。
+运行在某个终端内的编码代理进程（如 Claude Code、Codex、Antigravity 或自定义 CLI），由其宿主终端的地址唯一标识，以某种 **Interaction Mode** 呈现。
 _避免_：Bot、Worker、Session
+
+**Interaction Mode**：
+**Agent** 呈现给用户、接收用户输入的方式，取值为 **CLI Mode** 或 **Chat Mode**。
+_避免_：View Mode、UI Mode
+
+**CLI Mode**：
+**Agent** 以自身原生终端界面运行、用户直接在终端窗格里与之交互的 **Interaction Mode**。
+_避免_：Terminal Mode、TUI Mode
+
+**Chat Mode**：
+**Agent** 的对话以消息列表加输入框的聊天窗格呈现、用户在其中发消息、切模型、答审批的 **Interaction Mode**。
+_避免_：Chat View、Native Chat、GUI Mode
+
+**Model Switch**：
+在 **Chat Mode** 下为 **Agent** 预定新的模型与推理强度、从下一条消息起生效的操作；目标模型属于另一家时，以一次带 **Handoff Packet** 的交接完成。
+_避免_：Model Change、Harness Switch
 
 **Helper**：
 由某个父 **Agent** 派生的子代理进程，在列表中归属于父 **Agent** 之下，不单独发起交接。
 _避免_：Subagent、Child Agent
 
+**Subtask**：
+由 **Agent** 在自身进程内派出、拥有独立子对话的子任务（如 Claude 的 Task 工具），不占终端，区别于 **Helper**。
+_避免_：Subagent、Sidechain
+
 ### Agent 交接
 
 **Handoff Packet**：
-发起「换个 Agent 接着做」时传给目标 **Agent** 的首条上下文文本，包含固定英文协议外壳、**Workspace Snapshot**、精选 **Handoff Item**、未入选条目的 **Handoff Archive** 索引与用户首条指令。
+发起「换个 Agent 接着做」或跨家 **Model Switch** 时传给目标 **Agent** 的首条上下文文本，包含固定英文协议外壳、**Workspace Snapshot**、精选 **Handoff Item**、未入选条目的 **Handoff Archive** 索引与用户首条指令。
 _避免_：Handoff Prompt、Context Dump
 
 **Handoff Item**：
