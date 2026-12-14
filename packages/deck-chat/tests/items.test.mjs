@@ -60,3 +60,21 @@ test('folding never changes the chat it was given', () => {
   fold(n([{ type: 'text_delta', id: 'm1:0', text: '!' }, { type: 'user', id: 'you-2', text: 'more' }], 10), before)
   assert.deepEqual(before, copy)
 })
+
+test('a turn opens with a line naming the model and effort that answer it, by the name the CLI lists', () => {
+  const chat = fold(n([
+    { type: 'session', kind: 'claude', models: [{ id: 'claude-haiku-5-5', name: 'Haiku 5.5', efforts: ['low', 'high'] }] },
+    { type: 'turn_start' },
+    { type: 'user', id: 'you-1', text: 'hi' },
+    { type: 'meta', model: 'claude-haiku-5-5', effort: 'low' },
+    { type: 'turn_end', ok: true },
+    { type: 'turn_start' },
+    { type: 'user', id: 'you-2', text: 'again' },
+    { type: 'meta', model: 'claude-haiku-4-5-20251001', effort: null },
+  ]))
+  assert.deepEqual(chat.items.filter((x) => x.t === 'meta'), [
+    { t: 'meta', id: 'meta-4', model: 'Haiku 5.5', effort: 'low' },
+    { t: 'meta', id: 'meta-8', model: 'claude-haiku-4-5-20251001', effort: null },
+  ])
+  assert.deepEqual(chat.items.map((x) => x.t), ['user', 'meta', 'user', 'meta'])
+})

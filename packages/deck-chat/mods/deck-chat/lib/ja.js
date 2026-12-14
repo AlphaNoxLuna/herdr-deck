@@ -20,4 +20,13 @@ export const JA = {
   'The chat bridge didn’t start.': 'チャットブリッジが起動しませんでした。',
   'It needs Node 22 or newer in your login shell. Its terminal shows why.': 'ログインシェルに Node 22 以降が必要です。理由はそのターミナルに表示されています。',
   'This chat is open in another pane.': 'このチャットは別のペインで開かれています。',
+  Model: 'モデル',
+  'Reasoning effort': '推論の強さ',
+  'effort {level}': '推論 {level}',
+  '{name} · effort': '{name} · 推論の強さ',
+  'Takes effect from your next message.': '次のメッセージから有効になります。',
+  Next: '次回',
+  current: '現在',
+  'More models': 'その他のモデル',
+  'No models listed yet.': 'まだモデルが一覧にありません。',
 }

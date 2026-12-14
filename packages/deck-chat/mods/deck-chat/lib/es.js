@@ -20,4 +20,13 @@ export const ES = {
   'The chat bridge didn’t start.': 'El puente del chat no se inició.',
   'It needs Node 22 or newer in your login shell. Its terminal shows why.': 'Necesita Node 22 o posterior en tu shell de inicio de sesión. Su terminal muestra el motivo.',
   'This chat is open in another pane.': 'Este chat está abierto en otro panel.',
+  Model: 'Modelo',
+  'Reasoning effort': 'Esfuerzo de razonamiento',
+  'effort {level}': 'esfuerzo {level}',
+  '{name} · effort': '{name} · esfuerzo',
+  'Takes effect from your next message.': 'Se aplica desde tu próximo mensaje.',
+  Next: 'Próximo',
+  current: 'actual',
+  'More models': 'Más modelos',
+  'No models listed yet.': 'Aún no hay modelos en la lista.',
 }
