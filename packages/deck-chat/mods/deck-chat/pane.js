@@ -25,7 +25,7 @@ import { PENDING, startHost } from './launch.js'
 import { toCli } from './convert.js'
 import { handoffMessage, writeFirst } from './switch.js'
 import { newChatPane, settling } from './lib/host.js'
-import { MODES_KEY, PANES_KEY, readModes } from './lib/modes.js'
+import { MODES_KEY, PANES_KEY, STAY_KEY, readModes, stayKey, keptChat, withoutChats } from './lib/modes.js'
 import { pickerFor, catalogsOf, FAMILIES, NAMES, productOf } from './lib/models.js'
 import { followHandoffs, handOn, forgetChain, withoutPacketLine } from './lib/switch.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
@@ -160,12 +160,14 @@ export class ChatPane {
   /**
    * Deck settings put this chat's kind in CLI Mode: once the agent is at rest (no turn, nobody waits
    * on the person, nothing queued to go out), it goes on in its terminal UI with the same session.
-   * Until then Deck shows the switch as pending.
+   * Until then Deck shows the switch as pending. A chat handed over from another family stays a chat
+   * (handOver) until that setting is picked again.
    */
   followMode(cx) {
     const s = this.conn.chat.session
     const kind = s.kind ?? this.p.kind
     if (this.switching || !this.pane || readModes(shared(MODES_KEY))[kind] !== 'cli') return
+    if (keptChat(shared(STAY_KEY), kind, this.p.id)) return
     if (!this.ready() || route(this.queue, { ready: true }) !== 'send') return
     this.switching = true
     const focus = Boolean(panes().find((x) => x.pane === this.pane)?.focused)
@@ -279,12 +281,16 @@ export class ChatPane {
       exec('rm', ['-f', file], { on: this.p.on ?? null }).catch(() => {})
       throw new Error(tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: this.p.on ?? tr('this computer') }))
     }
+    // The chat goes on in this pane whatever the new family's setting: switched to its terminal UI,
+    // the pane would close and the conversation above with it. Picking that setting anew lets it go.
+    setShared(STAY_KEY, { ...(shared(STAY_KEY) ?? {}), [stayKey(to.kind, { chat: started.props.id })]: { at: Date.now(), why: 'handoff' } })
     const conn = new Connection(started.props)
     conn.start(cx, this.listen(conn))
     for (let waited = 0; conn.state !== 'live' && conn.state !== 'failed' && conn.state !== 'ended' && waited < HANDOFF_MS; waited += 100) await cx.sleep(100)
     if (conn.state !== 'live') {
       run('terminal.kill', { terminal: started.props.terminal })
       conn.forget()
+      setShared(STAY_KEY, withoutChats(shared(STAY_KEY), [started.props.id]))
       throw new Error(tr('The chat bridge didn’t start.'))
     }
     this.swap(old, conn, started.props, { agent: this.handing.agent, model: this.handing.model })
@@ -411,7 +417,10 @@ export class ChatPane {
     const map = { ...(shared(PANES_KEY) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES_KEY, map)
-    if (this.past.length) setShared(HANDED, forgetChain(shared(HANDED), [...this.ids]))
+    if (this.past.length) {
+      setShared(HANDED, forgetChain(shared(HANDED), [...this.ids]))
+      setShared(STAY_KEY, withoutChats(shared(STAY_KEY), [...this.ids]))
+    }
     // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
     // carries on with the agent.
     if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
