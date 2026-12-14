@@ -31,6 +31,13 @@
 //   text_start  { id }                           an answer block begins…
 //   text_delta  { id, text }                     …grows…
 //   text_end    { id }                           …and is complete
+//   thinking_start { id }                        thinking begins, grows and ends the same way
+//   thinking_delta { id, text }
+//   thinking_end   { id }
+//   tool        { id, status, body }             a tool call: status 'running' | 'ok' | 'err', body a card
+//                                                of lib/tools.js; a later one with the same id replaces it
+//   todo        { todos }                        the agent's todo list now: [{ text, state: 'todo' | 'doing' | 'done' }]
+//   plan        { id, md }                       a plan the agent asks to carry out
 //   turn_end    { ok, error?, usage?, costUsd?, ms? }   error: the agent's own words
 //   exit        { code, signal, stderr }         the CLI ended (stderr: its last words); the bridge ends after it
 
@@ -50,6 +57,11 @@
  *   | { type: 'text_start', id: string }
  *   | { type: 'text_delta', id: string, text: string }
  *   | { type: 'text_end', id: string }
+ *   | { type: 'thinking_start' | 'thinking_end', id: string }
+ *   | { type: 'thinking_delta', id: string, text: string }
+ *   | { type: 'tool', id: string, status: 'running' | 'ok' | 'err', body: object }
+ *   | { type: 'todo', todos: { text: string, state: 'todo' | 'doing' | 'done' }[] }
+ *   | { type: 'plan', id: string, md: string }
  *   | { type: 'turn_end', ok: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
  *   | { type: 'exit', code: number | null, signal: string | null, stderr: string })} ChatEvent
  */
