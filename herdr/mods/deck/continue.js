@@ -11,19 +11,14 @@ import { enabledMenuAgents } from './lib/entries.js'
 import { MODES_KEY, readModes } from './lib/modes.js'
 import { GIT_SNAPSHOT_SH } from './lib/collect.js'
 import {
-  BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH,
+  BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH, ARCHIVE_TTL_HOURS, LOG_TAIL, LOG_HEAD, SHOWN,
   parseSessionLog, terminalFallbackItems, parseAntigravityModels,
   visibleHandoffItems, selectHandoffItems, buildHandoffPacket,
-  agentLaunch, modelChoices, est,
+  agentLaunch, modelChoices, est, firstText, firstMessagePath, HANDOFFS, linkHandoff,
 } from './lib/handoff.js'
 import { kfmt } from './lib/format.js'
 
-const SHOWN = 40
-const LOG_TAIL = 3_000_000
-const LOG_HEAD = 131_072
 const CHUNK_CHARS = 16_000
-const ARCHIVE_TTL_HOURS = 72
-export const HANDOFFS = 'deck.handoffs'
 
 const kindLabel = (k) => ({
   you: tr('You'),
@@ -241,13 +236,14 @@ export class ContinueCard {
         if (!written) launchText = packet.fallbackText
       }
       // Chat Mode: the packet waits in a file on the agent's machine, which the chat's bridge sends
-      // first and then deletes (as deck-chat's lib/protocol.js `firstText` describes it: { text } as
-      // JSON). Where it can't be written, the agent starts in its terminal UI below.
-      const first = chat ? await writeArchiveFile(`${HANDOFF_ARCHIVE_DIR}/handoff-${s.handoffId}.first.json`, JSON.stringify({ text: launchText }), a.machine).catch(() => null) : null
+      // first and then deletes (lib/handoff.js `firstText`). Where it can't be written, the agent starts
+      // in its terminal UI below. The chat links the two agents once its terminal is up.
+      const first = chat ? await writeArchiveFile(firstMessagePath(s.handoffId), firstText({ text: launchText }), a.machine).catch(() => null) : null
       if (first) {
+        const link = { from: a.address, fromName: a.program?.name ?? a.kind, toName: target.name }
         run('tab.new', {
           name, mod: 'deck-chat',
-          props: { start: true, kind: chat, first, ...(model ? { model } : {}), ...(a.cwd ? { cwd: a.cwd } : {}) },
+          props: { start: true, kind: chat, first, link, ...(model ? { model } : {}), ...(a.cwd ? { cwd: a.cwd } : {}) },
           ...(a.space ? { space: a.space } : {}),
         })
         if (stop) await hc(['interrupt', a.address]).catch(() => null)
@@ -276,13 +272,7 @@ export class ContinueCard {
         })
       }
       if (stop) await hc(['interrupt', a.address]).catch(() => null)
-      if (made) {
-        const links = { ...(shared(HANDOFFS) ?? {}) }
-        links[made] = { ...links[made], from: a.address, fromName: a.program?.name ?? a.kind }
-        links[a.address] = { ...links[a.address], to: made, toName: target.name }
-        // Addresses come back once their terminals are gone: keep the latest few.
-        setShared(HANDOFFS, Object.fromEntries(Object.entries(links).slice(-60)))
-      }
+      if (made) setShared(HANDOFFS, linkHandoff(shared(HANDOFFS), { from: a.address, fromName: a.program?.name ?? a.kind, to: made, toName: target.name }))
       notify({ title: tr('Started {program} with {n} items from {from}', { program: target.name, n, from: a.address }), level: 'success', timeout: 3000 })
       cx.notify()
     })

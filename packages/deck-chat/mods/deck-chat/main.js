@@ -1,6 +1,7 @@
 // Deck Chat: an agent's conversation as a chat (messages and an input box) instead of its terminal UI:
 // the Chat Mode of Deck, which starts it. Opened as a tab of its own with props.start (Deck's New menu,
-// and "Continue in another agent" with the file holding its Handoff Packet as props.first), it starts a new chat of
+// and "Continue in another agent" with the file holding its Handoff Packet as props.first and the
+// agent it continues as props.link), it starts a new chat of
 // props.kind in that tab, which the chat then takes. Opened as an overlay, it takes session
 // props.resume over in the shown tab (resume.js), or switches the agent in props.convert from its
 // terminal UI to a chat (convert.js), and closes itself. Every other copy is a chat pane, split beside
@@ -14,9 +15,10 @@ import { toChat } from './convert.js'
 import { ChatPane } from './pane.js'
 
 /** Starts the chat props ask for: session `resume` taken over (of `kind`, else of whichever family
- * has it), else a new chat of `kind` (in folder `cwd`, on `model`, sending file `first` first). */
+ * has it), else a new chat of `kind` (in folder `cwd`, on `model`, sending file `first` first, going
+ * on with the work of agent `link`). */
 async function begin(cx, p) {
-  if (!p.resume) return newChat(cx, { kind: p.kind ?? 'claude', cwd: p.cwd, model: p.model, first: p.first })
+  if (!p.resume) return newChat(cx, { kind: p.kind ?? 'claude', cwd: p.cwd, model: p.model, first: p.first, link: p.link })
   const r = await continueChat(cx, { kind: p.kind ?? null, session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
   if (!r.ok && r.error) {
     notify({

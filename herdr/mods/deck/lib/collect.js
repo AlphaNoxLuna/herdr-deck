@@ -23,23 +23,35 @@ f= name=
 envof() {
   { if [ -r "/proc/$1/environ" ]; then tr '\0' '\n' < "/proc/$1/environ"; else ps -wwE -p "$1" -o command= 2>/dev/null | tr ' ' '\n'; fi; } | grep "^$2=" | head -n 1 | sed "s/^$2=//"
 }
-findfd() {
-  fq=$1 fp=$2 fl=$3 fi=0 fv=
-  while [ -n "$fq" ] && [ -z "$fv" ] && [ "$fi" -lt 4 ]; do
-    fn=
-    for p in $fq; do
-      if [ -d "/proc/$p/fd" ]; then
-        fv=$(ls -l "/proc/$p/fd" 2>/dev/null | sed -n "$fp" | head -n 1)
-      else
-        fv=$(lsof -n -P -Fn -p "$p" 2>/dev/null | sed -n "$fl" | head -n 1)
-      fi
-      if [ -n "$fv" ]; then printf %s "$fv"; return 0; fi
-      fn="$fn $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
+# Calls function $3 with processes $1 and their descendants, nearest first, $2 levels deep, until a
+# call succeeds (the walk then succeeds too).
+walk() {
+  wq=$1 wn=$2 wi=0
+  while [ -n "$wq" ] && [ "$wi" -lt "$wn" ]; do
+    wnext=
+    for wp in $wq; do
+      "$3" "$wp" && return 0
+      wnext="$wnext $(pgrep -P "$wp" 2>/dev/null | tr '\n' ' ')"
     done
-    fq=$(printf %s "$fn" | tr -s ' ')
-    [ "$fq" = " " ] && fq=
-    fi=$((fi+1))
+    wq=$(printf %s "$wnext" | tr -s ' ')
+    [ "$wq" = " " ] && wq=
+    wi=$((wi+1))
   done
+  return 1
+}
+# Prints the first of the open files of process $1 or a descendant that sed script $2 (Linux's
+# /proc/<pid>/fd listing) or $3 (lsof's) prints.
+findfd() {
+  fp=$2 fl=$3 fv=
+  walk "$1" 4 fdof && printf %s "$fv"
+}
+fdof() {
+  if [ -d "/proc/$1/fd" ]; then
+    fv=$(ls -l "/proc/$1/fd" 2>/dev/null | sed -n "$fp" | head -n 1)
+  else
+    fv=$(lsof -n -P -Fn -p "$1" 2>/dev/null | sed -n "$fl" | head -n 1)
+  fi
+  [ -n "$fv" ]
 }
 # A Deck Chat bridge runs the CLI as its child and writes down the session it runs: when the process
 # is one, its file names the session (no guess by folder) and what it has cost so far.
@@ -55,33 +67,14 @@ else
 fi
 if [ "$kind" = claude ]; then
   cfg= cpid=
-  q=$pid i=0
-  while [ -n "$q" ] && [ -z "$cfg" ] && [ "$i" -lt 5 ]; do
-    next=
-    for p in $q; do
-      v=$(envof "$p" CLAUDE_CONFIG_DIR)
-      if [ -n "$v" ]; then cfg=$v cpid=$p; break; fi
-      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
-    done
-    q=$(printf %s "$next" | tr -s ' ')
-    [ "$q" = " " ] && q=
-    i=$((i+1))
-  done
+  cfgof() { v=$(envof "$1" CLAUDE_CONFIG_DIR); [ -n "$v" ] && cfg=$v cpid=$1; }
+  walk "$pid" 5 cfgof
   [ -n "$cfg" ] || cfg="$HOME/.claude"
   printf 'C\t%s\n' "$cfg"
   # Claude's record of the process, or of the nearest descendant that has one (a chat bridge's CLI).
   meta=
-  q="$cpid $pid" i=0
-  while [ -n "$q" ] && [ -z "$meta" ] && [ "$i" -lt 4 ]; do
-    next=
-    for p in $q; do
-      [ -f "$cfg/sessions/$p.json" ] && { meta="$cfg/sessions/$p.json"; break; }
-      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
-    done
-    q=$(printf %s "$next" | tr -s ' ')
-    [ "$q" = " " ] && q=
-    i=$((i+1))
-  done
+  metaof() { [ -f "$cfg/sessions/$1.json" ] && meta="$cfg/sessions/$1.json"; }
+  walk "$cpid $pid" 4 metaof
   if [ -z "$meta" ] && [ -z "$chat" ]; then
     meta=$(ls -t "$cfg"/sessions/*.json 2>/dev/null | while IFS= read -r m; do
       grep -qF "\"cwd\":\"$cwd\"" "$m" && { printf %s "$m"; break; }
@@ -187,26 +180,17 @@ export function parseUsageOutput(out) {
   let cfg = null
   let heartbeat = null
   let cost = null
-  for (;;) {
-    if (text.startsWith('C\t')) {
-      const nl = text.indexOf('\n')
-      cfg = text.slice(2, nl < 0 ? undefined : nl)
-      text = nl < 0 ? '' : text.slice(nl + 1)
-    } else if (text.startsWith('R\t')) {
-      const nl = text.indexOf('\n')
-      const v = text.slice(2, nl < 0 ? undefined : nl)
-      cost = v !== '' && Number.isFinite(Number(v)) ? Number(v) : null
-      text = nl < 0 ? '' : text.slice(nl + 1)
-    } else if (text.startsWith('H\t')) {
-      const nl = text.indexOf('\n')
-      const row = text.slice(2, nl < 0 ? undefined : nl)
+  // The lines before the file's: C (config folder), R (a chat's cost so far), H (a heartbeat).
+  while (/^[CRH]\t/.test(text)) {
+    const nl = text.indexOf('\n')
+    const row = text.slice(2, nl < 0 ? undefined : nl)
+    if (text[0] === 'C') cfg = row
+    else if (text[0] === 'R') cost = row !== '' && Number.isFinite(Number(row)) ? Number(row) : null
+    else {
       const tab = row.indexOf('\t')
-      if (tab >= 0) {
-        const mt = Number(row.slice(0, tab)) || 0
-        heartbeat = parseAntigravityHeartbeat(row.slice(tab + 1), mt * 1000)
-      }
-      text = nl < 0 ? '' : text.slice(nl + 1)
-    } else break
+      if (tab >= 0) heartbeat = parseAntigravityHeartbeat(row.slice(tab + 1), (Number(row.slice(0, tab)) || 0) * 1000)
+    }
+    text = nl < 0 ? '' : text.slice(nl + 1)
   }
   const nl = text.indexOf('\n')
   const first = nl < 0 ? text : text.slice(0, nl)

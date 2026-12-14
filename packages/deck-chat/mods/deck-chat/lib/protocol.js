@@ -129,32 +129,8 @@
  * ) & { parent?: string }} ChatEvent
  */
 
-/**
- * The first message file: a chat can start with a message already on its way (a Handoff Packet), which
- * the bridge, started with `--first <file>`, reads and removes, then sends as soon as the agent starts,
- * as the pane's `send` would. The file is one JSON object, { text, model?, effort?, images? } as in
- * `send`, written as ASCII (other characters escaped) so it can be written in pieces cut anywhere.
- */
-export function firstText(first) {
-  return JSON.stringify(first).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
-}
-
-/** A first message file's text as the `send` command it stands for, or null when it holds no message. */
-export function firstCommand(text) {
-  let m
-  try {
-    m = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (typeof m?.text !== 'string' || !m.text) return null
-  return {
-    type: 'send', text: m.text,
-    ...(typeof m.model === 'string' && m.model ? { model: m.model } : {}),
-    ...(typeof m.effort === 'string' && m.effort ? { effort: m.effort } : {}),
-    ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
-  }
-}
+// The first message file a chat may start with (`--first`, a Handoff Packet) is lib/handoff.js's
+// (firstText, firstCommand): Deck's "Continue in another agent" writes it too, from its own copy.
 
 /** A plan card's options, in order: start accepting edits, start asking before edits, keep planning. */
 export const PLAN_OPTIONS = ['edit', 'ask', 'keep']

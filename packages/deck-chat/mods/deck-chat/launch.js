@@ -7,7 +7,7 @@ import { tr } from './ui.js'
 import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv, resumeArgv, newChatPane } from './lib/host.js'
 import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt } from './lib/remote.js'
 import { STAY_KEY, stayKey } from './lib/modes.js'
-import { firstCommand } from './lib/protocol.js'
+import { firstCommand, HANDOFFS, linkHandoff } from './lib/handoff.js'
 
 /** The chat pane a launch is placing: { id, before (pane ids), at }. The new pane claims it; the
  * launch clears it once the pane stays. */
@@ -68,7 +68,7 @@ export function stayOnCli(kind, machine) {
  * Starts a chat agent's host terminal, which runs the bridge, in tab `tab` of `space`, and waits for it
  * to join the tab. It splits no chat pane: newChat splits one, and a switch to another family keeps its
  * own (pane.js). first: a file on the agent's machine holding the message the agent starts with
- * (lib/protocol.js `firstText`), which the bridge sends as soon as the agent starts. Resolves
+ * (lib/handoff.js `firstText`), which the bridge sends as soon as the agent starts. Resolves
  * { props, host }: the chat pane's props and the terminal's pane; or { cli, cwd } where no Node can
  * run the bridge (cli: what lib/remote.js parseProbe found). Throws with what went wrong.
  */
@@ -115,9 +115,10 @@ export async function startHost(cx, { space, tab, kind, model, resume, until, cw
  * file on the agent's machine holding the message the chat sends first (as startHost takes it);
  * quiet: the chat doesn't take the keyboard (an agent switched to Chat Mode in a tab the person isn't
  * looking at); replace: a pane of that tab to close once the host terminal is in it (what is left of
- * the agent's terminal UI).
+ * the agent's terminal UI); link: the agent whose work this chat goes on with ("Continue in another
+ * agent": { from, fromName, toName }), linked both ways in Deck's handoffs to the host terminal.
  */
-export async function newChat(cx, { kind, model, resume, until, cwd: folder, space: at, tab: into, first, quiet, replace } = {}) {
+export async function newChat(cx, { kind, model, resume, until, cwd: folder, space: at, tab: into, first, quiet, replace, link } = {}) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
@@ -147,6 +148,7 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder, spa
 
   const { props, host } = started
   const id = props.id
+  if (link?.from) setShared(HANDOFFS, linkHandoff(shared(HANDOFFS), { ...link, to: props.terminal }))
   if (replace && panes().some((p) => p.pane === replace)) run('pane.close', { pane: replace })
 
   // Herdr can drop a split made while the host terminal's adoption is still being written to its

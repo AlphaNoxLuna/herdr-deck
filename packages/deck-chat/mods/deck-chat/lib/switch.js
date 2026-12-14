@@ -2,15 +2,9 @@
 // I/O (switch.js does that): what is read on the agent's machine for the Handoff Packet, the packet
 // itself, made as Deck's "Continue in another agent" makes it (lib/handoff.js is Deck's, copied), the
 // message the new agent starts with, and how a chat pane follows the chats it handed off to. Pure.
-import { parseSessionLog, visibleHandoffItems, selectHandoffItems, buildHandoffPacket, handoffArchivePath, quoteHandoffHistory, est, BUDGET } from './handoff.js'
+import { parseSessionLog, visibleHandoffItems, selectHandoffItems, buildHandoffPacket, handoffArchivePath, quoteHandoffHistory, est, BUDGET, LOG_TAIL, SHOWN } from './handoff.js'
 import { SESSION_FILE_SH } from './history.js'
-
-/** How much of the session log is read from its end, and from its start when the end has no Context
- * Boundary, as Deck's continue.js reads it. */
-export const LOG_TAIL = 3_000_000
-export const LOG_HEAD = 131_072
-/** The items the packet picks from: the newest ones, as continue.js lists them (the goal stays pinned). */
-const SHOWN = 40
+import { pieces } from './remote.js'
 
 /** Deck's Workspace Snapshot (herdr/mods/deck/lib/collect.js), copied: herdr/tests/copies.test.mjs
  * checks that the two stay the same. args: the folder. */
@@ -85,7 +79,7 @@ export function chatPacket({ kind, tail = '', head = '', file = '', from, progra
 }
 
 /**
- * What the new agent starts with (lib/protocol.js `firstText`): the packet, with the effort picked for it
+ * What the new agent starts with (lib/handoff.js `firstText`): the packet, with the effort picked for it
  * and the person's pictures. Antigravity runs a /command found anywhere in a prompt, so the history's
  * are quoted, as continue.js does for it.
  */
@@ -103,18 +97,9 @@ export function firstMessage(kind, text, { effort, images } = {}) {
  * The file is private to the person and starts over; no piece ends inside a character.
  */
 export function writeSteps(file, text, size = 16_000) {
-  const s = String(text ?? '')
-  const pieces = []
-  for (let i = 0; i < s.length || !pieces.length;) {
-    let end = Math.min(i + size, s.length)
-    if (end < s.length && end - i > 1 && /[\uD800-\uDBFF]/.test(s[end - 1])) end--
-    pieces.push(s.slice(i, end))
-    i = end
-    if (i >= s.length) break
-  }
   const first = 'umask 077 && mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1"'
   const more = 'printf %s "$2" >> "$1"'
-  return pieces.map((piece, i) => [i ? more : first, [file, piece]])
+  return pieces(text, size).map((piece, i) => [i ? more : first, [file, piece]])
 }
 
 /** A chat's items without the line its Handoff Packet made: in a pane that handed the chat over, the

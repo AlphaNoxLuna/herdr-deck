@@ -9,7 +9,7 @@
 // { bridge, port, token, pid, terminal }. The token never goes in argv or the log. While it runs, the
 // bridge also keeps ~/.cache/herdr-deck/chat/sessions/<pid>.txt, which tells Deck's usage collector the
 // session its CLI runs (lib/sessionfile.js). --first names a file holding the message the agent starts
-// with (a Handoff Packet, lib/protocol.js `firstText`): the bridge reads and removes it, and sends it
+// with (a Handoff Packet, lib/handoff.js `firstText`): the bridge reads and removes it, and sends it
 // as soon as the agent starts. It also lists the other agent families' models for the model picker
 // (lib/catalogs.js).
 
@@ -30,7 +30,7 @@ const { ADAPTERS } = await import('./lib/adapters.js')
 const { createBridgeServer } = await import('./lib/server.js')
 const { osc7501, logLine } = await import('./lib/terminal.js')
 const { createSessionFile, SESSION_DIR } = await import('./lib/sessionfile.js')
-const { firstCommand } = await import('./lib/protocol.js')
+const { firstCommand } = await import('./lib/handoff.js')
 const { createCatalogs } = await import('./lib/catalogs.js')
 
 /** A bridge no pane ever reached (its launch was cut short) ends after this long. */
