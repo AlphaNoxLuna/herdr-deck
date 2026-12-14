@@ -410,4 +410,12 @@ export const DE = {
   'Waiting for first frame…': 'Warten auf erstes Bild…',
   'Remote browser environment on {machine}': 'Entfernte Browserumgebung auf {machine}',
   'Local headless Chrome via CDP': 'Lokales Headless-Chrome über CDP',
+  Chat: 'Chat',
+  CLI: 'CLI',
+  'Interaction mode': 'Interaktionsmodus',
+  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': 'Wie neue und laufende Agenten dieser Art erscheinen: in ihrer eigenen Terminal-Oberfläche oder als Chat-Bereich.',
+  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': 'Ruhende Agenten wechseln sofort. Arbeitende Agenten und solche, die auf dich warten, wechseln, wenn ihre aktuelle Runde endet. Chat braucht Node 22 oder neuer auf dem Rechner des Agenten; ohne bleibt der Agent in der CLI. Eigene Einträge laufen immer als CLI.',
+  'Deck settings changed: this agent switches when its current turn ends': 'Deck-Einstellungen geändert: Dieser Agent wechselt, wenn seine aktuelle Runde endet',
+  'switch pending → Chat': 'Wechsel ausstehend → Chat',
+  'switch pending → CLI': 'Wechsel ausstehend → CLI',
 }

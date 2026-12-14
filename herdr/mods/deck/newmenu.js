@@ -1,4 +1,5 @@
 // New menu popup: Terminal, Browser, configured agents for this machine (1-9 / ↑↓ / Enter), New space, and worktrees.
+// A built-in agent whose kind Deck settings put in Chat Mode starts as a chat (the deck-chat mod).
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from 'herdr'
@@ -8,6 +9,7 @@ import { openBrowserTab } from './browser.js'
 import { deckSettingsSpec } from './settings.js'
 import { MENU_WIDTH, MENU_PAD, ROW_H, HEADER_H, STATUS_H, MAX_HEIGHT, newMenuLayout, formatShortcut } from './lib/newmenu.js'
 import { enabledMenuAgents } from './lib/entries.js'
+import { MODES_KEY, readModes } from './lib/modes.js'
 
 // Reuses Herdr's agent cache key so each machine's installed list shows immediately on open.
 const KNOWN = 'new-menu.agents'
@@ -92,7 +94,13 @@ export class NewMenu {
     const hasSpace = Boolean(space)
     const startTerminal = () => { showMain(); run('tab.new', { space: space?.id }) }
     const startBrowser = () => openBrowserTab({ space: space?.id, machine: space?.machine ?? null })
-    const startAgent = (agent) => { showMain(); run('tab.new', { space: space?.id, argv: agent.run }) }
+    const startAgent = (agent) => {
+      showMain()
+      // The deck-chat pane opened as the new tab starts the chat there and then takes the tab.
+      if (agent.source === 'builtin' && readModes(shared(MODES_KEY))[agent.key] === 'chat') {
+        run('tab.new', { space: space?.id, mod: 'deck-chat', props: { start: true, kind: agent.key, ...(folder ? { cwd: folder } : {}) } })
+      } else run('tab.new', { space: space?.id, argv: agent.run })
+    }
     const openWorktree = (action, width, height) => () => openOverlay({
       mod: 'worktree', kind: 'dialog', width, height,
       props: { space: space?.id, folder, action },
