@@ -1,21 +1,22 @@
-// Deck Chat: an agent's conversation as a chat (messages and an input box) instead of its terminal UI.
-// Opened as an overlay (the palette's "Chat: New Claude chat"), it starts a new chat in the shown tab
-// and closes itself; with props.resume it takes that session over instead (resume.js). With
-// props.start it does the same as a tab of its own, which the chat then takes: so the palette starts
-// other agents than Claude (props.kind), as mod.open can't name one. With props.form it is the tab
-// that asks which session to continue. Every other copy is a chat pane, split beside its agent's host
-// terminal.
+// Deck Chat: an agent's conversation as a chat (messages and an input box) instead of its terminal UI:
+// the Chat Mode of Deck, which starts it. Opened as a tab of its own with props.start (Deck's New menu,
+// and "Continue in another agent" with the file holding its Handoff Packet as props.first), it starts a new chat of
+// props.kind in that tab, which the chat then takes. Opened as an overlay, it takes session
+// props.resume over in the shown tab (resume.js), or switches the agent in props.convert from its
+// terminal UI to a chat (convert.js), and closes itself. Every other copy is a chat pane, split beside
+// its agent's host terminal.
 import { View, div } from 'gpui-kit'
 import { props, closeOverlay, checking, notify, focused, panes, run } from 'herdr'
 import { tr } from './ui.js'
 import { newChat } from './launch.js'
-import { continueChat, ResumeForm } from './resume.js'
+import { continueChat } from './resume.js'
+import { toChat } from './convert.js'
 import { ChatPane } from './pane.js'
 
 /** Starts the chat props ask for: session `resume` taken over (of `kind`, else of whichever family
- * has it), else a new chat of `kind`. */
+ * has it), else a new chat of `kind` (in folder `cwd`, on `model`, sending file `first` first). */
 async function begin(cx, p) {
-  if (!p.resume) return newChat(cx, { kind: p.kind ?? 'claude' })
+  if (!p.resume) return newChat(cx, { kind: p.kind ?? 'claude', cwd: p.cwd, model: p.model, first: p.first })
   const r = await continueChat(cx, { kind: p.kind ?? null, session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
   if (!r.ok && r.error) {
     notify({
@@ -32,7 +33,8 @@ export default class DeckChat extends View {
       if (checking()) return
       // The overlay stays open until the chat pane is split, so the launch isn't cut short.
       cx.spawn(async (cx) => {
-        await begin(cx, p)
+        if (p.convert) await toChat(cx, p.convert)
+        else await begin(cx, p)
         closeOverlay(p.overlay)
       })
       return
@@ -49,17 +51,14 @@ export default class DeckChat extends View {
       })
       return
     }
-    if (p.form === 'resume') this.form = new ResumeForm(cx)
-    else this.pane = new ChatPane(cx, p)
+    this.pane = new ChatPane(cx, p)
   }
 
   render(cx) {
-    if (this.form) return this.form.render(cx)
     return this.pane ? this.pane.render(cx) : div()
   }
 
   async close(cx) {
-    this.form?.release()
     await this.pane?.close(cx)
   }
 }

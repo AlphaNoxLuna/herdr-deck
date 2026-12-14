@@ -1,11 +1,14 @@
 // "Continue in another agent": start a new agent in this agent's folder, in a tab beside it, with
-// purified conversation items, a live Workspace Snapshot, and a line-indexed Handoff Archive.
+// purified conversation items, a live Workspace Snapshot, and a line-indexed Handoff Archive. A
+// built-in target whose kind Deck settings put in Chat Mode starts as a chat (the deck-chat mod),
+// which sends the Handoff Packet as its first message.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Textarea } from 'gpui-base'
 import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeTextFile } from 'herdr'
 import { MONO, label, mono, note, seg, tile, programForAgent, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
 import { enabledMenuAgents } from './lib/entries.js'
+import { MODES_KEY, readModes } from './lib/modes.js'
 import { GIT_SNAPSHOT_SH } from './lib/collect.js'
 import {
   BUDGET, HANDOFF_ARCHIVE_DIR, handoffArchivePath, PRUNE_ARCHIVE_SH,
@@ -229,12 +232,27 @@ export class ContinueCard {
     const n = s.on.size
     const stop = s.stop && busy(a)
     const target = s.target
+    const chat = target.source === 'builtin' && readModes(shared(MODES_KEY))[target.key] === 'chat' ? target.key : null
     this.reset()
     cx.spawn(async (cx) => {
       let launchText = packet.launchText
       if (packet.needsArchive) {
         const written = await writeArchiveFile(packet.archivePath, packet.archiveText, a.machine).catch(() => null)
         if (!written) launchText = packet.fallbackText
+      }
+      // Chat Mode: the packet waits in a file on the agent's machine, which the chat's bridge sends
+      // first and then deletes (as deck-chat's lib/protocol.js `firstText` describes it: { text } as
+      // JSON). Where it can't be written, the agent starts in its terminal UI below.
+      const first = chat ? await writeArchiveFile(`${HANDOFF_ARCHIVE_DIR}/handoff-${s.handoffId}.first.json`, JSON.stringify({ text: launchText }), a.machine).catch(() => null) : null
+      if (first) {
+        run('tab.new', {
+          name, mod: 'deck-chat',
+          props: { start: true, kind: chat, first, ...(model ? { model } : {}), ...(a.cwd ? { cwd: a.cwd } : {}) },
+          ...(a.space ? { space: a.space } : {}),
+        })
+        if (stop) await hc(['interrupt', a.address]).catch(() => null)
+        notify({ title: tr('Started {program} with {n} items from {from}', { program: target.name, n, from: a.address }), level: 'success', timeout: 3000 })
+        return cx.notify()
       }
       const launch = agentLaunch(target.run, target.protocol ?? target.key, model, launchText)
       // `herdr-app do` answers with the new terminal, so the two agents can link to each other.

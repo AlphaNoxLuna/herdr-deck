@@ -410,4 +410,12 @@ export const ZH = {
   'Waiting for first frame…': '等待首帧画面…',
   'Remote browser environment on {machine}': '运行在 {machine} 上的远端浏览器环境',
   'Local headless Chrome via CDP': '通过 CDP 运行的本机无头 Chrome',
+  Chat: '聊天',
+  CLI: 'CLI',
+  'Interaction mode': '交互模式',
+  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': '这一种 Agent（新开的和运行中的）怎么显示：自己的终端界面，或聊天窗格。',
+  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': '空闲的 Agent 立刻切换；正在跑或在等你的，在当前这一轮结束后切换。聊天模式要求 Agent 所在机器装有 Node 22 或更新版本，没有就留在 CLI。自定义条目始终是 CLI。',
+  'Deck settings changed: this agent switches when its current turn ends': 'Deck 设置已改：这个 Agent 在当前这一轮结束后切换',
+  'switch pending → Chat': '待切换 → 聊天',
+  'switch pending → CLI': '待切换 → CLI',
 }

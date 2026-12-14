@@ -3,8 +3,7 @@
 // agent's state to Herdr with OSC 7501 and logs what happens in the terminal. Node 22 or newer, and
 // only Node's own modules.
 //
-//   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>]
-//                   [--first <file>]
+//   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>] [--first <file>]
 //
 // The handshake file (mode 0600, removed on exit) tells the pane where to connect:
 // { bridge, port, token, pid, terminal }. The token never goes in argv or the log. While it runs, the
@@ -23,7 +22,7 @@ if (major < 22) {
 const { spawn } = await import('node:child_process')
 const { createInterface } = await import('node:readline')
 const { randomBytes, randomUUID } = await import('node:crypto')
-const { mkdirSync, writeFileSync, renameSync, rmSync, readFileSync } = await import('node:fs')
+const { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } = await import('node:fs')
 const { dirname, join } = await import('node:path')
 const { homedir } = await import('node:os')
 const { parseArgs } = await import('node:util')
@@ -74,17 +73,15 @@ if (opt.first) {
   rmSync(opt.first, { force: true })
 }
 
-const server = createBridgeServer({
-  token,
-  log,
-  onCommand(cmd) {
-    if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
-    if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
-    if (cmd.type === 'interrupt') log('stop pressed in the chat: interrupting the turn')
-    if (cmd.type === 'clear') log('/clear: a new session in the same chat')
-    adapter.command(cmd)
-  },
-})
+function onCommand(cmd) {
+  if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
+  if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
+  if (cmd.type === 'interrupt') log('stop pressed in the chat: interrupting the turn')
+  if (cmd.type === 'clear') log('/clear: a new session in the same chat')
+  adapter.command(cmd)
+}
+
+const server = createBridgeServer({ token, log, onCommand })
 
 /** The CLI's command, when it wasn't found on PATH: the exit event names it. */
 let missing = null
@@ -152,8 +149,8 @@ cli.on('error', (err) => {
 cli.on('exit', cliEnded)
 adapter.start()
 if (first) {
-  log(`first message (${first.text.length} characters${first.images?.length ? `, ${first.images.length} picture${first.images.length > 1 ? 's' : ''}` : ''})`)
-  adapter.command(first)
+  log('the chat starts with a message of its own (a Handoff Packet)')
+  onCommand(first)
 }
 
 catalogs = createCatalogs({
