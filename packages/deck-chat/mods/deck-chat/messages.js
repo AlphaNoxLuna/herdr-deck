@@ -51,17 +51,27 @@ export class Messages {
 
   item(t, x, cx) {
     if (x.t === 'user') {
-      return h_flex().w_full().justify_end().mt(18)
-        .child(div().max_w('78%').px(12).py(8).bg(t.raised).border_1().border_color(t.line2)
+      return v_flex().w_full().items_end().gap(6).mt(18)
+        .when(Boolean(x.images?.length), (el) => el.child(h_flex().flex_wrap().justify_end().gap(6)
+          .children(x.images.map((p) => div().size(72).rounded(8).border_1().border_color(t.line2).bg(t.raised).overflow_hidden()
+            .child(p.ref ? image(p.ref).size(70) : div())))))
+        .when(Boolean(x.text), (el) => el.child(div().max_w('78%').px(12).py(8).bg(t.raised).border_1().border_color(t.line2)
           .rounded_tl(12).rounded_tr(12).rounded_bl(12).rounded_br(4)
-          .text_size(13.5).text_color(t.foreground).child(x.text))
+          .text_size(13.5).text_color(t.foreground).child(x.text)))
     }
     if (x.t === 'text') {
       return div().w_full().text_size(13.5).text_color(t.foreground)
         .child(TextView.markdown(`chat-md-${x.id}`, x.streaming ? `${x.md}▍` : x.md).selectable(true)
           .on_link_click((url, cx) => { if (/^[a-z][a-z0-9+.-]*:/i.test(url)) cx.open_url(url) }))
     }
-    if (x.t === 'status') return mono(t, x.text, 12, t.warn).px(4)
+    if (x.t === 'status') return mono(t, x.interrupted ? tr('Interrupted') : x.text, 12, t.warn).px(4)
+    if (x.t === 'divider') {
+      const rule = () => div().flex_1().h(1).bg(t.line2)
+      return h_flex().w_full().gap(12).items_center().mt(12).mb(8)
+        .child(rule())
+        .child(div().flex_none().font_family(MONO).text_size(10.5).font_medium().text_color(t.dim).child(tr('Context cleared').toUpperCase()))
+        .child(rule())
+    }
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     return div()
   }
@@ -89,6 +99,7 @@ export class Messages {
     if (chat.turn || chat.status.state === 'working') {
       const since = chat.turn?.since
       return line(spinner(t), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
+        .child(div().text_color(t.dim).child(tr('· esc to stop')))
     }
     return null
   }
