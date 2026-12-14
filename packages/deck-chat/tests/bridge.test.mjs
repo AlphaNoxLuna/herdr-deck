@@ -27,7 +27,7 @@ function start(t, { claude = true } = {}) {
     chmodSync(join(dir, 'claude'), 0o755)
   }
   const hand = join(dir, 'hand', 'c1.json')
-  const env = { ...process.env, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
+  const env = { ...process.env, HOME: dir, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
   const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku'], { cwd: dir, env })
   const b = { dir, hand, proc, stdout: '', exited: false }
   proc.stdout.setEncoding('utf8').on('data', (d) => { b.stdout += d })
@@ -138,4 +138,25 @@ test('a CLI that ended before any pane connected waits for the pane to hear it',
   p.send({ type: 'hello', after: 0, bridge: null })
   await until(() => p.lines.some((e) => e.type === 'exit'), 'the exit event')
   await until(() => b.exited, 'the bridge to end once the pane heard it')
+})
+
+test('while it runs, the bridge keeps a session file that tells Deck which session it runs and what it has cost', async (t) => {
+  const b = start(t)
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const file = join(b.dir, '.cache/herdr-deck/chat/sessions', `${b.proc.pid}.txt`)
+  await until(() => existsSync(join(b.dir, 'args.json')) && existsSync(file), 'claude and the session file')
+  const args = JSON.parse(readFileSync(join(b.dir, 'args.json'), 'utf8'))
+  const session = args[args.indexOf('--session-id') + 1]
+  assert.equal(readFileSync(file, 'utf8'), `kind=claude\nsession=${session}\ncwd=${b.dir}\n`)
+
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  p.send({ type: 'send', text: 'Say hi' })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
+  assert.equal(readFileSync(file, 'utf8'), `kind=claude\nsession=${session}\ncwd=${b.dir}\ncost=0.001\n`)
+
+  b.proc.kill('SIGHUP')
+  await until(() => b.exited, 'the bridge to exit')
+  assert.equal(existsSync(file), false)
 })

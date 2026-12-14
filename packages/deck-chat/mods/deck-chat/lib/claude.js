@@ -196,6 +196,8 @@ export function createClaude(opts, io) {
           .then(() => deliver(cmd.text))
           .finally(() => { if (switching === mine) switching = null })
         switching = mine
+      } else if (cmd.type === 'interrupt') {
+        control({ subtype: 'interrupt' }).catch((e) => io.log(`interrupt failed: ${e.message}`))
       }
     },
 

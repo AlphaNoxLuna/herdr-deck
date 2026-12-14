@@ -6,7 +6,9 @@
 //   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>]
 //
 // The handshake file (mode 0600, removed on exit) tells the pane where to connect:
-// { bridge, port, token, pid, terminal }. The token never goes in argv or the log.
+// { bridge, port, token, pid, terminal }. The token never goes in argv or the log. While it runs, the
+// bridge also keeps ~/.cache/herdr-deck/chat/sessions/<pid>.txt, which tells Deck's usage collector the
+// session its CLI runs (lib/sessionfile.js).
 
 const major = Number(process.versions.node.split('.')[0])
 if (major < 22) {
@@ -18,11 +20,13 @@ const { spawn } = await import('node:child_process')
 const { createInterface } = await import('node:readline')
 const { randomBytes, randomUUID } = await import('node:crypto')
 const { mkdirSync, writeFileSync, renameSync, rmSync } = await import('node:fs')
-const { dirname } = await import('node:path')
+const { dirname, join } = await import('node:path')
+const { homedir } = await import('node:os')
 const { parseArgs } = await import('node:util')
 const { ADAPTERS } = await import('./lib/adapters.js')
 const { createBridgeServer } = await import('./lib/server.js')
 const { osc7501, logLine } = await import('./lib/terminal.js')
+const { createSessionFile, SESSION_DIR } = await import('./lib/sessionfile.js')
 
 /** A bridge no pane ever reached (its launch was cut short) ends after this long. */
 const ORPHAN_MS = 120_000
@@ -48,6 +52,8 @@ if (!family || !opt.hand) {
 const log = (text) => process.stdout.write(logLine(text))
 const token = randomBytes(24).toString('hex')
 let closing = false
+/** Tells Deck's usage collector which session this bridge's CLI runs (lib/sessionfile.js). */
+const sessionFile = createSessionFile({ dir: join(homedir(), SESSION_DIR), pid: process.pid, log })
 
 const server = createBridgeServer({
   token,
@@ -65,6 +71,7 @@ let missing = null
 const io = {
   emit(event) {
     const e = server.emit(event.type === 'exit' && missing ? { ...event, missing } : event)
+    sessionFile.note(e)
     if (e.type === 'turn_end') log(`turn ended · ${e.ok ? 'ok' : `failed: ${e.error}`}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
   },
   write: (obj) => { if (cli.stdin.writable) cli.stdin.write(JSON.stringify(obj) + '\n') },
@@ -128,9 +135,22 @@ function shutdown(why) {
   closing = true
   log(`ending: ${why}`)
   rmSync(opt.hand, { force: true })
+  sessionFile.remove()
   if (!ended) cli.kill('SIGTERM')
   server.close()
   setTimeout(() => process.exit(0), 200)
 }
 
 for (const sig of ['SIGHUP', 'SIGTERM', 'SIGINT']) process.on(sig, () => shutdown(sig))
+
+// `hc interrupt` (and Deck's "Stop after the handoff") press Esc in the host terminal: like in the CLI's
+// own UI, that stops the turn. Keys come one by one, so Ctrl-C has to be read too: it still ends the bridge.
+if (process.stdin.isTTY) {
+  process.stdin.setRawMode(true)
+  process.stdin.on('data', (keys) => {
+    if (keys.length === 1 && keys[0] === 0x1b) {
+      log('Esc pressed in this terminal: interrupting the turn')
+      adapter.command({ type: 'interrupt' })
+    } else if (keys.includes(0x03)) shutdown('Ctrl-C')
+  })
+}

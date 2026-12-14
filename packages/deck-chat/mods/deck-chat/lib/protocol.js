@@ -14,6 +14,8 @@
 //                             those events came from (null: none). Another id replays from the start.
 //   send   { text, model?, effort? }  a message from the person to the agent; model and effort: what
 //                             they staged in the pickers, which the bridge switches to before the message.
+//   interrupt {}              stop the turn in progress. Esc pressed in the host terminal (what
+//                             `hc interrupt` does) does the same.
 //   end    {}                 end the agent: the bridge stops the CLI and exits.
 //
 // Bridge → pane control lines (not numbered, not buffered):
@@ -42,6 +44,7 @@
 /**
  * @typedef {{ type: 'hello', after: number, bridge: string | null }
  *   | { type: 'send', text: string, model?: string, effort?: string }
+ *   | { type: 'interrupt' }
  *   | { type: 'end' }} Command
  *
  * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number }
