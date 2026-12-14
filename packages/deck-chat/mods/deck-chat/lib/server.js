@@ -7,6 +7,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 /** The token line may take this long and be this long; anything else is not our pane. */
 const AUTH_MS = 5000
 const AUTH_BYTES = 256
+/** How often the pane hears a ping: Herdr's net socket gives up on a read that waits about 30 s. */
+const PING_MS = 10_000
 
 const sameToken = (a, b) => {
   const x = Buffer.from(a)
@@ -16,9 +18,9 @@ const sameToken = (a, b) => {
 
 /**
  * token: what the first line must be. onCommand(cmd): each command after hello. log(text): what
- * happened to connections, for the host terminal.
+ * happened to connections, for the host terminal. pingMs: how often the pane hears a ping.
  */
-export function createBridgeServer({ token, onCommand, log = () => {} }) {
+export function createBridgeServer({ token, onCommand, log = () => {}, pingMs = PING_MS }) {
   const id = randomBytes(6).toString('hex')
   /** Every event so far; events[i].seq === i + 1. */
   const events = []
@@ -29,6 +31,8 @@ export function createBridgeServer({ token, onCommand, log = () => {} }) {
   const send = (sock, obj) => {
     if (!sock.destroyed) sock.write(JSON.stringify(obj) + '\n')
   }
+  const pinging = setInterval(() => { if (live) send(live, { type: 'ping' }) }, pingMs)
+  pinging.unref()
 
   function hello(sock, cmd) {
     if (live && live !== sock) {
@@ -103,6 +107,7 @@ export function createBridgeServer({ token, onCommand, log = () => {} }) {
     },
     everConnected: () => connected,
     close() {
+      clearInterval(pinging)
       live?.destroy()
       server.close()
     },

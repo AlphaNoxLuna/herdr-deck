@@ -30,7 +30,7 @@ export const emptyChat = () => ({
   turn: null,
   /** How many turns have started. */
   turns: 0,
-  /** How the CLI ended ({ code, signal, stderr }), or null while it runs. */
+  /** How the CLI ended ({ code, signal, stderr, missing? }), or null while it runs. */
   ended: null,
 })
 
@@ -122,7 +122,7 @@ export function reduce(chat, e) {
     case 'answered':
       return { ...chat, items: foldAsk(chat.items, e) }
     case 'exit':
-      return { ...chat, turn: null, items: settle(chat.items, e.at), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '' } }
+      return { ...chat, turn: null, items: settle(chat.items, e.at), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '', ...(e.missing ? { missing: e.missing } : {}) } }
     default:
       return chat
   }

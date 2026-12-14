@@ -11,7 +11,7 @@ import { ModelPicker } from './models.js'
 import { Asks } from './asks.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING } from './launch.js'
-import { newChatPane } from './lib/host.js'
+import { newChatPane, settling } from './lib/host.js'
 import { pickerFor } from './lib/models.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
 
@@ -86,7 +86,6 @@ export class ChatPane {
         return
       }
       this.pane = pane
-      setShared(PENDING, null)
       setShared(PANES, { ...map, [pane]: this.p.id })
       run('pane.rename', { pane, name: tr('Claude chat') })
       if (!panes().find((x) => x.pane === pane)?.zoomed) run('pane.zoom', { pane })
@@ -198,20 +197,24 @@ export class ChatPane {
 
   async close(cx) {
     // close() runs both when this pane closes and when the app quits. Only a closed pane is gone
-    // from panes() a moment later; then the agent ends with it.
+    // from panes() a moment later; then the agent ends with it. A tunnel to another machine goes
+    // either way: the pane makes a new one when it comes back.
     const chatPanes = () => panes().filter((x) => x.mod === 'deck-chat').length
     const before = chatPanes()
     await cx.sleep(0)
     const gone = this.pane ? !panes().some((x) => x.pane === this.pane) : chatPanes() < before
-    if (!gone) return
+    if (!gone) return this.conn.tunnel?.close()
+    this.messages.release()
+    const map = { ...(shared(PANES) ?? {}) }
+    if (this.pane) delete map[this.pane]
+    setShared(PANES, map)
+    // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
+    // carries on with the agent.
+    if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
     queues().delete(this.p.id)
     // The pictures this chat sent or meant to send, kept for its thumbnails.
     exec('rm', ['-rf', `${appHome()}/data/deck-chat/images/${this.p.id}`]).catch(() => {})
-    this.messages.release()
-    const map = { ...(shared(PANES) ?? {}) }
-    if (this.pane) delete map[this.pane]
-    setShared(PANES, map)
   }
 }
