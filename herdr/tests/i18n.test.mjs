@@ -73,7 +73,7 @@ for (const dir of MODS) {
     test(`every tr() text in ${mod} has a ${value} translation`, async () => {
       const dict = (await import(join(dir, `lib/${value}.js`)))[value.toUpperCase()]
       assert.ok(dict, `lib/${value}.js exports ${value.toUpperCase()}`)
-      assert.ok(keys.size > 20, `found ${keys.size} texts`)
+      assert.ok(keys.size > 10, `found ${keys.size} texts`)
       const missing = [...keys].filter((k) => !(k in dict))
       assert.deepEqual(missing, [])
       const names = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()

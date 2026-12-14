@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "kind": "popup", "width": 2, "height": 2 },
+  "palette": [
+    { "title": "Chat: New Claude chat", "command": "mod.open", "args": { "name": "deck-chat" }, "words": "claude agent conversation chat mode 聊天" }
+  ]
+}

@@ -1,0 +1,39 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane } from '../mods/deck-chat/lib/host.js'
+
+// herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
+// person's own `claude` wrapper are missing; an interactive login shell has both.
+test('the bridge runs under the person’s interactive login shell, which then gives way to node', () => {
+  assert.deepEqual(hostArgv('/bin/zsh', '/app/mods/deck-chat/bridge.mjs', ['--kind', 'claude']),
+    ['/bin/zsh', '-lic', 'exec node "$0" "$@"', '/app/mods/deck-chat/bridge.mjs', '--kind', 'claude'])
+  assert.equal(hostArgv('/usr/bin/bash', '/b.mjs', [])[0], '/usr/bin/bash')
+})
+
+test('a shell that doesn’t speak sh falls back to /bin/sh', () => {
+  assert.equal(hostArgv('/opt/homebrew/bin/fish', '/b.mjs', [])[0], '/bin/sh')
+  assert.equal(hostArgv('', '/b.mjs', [])[0], '/bin/sh')
+})
+
+test('the host terminal is kept, started in the background in the given tab and folder', () => {
+  assert.deepEqual(hcRunArgs({ space: 'sp1', tab: 'tb2', cwd: '/repo', argv: ['/bin/zsh', '-lic', 'x'] }), [
+    'run', '--bg', '--json', '--keep', '--no-parent',
+    '--label', 'herdr.space=sp1', '--label', 'herdr.tab=tb2', '--cwd', '/repo', '--', '/bin/zsh', '-lic', 'x',
+  ])
+})
+
+test('the bridge is told its family, where to write the handshake and, if picked, the model', () => {
+  assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json' }), ['--kind', 'claude', '--hand', '/h.json'])
+  assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', model: 'haiku' }), ['--kind', 'claude', '--hand', '/h.json', '--model', 'haiku'])
+})
+
+test('each chat’s handshake lives in the app’s data folder under its id', () => {
+  assert.equal(handPath('/Users/a/.config/herdr-app', 'c-1'), '/Users/a/.config/herdr-app/data/deck-chat/c-1.json')
+})
+
+test('the chat pane a split made is the deck-chat pane that wasn’t there before', () => {
+  const before = ['p1', 'adopt:p:t4']
+  const now = [{ pane: 'p1' }, { pane: 'adopt:p:t4' }, { pane: 'p9', mod: 'deck-chat' }, { pane: 'p8', mod: 'other' }]
+  assert.equal(newChatPane(now, before), 'p9')
+  assert.equal(newChatPane(now.slice(0, 2), before), null)
+})

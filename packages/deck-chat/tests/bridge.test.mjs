@@ -1,0 +1,110 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { connect } from 'node:net'
+import { once } from 'node:events'
+import { mkdtempSync, copyFileSync, chmodSync, readFileSync, existsSync, statSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const BRIDGE = fileURLToPath(new URL('../mods/deck-chat/bridge.mjs', import.meta.url))
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url))
+
+const until = async (fn, what) => {
+  for (let i = 0; i < 400; i++) {
+    if (fn()) return
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+/** Starts the real bridge with a fake `claude` first on PATH, in a fresh folder. */
+function start(t) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
+  copyFileSync(FAKE, join(dir, 'claude'))
+  chmodSync(join(dir, 'claude'), 0o755)
+  const hand = join(dir, 'hand', 'c1.json')
+  const env = { ...process.env, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
+  const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku'], { cwd: dir, env })
+  const b = { dir, hand, proc, stdout: '', exited: false }
+  proc.stdout.setEncoding('utf8').on('data', (d) => { b.stdout += d })
+  proc.stderr.setEncoding('utf8').on('data', (d) => { b.stdout += d })
+  proc.on('exit', () => { b.exited = true })
+  t.after(() => { if (!b.exited) proc.kill() })
+  return b
+}
+
+async function pane(port, token) {
+  const sock = connect(port, '127.0.0.1')
+  await once(sock, 'connect')
+  const p = { sock, lines: [], buf: '', closed: false }
+  sock.setEncoding('utf8').on('data', (d) => {
+    p.buf += d
+    let i
+    while ((i = p.buf.indexOf('\n')) >= 0) {
+      p.lines.push(JSON.parse(p.buf.slice(0, i)))
+      p.buf = p.buf.slice(i + 1)
+    }
+  })
+  sock.on('close', () => { p.closed = true })
+  p.send = (x) => sock.write((typeof x === 'string' ? x : JSON.stringify(x)) + '\n')
+  p.send(token)
+  return p
+}
+
+test('the bridge writes a private handshake, drives claude, reports its state in OSC 7501 and streams the answer to the pane', async (t) => {
+  const b = start(t)
+  await until(() => existsSync(b.hand), 'the handshake file')
+  assert.equal(statSync(b.hand).mode & 0o777, 0o600)
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  assert.equal(typeof hand.port, 'number')
+  assert.match(hand.token, /^[0-9a-f]{32,}$/)
+  assert.equal(hand.pid, b.proc.pid)
+
+  await until(() => existsSync(join(b.dir, 'args.json')), 'claude to start')
+  const args = JSON.parse(readFileSync(join(b.dir, 'args.json'), 'utf8'))
+  assert.deepEqual(args.slice(0, 10), ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages', '--permission-prompt-tool', 'stdio'])
+  assert.match(args[args.indexOf('--session-id') + 1], /^[0-9a-f-]{36}$/)
+  assert.equal(args[args.indexOf('--model') + 1], 'haiku')
+  assert.ok(!b.stdout.includes(hand.token), 'the token stays out of the log')
+
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  p.send({ type: 'send', text: 'Say hi' })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
+  const events = p.lines.filter((e) => e.seq)
+  assert.deepEqual(events.map((e) => e.seq), events.map((_e, i) => i + 1))
+  assert.deepEqual(events.filter((e) => e.type === 'session')[0], { seq: 1, at: events[0].at, type: 'session', kind: 'claude', app: 'claude-code', cwd: b.dir, sessionId: args[args.indexOf('--session-id') + 1] })
+  assert.deepEqual(events.filter((e) => e.type.startsWith('text_') || e.type === 'user').map((e) => e.text ?? e.type), ['Say hi', 'text_start', 'Hi', ' there', 'text_end'])
+  await until(() => p.lines.filter((e) => e.type === 'status').at(-1)?.state === 'idle' && p.lines.some((e) => e.type === 'turn_end'), 'idle')
+
+  const osc = [...b.stdout.matchAll(/\x1b\]7501;([^\x07]*)\x07/g)].map((m) => m[1])
+  assert.deepEqual(osc, ['state=idle:app=claude-code', 'state=working:app=claude-code', 'state=idle:app=claude-code'])
+
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
+  assert.equal(existsSync(b.hand), false)
+})
+
+test('a pane that drops and comes back gets only what it missed', async (t) => {
+  const b = start(t)
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const first = await pane(hand.port, hand.token)
+  first.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => first.lines.some((e) => e.type === 'welcome'), 'welcome')
+  const { bridge } = first.lines[0]
+  first.sock.destroy()
+  await until(() => b.stdout.includes('disconnected'), 'the bridge to notice')
+
+  const again = await pane(hand.port, hand.token)
+  const had = 2
+  again.send({ type: 'hello', after: had, bridge })
+  again.send({ type: 'send', text: 'Say hi' })
+  await until(() => again.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
+  assert.deepEqual(again.lines[0], { type: 'welcome', bridge, reset: false, last: 2 })
+  assert.equal(again.lines[1].seq, 3)
+  b.proc.kill('SIGHUP')
+  await until(() => b.exited, 'the bridge to exit on hangup')
+})
