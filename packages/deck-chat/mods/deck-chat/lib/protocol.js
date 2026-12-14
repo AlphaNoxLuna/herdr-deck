@@ -12,10 +12,13 @@
 // Pane → bridge commands, { type, ... }:
 //   hello  { after, bridge }  after: the highest seq the pane has (0: none); bridge: the bridge id
 //                             those events came from (null: none). Another id replays from the start.
-//   send   { text, model?, effort? }  a message from the person to the agent; model and effort: what
-//                             they staged in the pickers, which the bridge switches to before the message.
-//   interrupt {}              stop the turn in progress. Esc pressed in the host terminal (what
-//                             `hc interrupt` does) does the same.
+//   send   { text, images?, model?, effort? }  a message from the person to the agent; model and
+//                             effort: what they staged in the pickers, which the bridge switches to before
+//                             the message. images: [{ mediaType, data (base64), ref }], pictures sent
+//                             ahead of the text; ref is the pane's own copy, handed back in `user`.
+//   interrupt {}              stop the turn in progress (the stop button, Esc). Esc pressed in the host
+//                             terminal (what `hc interrupt` does) does the same.
+//   clear  {}                 /clear: a new session in the same chat, as a turn of its own.
 //   answer { id, choice }     the person's answer to approval card `id`: 'once' | 'always' | 'deny'.
 //   answer { id, answers }    …or to question card `id`: one { picks, other? } per question, picks
 //                             being option indexes and other what the person wrote instead. A plan
@@ -29,16 +32,21 @@
 //                                     first event, so drop what came before; last: the newest seq now.
 //   replaced {}                       another copy of the pane connected; this connection closes and
 //                                     must not reconnect.
+//   ping     {}                       every 10 s: Herdr's net socket gives up on a read that waits
+//                                     about 30 s, so an idle line would drop.
 //
 // Bridge → pane events, numbered by `seq` (1, 2, 3… per bridge run), stamped with `at` (the bridge's
 // clock, ms) and buffered for replay (lib/server.js). The adapters (lib/adapters.js, one per agent
 // family) make them; lib/items.js folds them into the items the pane draws.
 //   session     { kind, app, cwd, sessionId?, model?, effort?, models?, permissionMode? }  fields merge
 //               into earlier ones. model: the id in use; effort: its level (null: the model takes none);
-//               models: what the CLI offers, as lib/models.js describes them.
+//               models: what the CLI offers, as lib/models.js describes them. commands: the agent's
+//               own / commands, [{ name, about, hint }]; images: it takes pictures.
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
 //   turn_start  {}
-//   user        { id, text }                     the person's message as the agent got it
+//   user        { id, text, images? }            the person's message as the agent got it; images:
+//                                                [{ mediaType, ref }], the pictures without their bytes
+//   boundary    { kind: 'clear' }                the context was cleared; a new session follows
 //   meta        { model, effort }                the model and effort a turn runs on, once switched to
 //   text_start  { id }                           an answer block begins…
 //   text_delta  { id, text }                     …grows…
@@ -50,7 +58,8 @@
 //                                                of lib/tools.js; a later one with the same id replaces it
 //   todo        { todos }                        the agent's todo list now: [{ text, state: 'todo' | 'doing' | 'done' }]
 //   plan        { id, md }                       a plan the agent asks to carry out
-//   turn_end    { ok, error?, usage?, costUsd?, ms? }   error: the agent's own words
+//   turn_end    { ok, interrupted?, error?, usage?, costUsd?, ms? }   error: the agent's own words;
+//                                                interrupted: the person stopped it
 //   approval    { id, tool, detail, about?, always? | alwaysEdits?, toolUseId? }
 //                                                the agent asks to use a tool and waits. detail: the
 //                                                command, file or address; about: what it's for;
@@ -74,26 +83,30 @@
 //   A Subtask's own conversation comes as the events above (user, text_*, thinking_*, tool, todo,
 //   subtask) with `parent`: the id of the Subtask they belong to. They fold into its card, never into
 //   the main conversation, and come whole rather than streamed.
-//   exit        { code, signal, stderr }         the CLI ended (stderr: its last words); the bridge ends after it
+//   exit        { code, signal, stderr, missing? }  the CLI ended (stderr: its last words; missing: its
+//                                                command, when that wasn't found on PATH); the bridge ends after it
 
 /**
  * @typedef {{ picks: number[], other?: string }} Answer
  *
  * @typedef {{ type: 'hello', after: number, bridge: string | null }
- *   | { type: 'send', text: string, model?: string, effort?: string }
+ *   | { type: 'send', text: string, images?: { mediaType: string, data: string, ref?: string }[], model?: string, effort?: string }
  *   | { type: 'interrupt' }
+ *   | { type: 'clear' }
  *   | { type: 'answer', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[] }
  *   | { type: 'mode', mode: string }
  *   | { type: 'end' }} Command
  *
  * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number }
- *   | { type: 'replaced' }} Control
+ *   | { type: 'replaced' }
+ *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
- *   | { type: 'user', id: string, text: string }
+ *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string }[] }
+ *   | { type: 'boundary', kind: 'clear' }
  *   | { type: 'meta', model: string, effort: string | null }
  *   | { type: 'text_start', id: string }
  *   | { type: 'text_delta', id: string, text: string }
@@ -103,8 +116,8 @@
  *   | { type: 'tool', id: string, status: 'running' | 'ok' | 'err', body: object }
  *   | { type: 'todo', todos: { text: string, state: 'todo' | 'doing' | 'done' }[] }
  *   | { type: 'plan', id: string, md: string }
- *   | { type: 'turn_end', ok: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
- *   | { type: 'exit', code: number | null, signal: string | null, stderr: string }
+ *   | { type: 'turn_end', ok: boolean, interrupted?: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
+ *   | { type: 'exit', code: number | null, signal: string | null, stderr: string, missing?: string }
  *   | { type: 'approval', id: string, tool: string, detail: string, about?: string, always?: string, alwaysEdits?: boolean, toolUseId?: string }
  *   | { type: 'question', id: string, questions: { text: string, header?: string, options: { label: string, about?: string }[], multi?: boolean }[], toolUseId?: string }
  *   | { type: 'question', id: string, kind: 'plan', plan: string, toolUseId?: string }
@@ -117,7 +130,7 @@
 export const PLAN_OPTIONS = ['edit', 'ask', 'keep']
 
 /** Control lines, which carry no seq and are never buffered. */
-export const CONTROL = new Set(['welcome', 'replaced'])
+export const CONTROL = new Set(['welcome', 'replaced', 'ping'])
 
 /**
  * Splits a byte stream into lines, cutting at newline bytes before decoding so a character split

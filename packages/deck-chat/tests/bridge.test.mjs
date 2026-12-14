@@ -19,11 +19,13 @@ const until = async (fn, what) => {
   assert.fail(`timed out waiting for ${what}`)
 }
 
-/** Starts the real bridge with a fake `claude` first on PATH, in a fresh folder. */
-function start(t) {
+/** Starts the real bridge with a fake `claude` first on PATH (none: `claude` isn't there), in a fresh folder. */
+function start(t, { claude = true } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
-  copyFileSync(FAKE, join(dir, 'claude'))
-  chmodSync(join(dir, 'claude'), 0o755)
+  if (claude) {
+    copyFileSync(FAKE, join(dir, 'claude'))
+    chmodSync(join(dir, 'claude'), 0o755)
+  }
   const hand = join(dir, 'hand', 'c1.json')
   const env = { ...process.env, HOME: dir, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
   const proc = spawn(process.execPath, [BRIDGE, '--kind', 'claude', '--hand', hand, '--model', 'haiku'], { cwd: dir, env })
@@ -75,7 +77,7 @@ test('the bridge writes a private handshake, drives claude, reports its state in
   await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
   const events = p.lines.filter((e) => e.seq)
   assert.deepEqual(events.map((e) => e.seq), events.map((_e, i) => i + 1))
-  assert.deepEqual(events.filter((e) => e.type === 'session')[0], { seq: 1, at: events[0].at, type: 'session', kind: 'claude', app: 'claude-code', cwd: b.dir, sessionId: args[args.indexOf('--session-id') + 1] })
+  assert.deepEqual(events.filter((e) => e.type === 'session')[0], { seq: 1, at: events[0].at, type: 'session', kind: 'claude', app: 'claude-code', cwd: b.dir, sessionId: args[args.indexOf('--session-id') + 1], images: true })
   assert.deepEqual(events.filter((e) => e.type.startsWith('text_') || e.type === 'user').map((e) => e.text ?? e.type), ['Say hi', 'text_start', 'Hi', ' there', 'text_end'])
   await until(() => p.lines.filter((e) => e.type === 'status').at(-1)?.state === 'idle' && p.lines.some((e) => e.type === 'turn_end'), 'idle')
 
@@ -107,6 +109,35 @@ test('a pane that drops and comes back gets only what it missed', async (t) => {
   assert.equal(again.lines[1].seq, 3)
   b.proc.kill('SIGHUP')
   await until(() => b.exited, 'the bridge to exit on hangup')
+})
+
+// A machine without the agent's CLI on the login shell's PATH (company has only a `tclaude`
+// function): the pane hears which command was missing, so it can say so plainly.
+test('a CLI that isn’t on PATH ends the agent with the missing command named', async (t) => {
+  const b = start(t, { claude: false })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'exit'), 'the exit event')
+  const exit = p.lines.find((e) => e.type === 'exit')
+  assert.equal(exit.missing, 'claude')
+  assert.equal(exit.code, 127)
+  await until(() => b.exited, 'the bridge to end')
+})
+
+// On another machine the pane needs a few seconds (handshake, ssh tunnel) to connect: a CLI that
+// ended before then still gets its exit heard.
+test('a CLI that ended before any pane connected waits for the pane to hear it', async (t) => {
+  const b = start(t, { claude: false })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  await new Promise((r) => setTimeout(r, 1500))
+  assert.equal(b.exited, false)
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'exit'), 'the exit event')
+  await until(() => b.exited, 'the bridge to end once the pane heard it')
 })
 
 test('while it runs, the bridge keeps a session file that tells Deck which session it runs and what it has cost', async (t) => {

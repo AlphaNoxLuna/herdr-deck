@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane } from '../mods/deck-chat/lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, settling } from '../mods/deck-chat/lib/host.js'
 
 // herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
 // person's own `claude` wrapper are missing; an interactive login shell has both.
@@ -22,6 +22,15 @@ test('the host terminal is kept, started in the background in the given tab and 
   ])
 })
 
+// A space on another machine names its space and tab `<machine>/<id>`; herdr-core on that machine
+// knows them by the id alone.
+test('on another machine the host terminal starts there, in that machine’s own space and tab', () => {
+  assert.deepEqual(hcRunArgs({ space: 'mac-mini/sp1', tab: 'mac-mini/tb2', cwd: '/Users/a/repo', argv: ['/bin/zsh', '-lic', 'x'], machine: 'mac-mini' }), [
+    'run', '--bg', '--json', '--keep', '--no-parent', '--on', 'mac-mini',
+    '--label', 'herdr.space=sp1', '--label', 'herdr.tab=tb2', '--cwd', '/Users/a/repo', '--', '/bin/zsh', '-lic', 'x',
+  ])
+})
+
 test('the bridge is told its family, where to write the handshake and, if picked, the model', () => {
   assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json' }), ['--kind', 'claude', '--hand', '/h.json'])
   assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', model: 'haiku' }), ['--kind', 'claude', '--hand', '/h.json', '--model', 'haiku'])
@@ -36,4 +45,26 @@ test('the chat pane a split made is the deck-chat pane that wasn’t there befor
   const now = [{ pane: 'p1' }, { pane: 'adopt:p:t4' }, { pane: 'p9', mod: 'deck-chat' }, { pane: 'p8', mod: 'other' }]
   assert.equal(newChatPane(now, before), 'p9')
   assert.equal(newChatPane(now.slice(0, 2), before), null)
+})
+
+// Without Node the agent stays in CLI Mode, started the way Deck's own menu starts it on that
+// machine: the command Deck's settings give it there (deck.agentEntries), else the CLI's name.
+test('in CLI Mode an agent starts with the command Deck’s settings give it on that machine', () => {
+  const entries = { '': { builtins: { claude: { command: 'cme' } } }, company: { builtins: { claude: { command: 'tclaude --dangerously-skip-permissions' } } } }
+  assert.deepEqual(cliArgv('claude', 'company', entries), ['tclaude', '--dangerously-skip-permissions'])
+  assert.deepEqual(cliArgv('claude', null, entries), ['cme'])
+  assert.deepEqual(cliArgv('claude', 'mac-mini', entries), ['claude'])
+  assert.deepEqual(cliArgv('codex', 'company', null), ['codex'])
+  assert.deepEqual(cliArgv('antigravity', null, undefined), ['agy'])
+})
+
+// On another machine Herdr can drop a pane split while the host terminal's adoption is still being
+// written there; the launch then splits again, and the dropped pane must not end the agent.
+test('a chat pane that goes away while its launch is still placing it isn’t the person closing it', () => {
+  const pending = { id: 'c-1', before: [], at: 1000 }
+  assert.equal(settling(pending, 'c-1', 3000), true)
+  assert.equal(settling(pending, 'c-2', 3000), false)
+  assert.equal(settling(null, 'c-1', 3000), false)
+  // A launch cut short doesn't spare its agent for good.
+  assert.equal(settling(pending, 'c-1', 60_000), false)
 })

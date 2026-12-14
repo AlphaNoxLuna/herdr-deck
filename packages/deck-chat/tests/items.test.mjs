@@ -54,11 +54,46 @@ test('the CLI exiting marks the chat ended, with how and why', () => {
   assert.equal(chat.items.find((x) => x.t === 'text').streaming, false)
 })
 
+test('a CLI that was never found ends the chat with the command it looked for', () => {
+  const chat = fold(n([{ type: 'exit', code: 127, signal: null, stderr: 'spawn claude ENOENT', missing: 'claude' }], 10), fold(TURN))
+  assert.deepEqual(chat.ended, { code: 127, signal: null, stderr: 'spawn claude ENOENT', missing: 'claude' })
+})
+
 test('folding never changes the chat it was given', () => {
   const before = fold(TURN)
   const copy = structuredClone(before)
   fold(n([{ type: 'text_delta', id: 'm1:0', text: '!' }, { type: 'user', id: 'you-2', text: 'more' }], 10), before)
   assert.deepEqual(before, copy)
+})
+
+test('a stopped turn leaves an interrupted mark, and a tool still running then counts as failed', () => {
+  const running = { ...fold(TURN), items: [...fold(TURN).items, { t: 'tool', id: 'toolu_1', status: 'running', name: 'Bash' }] }
+  const chat = fold(n([{ type: 'turn_end', ok: false, interrupted: true }, { type: 'status', state: 'idle' }], 10), running)
+  assert.deepEqual(chat.items.slice(-2), [
+    { t: 'tool', id: 'toolu_1', status: 'err', name: 'Bash' },
+    { t: 'status', id: 'end-10', interrupted: true },
+  ])
+  assert.equal(chat.items.find((x) => x.t === 'text').streaming, false)
+  assert.equal(chat.turn, null)
+})
+
+test('the chat counts the turns that started, so the pane can tell its message was taken', () => {
+  assert.equal(emptyChat().turns, 0)
+  const once = fold(TURN)
+  assert.equal(once.turns, 1)
+  assert.equal(fold(TURN, once).turns, 1)
+  assert.equal(fold(n([{ type: 'turn_end', ok: true }, { type: 'turn_start' }], 10), once).turns, 2)
+})
+
+test('a cleared context becomes a divider in the conversation, which carries on below it', () => {
+  const chat = fold(n([{ type: 'turn_start' }, { type: 'boundary', kind: 'clear' }, { type: 'session', sessionId: 'S2' }, { type: 'turn_end', ok: true }], 10), fold(TURN))
+  assert.deepEqual(chat.items.at(-1), { t: 'divider', id: 'boundary-11', kind: 'clear' })
+  assert.equal(chat.session.sessionId, 'S2')
+})
+
+test('a message with pictures keeps which pictures, for the thumbnails', () => {
+  const chat = fold(n([{ type: 'user', id: 'you-1', text: 'this?', images: [{ mediaType: 'image/png', ref: 'data/deck-chat/images/c1/1.png' }] }]))
+  assert.deepEqual(chat.items, [{ t: 'user', id: 'you-1', text: 'this?', images: [{ mediaType: 'image/png', ref: 'data/deck-chat/images/c1/1.png' }] }])
 })
 
 test('thinking shows live while it streams, then how long it took', () => {
