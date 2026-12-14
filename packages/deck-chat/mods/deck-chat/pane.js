@@ -2,13 +2,15 @@
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
 // and when the person closes it, ends the agent by killing the host terminal.
 import { v_flex } from 'gpui-base'
-import { checking, panes, run, shared, setShared, nextCommand, window } from 'herdr'
+import { checking, panes, run, shared, setShared, nextCommand, window, terminals } from 'herdr'
 import { palette, tr } from './ui.js'
 import { Connection } from './conn.js'
 import { Messages } from './messages.js'
 import { Composer } from './composer.js'
+import { ModelPicker } from './models.js'
 import { PENDING } from './launch.js'
 import { newChatPane } from './lib/host.js'
+import { pickerFor } from './lib/models.js'
 
 /** Which chat each chat pane shows: { [pane id]: chat id }. A mod pane's props aren't in panes(). */
 const PANES = 'deck.chat.panes'
@@ -19,7 +21,8 @@ export class ChatPane {
     this.p = p
     this.conn = new Connection(p)
     this.messages = new Messages()
-    this.composer = new Composer({ onSend: (text) => this.conn.send({ type: 'send', text }) })
+    this.models = new ModelPicker({ onClose: () => this.composer.focus() })
+    this.composer = new Composer({ onSend: (text) => this.send(text), onCommand: (text) => this.command(text) })
     this.pane = null
     this.dirty = false
     if (checking()) return
@@ -71,13 +74,26 @@ export class ChatPane {
     look(cx)
   }
 
+  /** A message to the agent, with the model and effort staged for it. */
+  send(text) {
+    return this.conn.send({ type: 'send', text, ...this.models.staged(this.conn.chat.session) })
+  }
+
+  /** `/model` and `/effort` open their picker here instead of going to the agent. */
+  command(text) {
+    const which = pickerFor(text)
+    if (which) this.models.show(which)
+    return Boolean(which)
+  }
+
   render(cx) {
     const t = palette()
     const chat = this.conn.chat
     const ready = this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
+    const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
     return v_flex().id('chat-root').size_full().bg(t.background)
       .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
-      .child(this.composer.render(t, { ready }, cx))
+      .child(this.composer.render(t, { ready, tools: this.models.render(t, chat.session, program) }, cx))
   }
 
   async close(cx) {

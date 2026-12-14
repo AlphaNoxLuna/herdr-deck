@@ -38,4 +38,13 @@ export const RU = {
   'Open in a tab': 'Открыть во вкладке',
   Todo: 'Задачи',
   Plan: 'План',
+  Model: 'Модель',
+  'Reasoning effort': 'Глубина рассуждений',
+  'effort {level}': 'глубина {level}',
+  '{name} · effort': '{name} · глубина рассуждений',
+  'Takes effect from your next message.': 'Применится со следующего сообщения.',
+  Next: 'Далее',
+  current: 'текущая',
+  'More models': 'Другие модели',
+  'No models listed yet.': 'Список моделей ещё не получен.',
 }

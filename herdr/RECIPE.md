@@ -63,7 +63,7 @@ Themes `deck` (dark) and `deck-light` (light), paired in the layout as `"theme":
   - Headless Chrome/Chromium with its own profile, and `ssh -N -L` tunnels to remote DevTools.
 - **Network:** the browser tab loads whatever page is opened (default `https://www.google.com`).
 - **Files outside its folder:**
-  - It reads the agents' session logs (`~/.claude`, `~/.codex`, Antigravity's) and reads, edits, creates, renames or deletes files inside the folders shown in Files (local or remote).
+  - It reads the agents' session logs (`~/.claude`, `~/.codex`, Antigravity's), and for an agent in Deck Chat the session file its bridge keeps in `~/.cache/herdr-deck/chat/sessions/`, and reads, edits, creates, renames or deletes files inside the folders shown in Files (local or remote).
   - When the person enables Claude Code or Antigravity quota capture on a machine, it installs `deck-statusline.sh` inside `~/.claude/` or `~/.gemini/antigravity-cli/` (wrapping any existing `statusLine` command in `deck-statusline-prev.sh`) and updates `statusLine` in that folder's `settings.json` to cache telemetry in `deck-heartbeat.json`.
   - It reads and updates `appearance` in `settings.json` when Theme mode is changed in Deck settings.
   - It writes downloads to `~/Downloads`, and handoff text and browser profiles to temp folders.
