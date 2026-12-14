@@ -173,4 +173,6 @@ export const JA = {
   'Couldn’t switch {agent} to its terminal': '{agent} をターミナルに切り替えられませんでした',
   'The agent’s process wasn’t found.': 'エージェントのプロセスが見つかりませんでした。',
   'The chat didn’t start.': 'チャットが始まりませんでした。',
+  'Summarize the conversation to free context': '会話を要約してコンテキストを空ける',
+  'The turn failed.': 'このターンは失敗しました。',
 }

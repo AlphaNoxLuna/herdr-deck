@@ -88,10 +88,13 @@ export class ChatPane {
     const top = this.history ?? this.past[0]?.history
     if (top && !top.pages().length) cx.timer.after(0, (cx) => top.load(cx))
     this.conn.start(cx, this.listen(this.conn))
-    // The clock of a running turn, and catching up after the window was hidden.
+    // The clock of a running turn, catching up after the window was hidden, and following Deck
+    // settings. `visible` is the whole window's, not this tab's: a chat in a tab nobody looks at
+    // switches too, and like Deck's switches the other way (its modes.js), none starts while the
+    // window is hidden.
     cx.timer.every(1000, (cx) => {
-      this.followMode(cx)
       if (window()?.visible === false) return
+      this.followMode(cx)
       if (this.dirty || this.conn.chat.turn) {
         this.dirty = false
         cx.notify()

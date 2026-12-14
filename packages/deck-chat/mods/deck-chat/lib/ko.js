@@ -173,4 +173,6 @@ export const KO = {
   'Couldn’t switch {agent} to its terminal': '{agent}을(를) 터미널로 전환하지 못했습니다',
   'The agent’s process wasn’t found.': '에이전트의 프로세스를 찾지 못했습니다.',
   'The chat didn’t start.': '채팅이 시작되지 않았습니다.',
+  'Summarize the conversation to free context': '대화를 요약해 컨텍스트를 비웁니다',
+  'The turn failed.': '이번 턴이 실패했습니다.',
 }

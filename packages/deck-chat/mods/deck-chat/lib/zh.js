@@ -173,4 +173,6 @@ export const ZH = {
   'Couldn’t switch {agent} to its terminal': '没能把 {agent} 切换回终端',
   'The agent’s process wasn’t found.': '找不到这个 Agent 的进程。',
   'The chat didn’t start.': '聊天没有启动。',
+  'Summarize the conversation to free context': '压缩对话，腾出上下文',
+  'The turn failed.': '这一轮失败了。',
 }

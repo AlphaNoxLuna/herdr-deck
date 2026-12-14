@@ -25,8 +25,9 @@ const QUIET = [
   'thread/goal/cleared', 'thread/status/changed', 'turn/diff/updated', 'item/commandExecution/outputDelta',
   'item/fileChange/outputDelta', 'item/fileChange/patchUpdated', 'thread/started', 'warning', 'configWarning',
 ]
-/** The commands the / menu offers besides Deck's own: the app-server runs them itself. */
-const COMMANDS = [{ name: 'compact', about: 'Summarize the conversation to free context', hint: '' }]
+/** The commands the / menu offers besides Deck's own: the app-server runs them itself. Codex says
+ * nothing of what they do, so the pane words that (composer.js). */
+const COMMANDS = [{ name: 'compact', about: '', hint: '' }]
 /** Notifications of a thread not yet known to be a Subtask's, kept until its card names it. */
 const ORPHANS_KEEP = 500
 
@@ -361,14 +362,14 @@ export function createCodex(opts, io) {
     const status = t?.status
     const ok = status !== 'failed'
     const interrupted = stopping && status === 'interrupted'
-    const error = t?.error ? [t.error.message, t.error.additionalDetails].filter(Boolean).join('\n') : 'The turn failed.'
+    const error = t?.error ? [t.error.message, t.error.additionalDetails].filter(Boolean).join('\n') : ''
     busy = false
     stopping = false
     stop = false
     turn = null
     io.emit({
       type: 'turn_end', ok,
-      ...(interrupted ? { interrupted: true } : ok ? {} : { error }),
+      ...(interrupted ? { interrupted: true } : ok || !error ? {} : { error }),
       ...(usage ? { usage } : {}),
       ...(typeof t?.durationMs === 'number' ? { ms: t.durationMs } : {}),
     })

@@ -47,6 +47,11 @@ test('a failed turn leaves the agent’s words as a status line', () => {
   assert.equal(chat.items.find((x) => x.t === 'text').streaming, false)
 })
 
+test('a failed turn the agent gives no words for still leaves a line, which the pane words itself', () => {
+  const chat = fold(n([{ type: 'turn_end', ok: false }], 10), fold(TURN))
+  assert.deepEqual(chat.items.at(-1), { t: 'status', id: 'end-10', failed: true })
+})
+
 test('the CLI exiting marks the chat ended, with how and why', () => {
   const chat = fold(n([{ type: 'exit', code: 1, signal: null, stderr: 'boom' }], 10), fold(TURN))
   assert.deepEqual(chat.ended, { code: 1, signal: null, stderr: 'boom' })
