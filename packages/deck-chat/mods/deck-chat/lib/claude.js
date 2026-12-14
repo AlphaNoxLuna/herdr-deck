@@ -11,6 +11,7 @@
 //   exit(code, sig)  the CLI ended
 // and it answers through io: emit(event), write(object for the CLI's stdin), log(text), status(state, kind?).
 
+import { claudeCard, claudeDone, claudeTodos, nextTasks } from './claudetools.js'
 import { PLAN_OPTIONS } from './protocol.js'
 
 export const CLAUDE_APP = 'claude-code'
@@ -108,6 +109,8 @@ export function createClaude(opts, io) {
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages', '--permission-prompt-tool', 'stdio',
+    // Without it thinking blocks stream empty (`-p` defaults to "updates"). Not in --help, works on 2.1.345+.
+    '--thinking-display', 'summarized',
     // Without it the CLI refuses to switch to bypassPermissions later; it bypasses nothing by itself.
     '--allow-dangerously-skip-permissions',
   ]
@@ -121,6 +124,10 @@ export function createClaude(opts, io) {
   const unechoed = []
   /** Content blocks being streamed, by `<message id>:<index>`, to their type. */
   const blocks = new Map()
+  /** Tool calls waiting for their result, by tool use id: { name, input }. */
+  const calls = new Map()
+  /** The task list TaskCreate and TaskUpdate keep: [{ id, text, state }]. */
+  let tasks = []
   /** Control requests sent to the CLI and waiting for its answer, by request id. */
   const waiting = new Map()
   /** The CLI's requests waiting for the person, by request id: { r: the request, card: its event }. */
@@ -230,17 +237,69 @@ export function createClaude(opts, io) {
   }
 
   function streamed(m) {
+    // A subagent's work is its Subtask's, not the main conversation's.
+    if (m.parent_tool_use_id) return
     const e = m.event ?? {}
     const key = `${m.api_message_id}:${e.index}`
     if (e.type === 'content_block_start') {
-      const kind = e.content_block?.type
+      const block = e.content_block ?? {}
+      const kind = block.type === 'redacted_thinking' ? 'thinking' : block.type
       blocks.set(key, kind)
       if (kind === 'text') io.emit({ type: 'text_start', id: key })
+      else if (kind === 'thinking') io.emit({ type: 'thinking_start', id: key })
+      else if (kind === 'tool_use') called(block.id, block.name, {})
     } else if (e.type === 'content_block_delta') {
-      if (e.delta?.type === 'text_delta' && blocks.get(key) === 'text') io.emit({ type: 'text_delta', id: key, text: e.delta.text })
+      const d = e.delta ?? {}
+      if (d.type === 'text_delta' && blocks.get(key) === 'text') io.emit({ type: 'text_delta', id: key, text: d.text })
+      else if (d.type === 'thinking_delta' && d.thinking && blocks.get(key) === 'thinking') io.emit({ type: 'thinking_delta', id: key, text: d.thinking })
     } else if (e.type === 'content_block_stop') {
       if (blocks.get(key) === 'text') io.emit({ type: 'text_end', id: key })
+      else if (blocks.get(key) === 'thinking') io.emit({ type: 'thinking_end', id: key })
       blocks.delete(key)
+    }
+  }
+
+  /** A tool call began (input still empty) or its whole input arrived: the card, list or plan it makes. */
+  function called(id, name, input) {
+    calls.set(id, { name, input })
+    if (name === 'TodoWrite') {
+      if (input.todos) io.emit({ type: 'todo', todos: claudeTodos(input) })
+      return
+    }
+    if (name === 'ExitPlanMode') {
+      if (typeof input.plan === 'string' && input.plan.trim()) io.emit({ type: 'plan', id, md: input.plan })
+      return
+    }
+    const body = claudeCard(name, input)
+    if (body) io.emit({ type: 'tool', id, status: 'running', body })
+  }
+
+  /** A whole assistant message: the complete input of each tool call it holds. Its text and thinking
+   * came streamed already. */
+  function said(m) {
+    if (m.parent_tool_use_id) return
+    for (const c of m.message?.content ?? []) {
+      if (c.type === 'tool_use') called(c.id, c.name, c.input ?? {})
+    }
+  }
+
+  /** Tool results, which come back as a user message. */
+  function resulted(m) {
+    if (m.parent_tool_use_id) return
+    const content = m.message?.content
+    if (!Array.isArray(content)) return
+    for (const block of content) {
+      if (block.type !== 'tool_result') continue
+      const call = calls.get(block.tool_use_id)
+      if (!call) continue
+      calls.delete(block.tool_use_id)
+      const next = nextTasks(tasks, call.name, call.input, block, m.tool_use_result)
+      if (next) {
+        tasks = next
+        io.emit({ type: 'todo', todos: tasks.map(({ text, state }) => ({ text, state })) })
+      }
+      const done = claudeDone(call.name, call.input, block, m.tool_use_result)
+      if (done) io.emit({ type: 'tool', id: block.tool_use_id, ...done })
     }
   }
 
@@ -298,6 +357,8 @@ export function createClaude(opts, io) {
       if (m.type === 'system' && m.subtype === 'init') return tellSession({ sessionId: m.session_id, model: m.model, permissionMode: m.permissionMode })
       if (m.type === 'system' && m.subtype === 'status' && m.permissionMode) return tellSession({ permissionMode: m.permissionMode })
       if (m.type === 'user' && m.isReplay) return echoed(m)
+      if (m.type === 'user') return resulted(m)
+      if (m.type === 'assistant') return said(m)
       if (m.type === 'result') return finished(m)
       if (m.type === 'control_request') return requested(m)
       if (m.type === 'control_response') return answered(m.response)

@@ -149,7 +149,7 @@ export class Asks {
     if (mine) field.sync(cx)
     return box(t)
       .child(heading(t, head))
-      .when(plan, (el) => el.child(planText(t, x)))
+      .when(plan && !x.planShown, (el) => el.child(planText(t, x)))
       .when(Boolean(q?.text), (el) => el.child(div().mb(8).text_size(13.5).text_color(t.foreground).child(q.text)))
       .child(v_flex().w_full().gap(4).children(options).child(other))
       .when(Boolean(q?.multi), (el) => el.child(h_flex().mt(8).gap(8).items_center()

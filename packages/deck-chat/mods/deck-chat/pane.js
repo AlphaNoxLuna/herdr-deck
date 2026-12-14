@@ -98,7 +98,7 @@ export class ChatPane {
     this.asks.sync(chat.items)
     return v_flex().id('chat-root').size_full().bg(t.background)
       .on_key_down((e, cx) => this.key(e, cx))
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, now: Date.now() }, cx))
+      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
       .child(this.composer.render(t, { ready, tools: [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)] }, cx))
   }
 
@@ -118,6 +118,7 @@ export class ChatPane {
     if (!gone) return
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
+    this.messages.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)

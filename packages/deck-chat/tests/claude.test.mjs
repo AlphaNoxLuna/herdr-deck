@@ -39,12 +39,13 @@ function harness(opts = {}) {
   return r
 }
 
-test('a new chat starts claude -p in stream-json both ways, with partial messages, echoes and stdio approvals, under its own session id', () => {
+test('a new chat starts claude -p in stream-json both ways, with partial messages, echoes, stdio approvals and thinking text, under its own session id', () => {
   const { adapter } = harness({ model: 'haiku' })
   assert.equal(adapter.spawn.command, 'claude')
   assert.deepEqual(adapter.spawn.args, [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages', '--permission-prompt-tool', 'stdio',
+    '--thinking-display', 'summarized',
     // Lets the person pick bypassPermissions later; it changes nothing until they do.
     '--allow-dangerously-skip-permissions',
     '--session-id', 'S1', '--model', 'haiku',
@@ -381,6 +382,80 @@ test('lines that are not JSON go to the log, not the pane', () => {
   r.adapter.line('Warning: something')
   assert.deepEqual(r.events, [])
   assert.deepEqual(r.logs, ['claude: Warning: something'])
+})
+
+// A real session with tools (`claude -p` 2.1.346, haiku, --thinking-display summarized, with
+// CLAUDE_CODE_ENABLE_TODO_TOOLS=1): it thinks, loads the task tools, makes three tasks, reads, runs
+// `rg`, edits, writes, runs `ls` and a failing `cat`, then answers with a code block; a second turn
+// runs a web search. Trimmed to the fields the adapter reads, paths made neutral.
+const TOOLS = readFileSync(new URL('./fixtures/claude-tools-turn.ndjson', import.meta.url), 'utf8').trim().split('\n')
+const toolEvents = (r, id) => r.events.filter((e) => e.type === 'tool' && e.id === id).map(({ status, body }) => ({ status, body }))
+
+test('thinking streams as its own block: start, its words, end', () => {
+  const r = harness()
+  for (const line of TOOLS) r.adapter.line(line)
+  const id = 'msg_011Ci25UFztyyQY8TF6isAu1:0'
+  const mine = r.events.filter((e) => e.type.startsWith('thinking_') && e.id === id)
+  assert.equal(mine[0].type, 'thinking_start')
+  assert.equal(mine.at(-1).type, 'thinking_end')
+  const text = mine.filter((e) => e.type === 'thinking_delta').map((e) => e.text).join('')
+  assert.ok(text.startsWith('The user wants me to think briefly about the steps first'), text)
+  assert.equal(r.events.filter((e) => e.type === 'thinking_start').length, 5)
+})
+
+test('a tool call is a card from its first streamed byte: running, then with its input, then done', () => {
+  const r = harness()
+  for (const line of TOOLS) r.adapter.line(line)
+  assert.deepEqual(toolEvents(r, 'toolu_01CzGxFWBF3x4JXpfN2wnnNn'), [
+    { status: 'running', body: { kind: 'read', path: '' } },
+    { status: 'running', body: { kind: 'read', path: '/work/notes.txt' } },
+    { status: 'ok', body: { kind: 'read', path: '/work/notes.txt', lines: 6 } },
+  ])
+  assert.deepEqual(toolEvents(r, 'toolu_01GsTiMKHFvJX2LVz7N3NhJB').at(-1), {
+    status: 'err', body: { kind: 'command', cmd: 'cat missing.txt', output: 'cat: missing.txt: No such file or directory', exit: 1 },
+  })
+  assert.equal(toolEvents(r, 'toolu_01QArNpLgEkkiWNiioyNxAus').at(-1).body.kind, 'search')
+  assert.equal(toolEvents(r, 'toolu_01HH86W65RxzDr7Kg68FjxSZ').at(-1).body.kind, 'edit')
+  assert.equal(toolEvents(r, 'toolu_01Sq5Ke3AJS2LwEeaFoWKn7s').at(-1).body.kind, 'search')
+})
+
+test('tool loading and the task tools make no cards; the tasks are the todo list, sent whole on each change', () => {
+  const r = harness()
+  for (const line of TOOLS) r.adapter.line(line)
+  const ids = new Set(r.events.filter((e) => e.type === 'tool').map((e) => e.id))
+  // Read, rg, Edit, Write, ls, cat, WebSearch.
+  assert.equal(ids.size, 7)
+  const todos = r.events.filter((e) => e.type === 'todo').map((e) => e.todos.map((x) => x.state).join(' '))
+  assert.deepEqual(todos, [
+    'todo',
+    'todo todo',
+    'todo todo todo',
+    'doing todo todo',
+    'done todo todo',
+    'done done todo',
+    'done done done',
+  ])
+  assert.deepEqual(r.events.filter((e) => e.type === 'todo').at(-1).todos.map((x) => x.text), ['Read notes', 'Fix clock', 'Check files'])
+})
+
+test('TodoWrite sends its list as the todo list', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tw1', name: 'TodoWrite', input: { todos: [{ content: 'A', status: 'in_progress', activeForm: 'Doing A' }] } }] }, parent_tool_use_id: null }))
+  assert.deepEqual(r.events, [{ type: 'todo', todos: [{ text: 'A', state: 'doing' }] }])
+})
+
+test('a plan to approve is a plan card', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'p1', name: 'ExitPlanMode', input: { plan: '# Plan\n\nWrite hi.', planFilePath: '/p.md' } }] }, parent_tool_use_id: null }))
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use', id: 'p2', name: 'ExitPlanMode', input: { allowedPrompts: [] } }] }, parent_tool_use_id: null }))
+  assert.deepEqual(r.events, [{ type: 'plan', id: 'p1', md: '# Plan\n\nWrite hi.' }])
+})
+
+test('what a subagent does stays out of the main conversation', () => {
+  const r = harness()
+  r.adapter.line(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'ls' } }] }, parent_tool_use_id: 'toolu_agent' }))
+  r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: 'a' }] }, parent_tool_use_id: 'toolu_agent', tool_use_result: { stdout: 'a', stderr: '' } }))
+  assert.deepEqual(r.events, [])
 })
 
 /** Lets the adapter's promises run, then answers its newest control request of `subtype` the way the CLI does. */
