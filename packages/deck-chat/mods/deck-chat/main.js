@@ -12,10 +12,11 @@ import { newChat } from './launch.js'
 import { continueChat, ResumeForm } from './resume.js'
 import { ChatPane } from './pane.js'
 
-/** Starts the chat props ask for: session `resume` taken over, else a new chat of `kind`. */
+/** Starts the chat props ask for: session `resume` taken over (of `kind`, else of whichever family
+ * has it), else a new chat of `kind`. */
 async function begin(cx, p) {
   if (!p.resume) return newChat(cx, { kind: p.kind ?? 'claude' })
-  const r = await continueChat(cx, { kind: p.kind ?? 'claude', session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
+  const r = await continueChat(cx, { kind: p.kind ?? null, session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
   if (!r.ok && r.error) {
     notify({
       title: tr('Couldn’t continue the session'), body: r.error, level: 'error',

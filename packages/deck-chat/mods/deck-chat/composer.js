@@ -20,7 +20,7 @@ const NOTE_MS = 5000
 
 export class Composer {
   /**
-   * chat: the chat's id (its pictures are kept under it).
+   * chat: the chat's id (its pictures are kept under it); kind: its agent's family.
    * onSend({ text, images }, cx): true if the pane took the message (sent, or queued behind the turn).
    * onCommand(text, cx): true if the pane took the text as its own command (`/model`, `/clear`); then it
    *   isn't sent, the field is cleared, and this works while the agent is busy too.
@@ -54,7 +54,9 @@ export class Composer {
     this.agent = { name: 'Claude', images: false, commands: [] }
     this.width = 0
     this.blank = true
-    this.field = kind === 'antigravity'
+    this.field = kind === 'codex'
+      ? new Field('Message Codex…  / for commands, @ for files', { area: true, rows: 1 })
+      : kind === 'antigravity'
       ? new Field('Message Antigravity…  / for commands, @ for files', { area: true, rows: 1 })
       : new Field('Message Claude…  / for commands, @ for files', { area: true, rows: 1 })
     // Field remakes its state when the language changes; each new one grows with its text too.

@@ -6,13 +6,16 @@ import { div } from 'gpui-kit'
 import { h_flex, v_flex, Popover } from 'gpui-base'
 import { tr, MONO, icon } from './ui.js'
 
-/** Each family's own permission modes, in the order the list shows them, until the agent lists its own. */
+/** Each family's own permission modes, in the order the list shows them, until the agent lists its own.
+ * Codex's are presets of an approval policy and a sandbox (lib/codextools.js). */
 const MODES = {
   claude: ['default', 'acceptEdits', 'plan', 'bypassPermissions'],
+  codex: ['read-only', 'auto', 'full-access'],
   antigravity: ['default', 'accept-edits', 'auto', 'plan'],
 }
 
-/** How a mode reads: a short name and what it lets the agent do. */
+/** How a mode reads: a short name and what it lets the agent do. `<kind>:<mode>` where a family
+ * means something of its own by a name. */
 const ABOUT = {
   default: () => [tr('Ask first'), tr('Asks before edits and commands')],
   acceptEdits: () => [tr('Edit freely'), tr('Edits without asking, asks before commands')],
@@ -20,9 +23,12 @@ const ABOUT = {
   auto: () => [tr('Auto'), tr('Edits and runs safe commands, asks before irreversible ones')],
   plan: () => [tr('Plan only'), tr('Reads and plans, changes nothing')],
   bypassPermissions: () => [tr('Bypass'), tr('Never asks')],
+  'codex:read-only': () => [tr('Read only'), tr('Reads files, asks for everything else')],
+  'codex:auto': () => [tr('Auto'), tr('Edits and runs in the workspace, asks outside it')],
+  'codex:full-access': () => [tr('Full access'), tr('No sandbox, never asks')],
 }
 
-const NAMES = { claude: 'Claude Code', antigravity: 'Antigravity' }
+const NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }
 
 export class PermissionPicker {
   /** send(cmd): a command to the bridge. onClose(): the list closed after a pick. */
@@ -47,7 +53,7 @@ export class PermissionPicker {
     // A mode Deck has no words for reads as the agent says it.
     const words = (m) => {
       const said = own.find((x) => x.id === m)
-      return ABOUT[m]?.() ?? [said?.name ?? m, said?.about ?? '']
+      return (ABOUT[`${session.kind}:${m}`] ?? ABOUT[m])?.() ?? [said?.name ?? m, said?.about ?? '']
     }
     const mode = session.permissionMode ?? modes[0]
     const name = words(mode)[0]
