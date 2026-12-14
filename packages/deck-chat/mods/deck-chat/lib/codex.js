@@ -17,12 +17,13 @@ export const CODEX_APP = 'codex'
 
 /** stderr kept for the exit event: the server's last words, not its whole life. */
 const STDERR_KEEP = 2000
-/** Notifications the chat has no use for; Codex leaves them out when told so at initialize. */
+/** Notifications the chat has no use for; Codex leaves them out when told so at initialize. Its
+ * warnings are on its stderr too, which the bridge logs. */
 const QUIET = [
   'mcpServer/startupStatus/updated', 'hook/started', 'hook/completed', 'turn/moderationMetadata',
   'account/rateLimits/updated', 'thread/readState/changed', 'remoteControl/status/changed', 'skills/changed',
   'thread/goal/cleared', 'thread/status/changed', 'turn/diff/updated', 'item/commandExecution/outputDelta',
-  'item/fileChange/outputDelta', 'item/fileChange/patchUpdated', 'thread/started',
+  'item/fileChange/outputDelta', 'item/fileChange/patchUpdated', 'thread/started', 'warning', 'configWarning',
 ]
 /** The commands the / menu offers besides Deck's own: the app-server runs them itself. */
 const COMMANDS = [{ name: 'compact', about: 'Summarize the conversation to free context', hint: '' }]
@@ -409,9 +410,6 @@ export function createCodex(opts, io) {
         return
       case 'error':
         return io.log(`codex: ${p.error?.message ?? 'error'}${p.willRetry ? ' (retrying)' : ''}`)
-      case 'warning':
-      case 'configWarning':
-        return io.log(`codex: ${p.message ?? p.summary ?? ''}`.split('\n')[0])
       case 'model/rerouted':
         return io.log(`codex rerouted the turn from ${p.fromModel ?? '?'} to ${p.toModel ?? '?'}`)
       default:
