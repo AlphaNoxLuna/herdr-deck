@@ -13,6 +13,7 @@ import { exec, checking, home } from 'herdr'
 import { tr, MONO, mono, label, icon, spinner } from './ui.js'
 import { Messages } from './messages.js'
 import { findSubtask, subtaskStep, subtaskSteps, subtaskItems, subtaskLogArgs } from './lib/subtasks.js'
+import { HISTORY_SH, FIRST_LINES, subtaskHistory } from './lib/history.js'
 import { relative, tildify } from './lib/format.js'
 
 /** A report longer than this many lines (or characters) shows its start until the person opens it. */
@@ -80,6 +81,17 @@ export class Subtasks {
   /** Reads a Subtask's conversation from its subagent's log, where the agent runs. */
   read(x, ctx, cx) {
     this.logs.set(x.id, { loading: true })
+    if (x.family === 'codex') {
+      // Codex's subagent runs in a thread of its own: its rollout, read as history is.
+      cx.spawn(async (cx) => {
+        const r = await exec('sh', ['-c', HISTORY_SH, 'deck-chat', 'codex', x.agent, '', '', String(FIRST_LINES * 4)], { on: ctx.on ?? null, timeout: 120_000 })
+          .catch((e) => ({ code: -1, stdout: '', stderr: String(e?.message ?? e) }))
+        const items = r.code === 0 ? subtaskHistory('codex', r.stdout) : null
+        this.logs.set(x.id, items ? { items } : { error: true })
+        cx.notify()
+      })
+      return
+    }
     // Claude names the project folder after the folder it runs in, as it reports it.
     const args = subtaskLogArgs({ log: x.log, cwd: ctx.session?.cwd ?? ctx.cwd, session: x.session ?? ctx.session?.sessionId, agent: x.agent, toolUseId: x.id })
     cx.spawn(async (cx) => {

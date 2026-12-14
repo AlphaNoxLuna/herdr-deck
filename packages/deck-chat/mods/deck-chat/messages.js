@@ -12,6 +12,7 @@ import { tr, MONO, mono, spinner } from './ui.js'
 import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
 import { withLive } from './lib/history.js'
+import { FAMILIES } from './lib/models.js'
 
 /** The column the conversation reads in, as wide as the prototype's. */
 const COLUMN = 780
@@ -176,6 +177,7 @@ export class Messages {
   /** What's going on after the last item: the agent at work, or the line to the bridge. */
   below(t, conn, now) {
     const chat = conn.chat
+    const agent = agentName(chat.session.kind ?? conn.kind)
     const line = (lead, text, color = t.fg2) => h_flex().gap(8).items_center().mt(6).mb(4).p(4)
       .font_family(MONO).text_size(12).text_color(color).child(lead).child(text)
     if (chat.ended?.missing) {
@@ -187,7 +189,7 @@ export class Messages {
       const e = chat.ended
       return v_flex().gap(4).mt(6).p(4)
         .child(mono(t, tr('This agent has ended.'), 12, t.muted))
-        .when(Boolean(e && (e.code || e.signal)), (el) => el.child(mono(t, e.signal ? tr('Claude stopped ({signal}).', { signal: e.signal }) : tr('Claude exited with code {code}.', { code: e.code }), 12, t.warn)))
+        .when(Boolean(e && (e.code || e.signal)), (el) => el.child(mono(t, e.signal ? tr('{agent} stopped ({signal}).', { agent, signal: e.signal }) : tr('{agent} exited with code {code}.', { agent, code: e.code }), 12, t.warn)))
         .when(Boolean(e?.stderr), (el) => el.child(mono(t, e.stderr, 11.5, t.dim)))
     }
     if (conn.state === 'failed') {
@@ -215,17 +217,22 @@ export class Messages {
   /** Before the first message: which agent this is, where it works, and with what. */
   empty(t, conn, cwd) {
     const s = conn.chat.session
+    const kind = s.kind ?? conn.kind
+    const agent = agentName(kind)
     const program = terminals().find((x) => x.address === conn.terminal)?.program
     const tile = div().size(28).rounded(8).flex().items_center().justify_center().bg(program?.tile ?? t.raised)
       .child(program?.icon
         ? (program.tint ? svg(program.icon).size(18).text_color(program.color ?? t.foreground) : image(program.icon).size(18))
-        : div().font_family(MONO).text_size(15).font_bold().text_color(t.accent).child('C'))
+        : div().font_family(MONO).text_size(15).font_bold().text_color(t.accent).child(agent[0]))
     const where = [s.model, tildify(s.cwd ?? cwd, home())].filter(Boolean).join(' · ')
     return v_flex().w_full().items_center().gap(8).mt(120)
       .child(tile)
-      .child(div().text_size(15).text_color(t.foreground).child(program?.name && program.agent ? program.name : 'Claude Code'))
+      .child(div().text_size(15).text_color(t.foreground).child(program?.name && program.agent ? program.name : kind === 'claude' ? 'Claude Code' : agent))
       .child(mono(t, where, 11.5, t.dim))
       .when(conn.state === 'starting' || conn.state === 'connecting', (el) => el.child(this.trying(t, h_flex().gap(8).items_center().mt(10)
-        .child(spinner(t)).child(mono(t, conn.state === 'starting' ? tr('Starting Claude…') : tr('Connecting…'), 12, t.muted)), conn)))
+        .child(spinner(t)).child(mono(t, conn.state === 'starting' ? tr('Starting {agent}…', { agent }) : tr('Connecting…'), 12, t.muted)), conn)))
   }
 }
+
+/** An agent family's name, as the model picker lists it. */
+const agentName = (kind) => FAMILIES.find((f) => f.kind === kind)?.name ?? 'Claude'

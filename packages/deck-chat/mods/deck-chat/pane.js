@@ -41,6 +41,7 @@ export class ChatPane {
     this.queued = 0
     this.composer = new Composer({
       chat: p.id,
+      kind: p.kind,
       onSend: (msg) => this.submit(msg),
       onCommand: (text) => this.command(text),
       onStop: (cx) => this.stop(cx),
@@ -94,7 +95,7 @@ export class ChatPane {
       }
       this.pane = pane
       setShared(PANES, { ...map, [pane]: this.p.id })
-      run('pane.rename', { pane, name: tr('Claude chat') })
+      run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[this.p.kind] ?? 'Claude' }) })
       if (!panes().find((x) => x.pane === pane)?.zoomed) run('pane.zoom', { pane })
       run('pane.focus', { pane })
       this.composer.focus()

@@ -4,10 +4,11 @@
 // lines asked for travel; lib/sessionlog.js decodes them. Pure, like lib/items.js.
 //
 // Families: the file is found by each one's own rules (Deck's lib/collect.js), and what its entries
-// look like as items is per family (FAMILIES). Claude is done; Codex and Antigravity find their
-// files and come next.
+// look like as items is per family (FAMILIES). Claude and Codex are done (Codex's in
+// lib/codextools.js); Antigravity finds its files and comes next.
 import { decodeSessionLog } from './sessionlog.js'
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
+import { codexEntries, codexItems } from './codextools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 
 /** How many items a page shows at least, when the file has that many. */
@@ -68,10 +69,41 @@ tail -n $((total - start + part)) "$f" | head -n $((end - start)) | F=$f LC_ALL=
     if (index($0, "\"data\":\"")) gsub(/"data":"[^"\\]*"/, "\"data\":\"\"")
     if (index($0, "\"signature\":\"")) gsub(/"signature":"[^"\\]*"/, "\"signature\":\"\"")
     if (index($0, "\"originalFile\":\"")) gsub(/"originalFile":"([^"\\]|\\.)*"/, "\"originalFile\":\"\"")
+  } else if (kind == "codex") {
+    # The type of the rollout record, which leads its line: {"timestamp":…,["ordinal":…,]"type":…
+    t = ""
+    if (match($0, /^\{"timestamp":"[^"]*",("ordinal":[0-9]+,)?"type":"[a-z_]+"/)) {
+      t = substr($0, RSTART, RLENGTH)
+      sub(/.*"type":"/, "", t)
+      sub(/"$/, "", t)
+    }
+    if (t == "event_msg") {
+      # Codex 0.177 on writes each item as an item_completed record; then the response items and
+      # compactions below say the same again, and are left out at the end.
+      if (index($0, "\"payload\":{\"type\":\"item_completed\"")) paged = 1
+      else if (!index($0, "\"payload\":{\"type\":\"turn_aborted\"") && !index($0, "\"payload\":{\"type\":\"error\"") && !index($0, "\"payload\":{\"type\":\"context_compacted\"")) { row[NR] = ""; next }
+    } else if (t == "response_item") {
+      if (index($0, "\"role\":\"developer\"") || index($0, "\"payload\":{\"type\":\"additional_tools\"")) { row[NR] = ""; next }
+      again[NR] = 1
+    } else if (t == "compacted") {
+      # Only its summary: the history it replaces may be the whole conversation.
+      ts = ""
+      if (match($0, /"timestamp":"[^"]*"/)) ts = substr($0, RSTART, RLENGTH)
+      said = "\"message\":\"\""
+      if (match($0, /"payload":\{"message":"([^"\\]|\\.)*"/)) { said = substr($0, RSTART, RLENGTH); sub(/^"payload":\{/, "", said) }
+      $0 = "{" ts ",\"type\":\"compacted\",\"payload\":{" said "}}"
+      again[NR] = 1
+    } else { row[NR] = ""; next }
+    if (index($0, "\"encrypted_content\":\"")) gsub(/"encrypted_content":"[^"]*"/, "\"encrypted_content\":\"\"")
+    if (index($0, ";base64,")) {
+      gsub(/"image_url":"data:[^"]*"/, "\"image_url\":\"\"")
+      gsub(/"url":"data:[^"]*"/, "\"url\":\"\"")
+    }
   }
   row[NR] = length($0) < bytes ? $0 : ""
 }
 END {
+  if (paged) for (k in again) row[k] = ""
   size = 0
   for (k = NR; k >= 1 && size + length(row[k]) + 1 <= bytes; k--) size += length(row[k]) + 1
   printf "F\t%d\t%d\t%d\t%s\n", total, start + k, end, ENVIRON["F"]
@@ -100,7 +132,7 @@ const lineOf = (id) => Number(/^l(\d+)/.exec(id)?.[1] ?? 0)
  * background ended (a `<task-notification>` the reader of the log never sees as a message).
  */
 export function historyEntries(kind, text, start) {
-  const entries = decodeSessionLog(kind, text).map((e) => ({ ...e, id: shift(e.id, start), ...(e.call !== undefined ? { call: shift(e.call, start) } : {}) }))
+  const entries = (kind === 'codex' ? codexEntries(text) : decodeSessionLog(kind, text)).map((e) => ({ ...e, id: shift(e.id, start), ...(e.call !== undefined ? { call: shift(e.call, start) } : {}) }))
   if (kind !== 'claude' || !String(text).includes('<task-notification>')) return entries
   // Each notice after the entries of its own line, in the order of the file.
   return [...entries, ...claudeNotices(text, start)].sort((a, b) => lineOf(a.id) - lineOf(b.id))
@@ -224,9 +256,20 @@ function claudeItems(entries, { log } = {}) {
   return items.map((x) => ((x.t === 'tool' || x.t === 'subtask') && x.status === 'running' ? { ...x, status: 'err' } : x))
 }
 
+/**
+ * A Subtask's conversation from its own session file, for an agent whose subagents keep one (Codex:
+ * a thread of its own, with its own rollout): HISTORY_SH's output for that session → its items, or
+ * null when it has no file.
+ */
+export function subtaskHistory(kind, out) {
+  const page = parseHistory(out)
+  return page ? historyItems(kind, historyEntries(kind, page.text, page.start)) : null
+}
+
 /** Per family: its entries as the chat's items. */
 const FAMILIES = {
   claude: { items: claudeItems },
+  codex: { items: codexItems },
 }
 
 /**

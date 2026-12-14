@@ -1,7 +1,7 @@
-// Taking a session over in a chat: `claude --resume <id>` in a new chat, which then shows the
-// session's history and goes on writing the same session file. A session some other process has
-// open (a terminal running `claude --resume`, another chat) is refused, naming the terminal that has
-// it (lib/takeover.js). The palette's "Chat: Continue a session in chat" opens a tab with the form
+// Taking a session over in a chat: `claude --resume <id>` (Codex: thread/resume) in a new chat, which
+// then shows the session's history and goes on writing the same session file. A session some other
+// process has open (a terminal running `claude --resume`, another chat) is refused, naming the
+// terminal that has it (lib/takeover.js). The palette's "Chat: Continue a session in chat" opens a tab with the form
 // below; until Deck offers it elsewhere, that is the way in.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Input } from 'gpui-base'
@@ -10,8 +10,8 @@ import { palette, tr, Field, MONO, mono, spinner } from './ui.js'
 import { newChat } from './launch.js'
 import { TAKEOVER_SH, parseTakeover, occupied, holderTerminal } from './lib/takeover.js'
 
-/** Which agent families a chat can take a session of. */
-const NAMES = { claude: 'Claude' }
+/** Which agent families a chat can take a session of, in the order a bare session id is looked for. */
+const NAMES = { claude: 'Claude', codex: 'Codex' }
 
 /**
  * The machine's live terminals as `hc get` describes them: { address, pid, fg, name, where, chat }.
@@ -60,29 +60,39 @@ async function refusal(busy, on) {
 }
 
 /**
- * Takes session `session` over in a new chat in the shown tab. Resolves { ok: true } once the chat
- * pane is split, else { ok: false, error?, terminal? } (terminal: the one that has the session).
- * cfg: Claude's config folder ("" = ~/.claude). recent: false when the caller just ended the process
- * that wrote the session itself, so a file written moments ago doesn't count as in use.
+ * Takes session `session` of family `kind` over in a new chat in the shown tab (no kind: the first
+ * family that has a session by that id here). Resolves { ok: true } once the chat pane is split, else
+ * { ok: false, error?, terminal? } (terminal: the one that has the session). cfg: Claude's config
+ * folder ("" = ~/.claude). recent: false when the caller just ended the process that wrote the
+ * session itself, so a file written moments ago doesn't count as in use.
  */
-export async function continueChat(cx, { kind = 'claude', session, cfg = '', recent = true }) {
+export async function continueChat(cx, { kind = null, session, cfg = '', recent = true }) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
   const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active)
   const on = space?.machine ?? null
-  let t
-  try {
-    const r = await exec('sh', ['-c', TAKEOVER_SH, 'deck-chat', kind, session, cfg], { on, timeout: 30_000 })
-    if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`)
-    t = parseTakeover(r.stdout)
-  } catch (err) {
-    return { ok: false, error: tr('Couldn’t look the session up: {error}', { error: err.message }) }
+  let t = null
+  let found = null
+  for (const k of kind ? [kind] : Object.keys(NAMES)) {
+    try {
+      const r = await exec('sh', ['-c', TAKEOVER_SH, 'deck-chat', k, session, cfg], { on, timeout: 30_000 })
+      if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`)
+      t = parseTakeover(r.stdout)
+    } catch (err) {
+      return { ok: false, error: tr('Couldn’t look the session up: {error}', { error: err.message }) }
+    }
+    if (t.file) {
+      found = k
+      break
+    }
   }
-  if (!t.file) return { ok: false, error: tr('There is no {name} session {id} here.', { name: NAMES[kind] ?? kind, id: session }) }
+  if (!found) {
+    return { ok: false, error: kind ? tr('There is no {name} session {id} here.', { name: NAMES[kind] ?? kind, id: session }) : tr('There is no session {id} here.', { id: session }) }
+  }
   const busy = occupied(t, recent ? {} : { recent: 0 })
   if (busy) return { ok: false, ...(await refusal(busy, on)) }
-  return { ok: await newChat(cx, { kind, resume: session, until: t.lines, cwd: t.cwd }) }
+  return { ok: await newChat(cx, { kind: found, resume: session, until: t.lines, cwd: t.cwd }) }
 }
 
 /** The palette's way in: a tab asking for the session's id, which becomes the chat's tab. */
@@ -110,7 +120,7 @@ export class ResumeForm {
     this.result = null
     cx.notify()
     cx.spawn(async (cx) => {
-      const r = await continueChat(cx, { kind: 'claude', session: id })
+      const r = await continueChat(cx, { session: id })
       this.busy = false
       if (r.ok) {
         if (own) run('pane.close', { pane: own })
@@ -131,13 +141,13 @@ export class ResumeForm {
       .child(tr('Continue'))
     return div().size_full().bg(t.background).flex().items_center().justify_center().p(24)
       .child(v_flex().w(480).max_w('100%').gap(10).px(18).py(16).rounded(10).border_1().border_color(t.line2).bg(t.surface)
-        .child(div().text_size(15).font_medium().text_color(t.foreground).child(tr('Continue a Claude session in chat')))
-        .child(div().text_size(12.5).text_color(t.fg2).child(tr('The chat takes the session over with claude --resume: it shows what was said so far and goes on in the same session file.')))
+        .child(div().text_size(15).font_medium().text_color(t.foreground).child(tr('Continue a session in chat')))
+        .child(div().text_size(12.5).text_color(t.fg2).child(tr('The chat takes the session over: it shows what was said so far and goes on in the same session file.')))
         .child(h_flex().w_full().gap(8).items_center()
           .child(div().flex_1().min_w(0).h(30).px(9).rounded(7).border_1().border_color(t.line2).bg(t.background).flex().items_center()
             .child(Input.new(this.field.state()).w_full().font_family(MONO).text_size(12.5).text_color(t.foreground)))
           .child(go))
-        .child(mono(t, tr('Claude Code shows it with /status; it is also the name of the session’s file under ~/.claude/projects.'), 11.5, t.dim).whitespace_normal())
+        .child(mono(t, tr('Claude Code and Codex show it with /status. It is also in the name of the session’s file, under ~/.claude/projects or ~/.codex/sessions.'), 11.5, t.dim).whitespace_normal())
         .when(this.busy, (el) => el.child(h_flex().gap(8).items_center().child(spinner(t, 11)).child(mono(t, tr('Looking the session up…'), 12, t.muted))))
         .when(Boolean(r?.error), (el) => el.child(mono(t, r.error, 12, t.warn).whitespace_normal()))
         .when(Boolean(r?.terminal), (el) => el.child(h_flex().id('resume-show').cursor_pointer().text_size(12.5).text_color(t.accent)

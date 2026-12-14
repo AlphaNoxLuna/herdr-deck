@@ -32,7 +32,10 @@ if [ -n "$f" ]; then
   d=
   case $kind in
     claude) d=$(tail -n 400 "$f" | grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' | tail -n 1) ;;
-    codex) d=$(head -n 1 "$f" | grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' | head -n 1) ;;
+    codex)
+      # Its last turn's folder, else the one it started in.
+      d=$(tail -n 400 "$f" | grep '"type":"turn_context"' | grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' | tail -n 1)
+      [ -n "$d" ] || d=$(head -n 1 "$f" | grep -o '"cwd":"[^"\\]*\(\\.[^"\\]*\)*"' | head -n 1) ;;
   esac
   [ -n "$d" ] && printf 'D\t%s\n' "$d"
 fi
