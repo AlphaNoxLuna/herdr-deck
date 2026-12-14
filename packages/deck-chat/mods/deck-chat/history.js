@@ -11,8 +11,9 @@ export class History {
   /** p: the chat pane's props: { id, kind, resume (the session id), until (lines its file had then), cfg?, on? }. */
   constructor(p) {
     this.p = p
-    /** entries: decoded so far, oldest first; items: what they show; pages: the line each loaded page starts at, oldest first. */
-    this.s = kept().get(p.id) ?? { entries: [], items: [], pages: [], lines: FIRST_LINES, done: false, error: null }
+    /** entries: decoded so far, oldest first; items: what they show; pages: the line each loaded page
+     * starts at, oldest first; file: the session's file on the agent's machine. */
+    this.s = kept().get(p.id) ?? { entries: [], items: [], pages: [], lines: FIRST_LINES, done: false, error: null, file: null }
     kept().set(p.id, this.s)
     this.loading = false
     /** After a page came: the line the list began at before it, where the reader's place is kept. */
@@ -70,8 +71,9 @@ export class History {
           s.done = true
           break
         }
+        s.file = page.file
         s.entries = [...historyEntries(this.p.kind, page.text, page.start), ...s.entries]
-        s.items = historyItems(this.p.kind, s.entries)
+        s.items = historyItems(this.p.kind, s.entries, { log: s.file })
         start = page.start
         if (start === 0 || s.items.length - had >= PAGE_ITEMS) break
         s.lines = nextLines(s.lines)

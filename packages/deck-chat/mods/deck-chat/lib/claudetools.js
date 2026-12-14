@@ -14,7 +14,7 @@ const SEARCH = /^\s*(rg|grep|egrep|fgrep|git\s+grep)\s/
 const isSearch = (cmd) => SEARCH.test(cmd ?? '') && !/[|;&<>`\n]|\$\(/.test(cmd)
 
 /** A tool result's text: its string, or its text blocks. Claude wraps some errors in a tag. */
-function resultText(block) {
+export function resultText(block) {
   const c = block?.content
   const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : ''
   return text.replace(/^<tool_use_error>([\s\S]*)<\/tool_use_error>$/, '$1').trim()

@@ -12,7 +12,7 @@
  * - user { text }: the person's words, without what the agent or its harness wrapped around them
  * - handoff { from, program, model, archive }: a Handoff Packet the person's message starts with
  * - agent { text }: a reply, as written
- * - thinking { text }
+ * - thinking { text, ms? }: ms, how long it took, when the log says (Claude)
  * - tool { call, name, input, tool, text }: `tool` is 'command', 'edit', 'plan' or 'other'; `text`
  *   is the command, the files an edit touches with their line counts, or the plan's steps
  * - result { call, text, isError, running?, extra? }: the result of the tool call `call`; Claude's
@@ -353,7 +353,9 @@ function claudeEntries(text) {
       content.forEach((b, j) => {
         const id = `l${i}.${j}`
         if (b?.type === 'text' && b.text?.trim()) out.push({ id, kind: 'agent', ...m, text: b.text })
-        else if (b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) out.push({ id, kind: 'thinking', ...m, text: b.thinking })
+        else if (b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
+          out.push({ id, kind: 'thinking', ...m, text: b.thinking, ...(typeof d.thinkingDurationMs === 'number' ? { ms: d.thinkingDurationMs } : {}) })
+        }
         else if (b?.type === 'tool_use') {
           const input = b.input ?? {}
           out.push({ id, kind: 'tool', ...m, call: b.id, name: b.name, input, ...claudeTool(b.name, input) })

@@ -70,6 +70,11 @@ test('Claude: a result keeps what the tool returned besides its text (toolUseRes
   ])
 })
 
+test('Claude: thinking keeps how long it took, when the line says', () => {
+  const log = lines({ type: 'assistant', thinkingDurationMs: 2526, message: { content: [{ type: 'thinking', thinking: 'Hmm.' }, { type: 'text', text: 'Hi' }] } })
+  assert.deepEqual(decodeSessionLog('claude', log).slice(0, 1), [{ id: 'l0.0', kind: 'thinking', text: 'Hmm.', ms: 2526 }])
+})
+
 test('Claude: a compaction summary whose boundary is out of view marks one of its own; /clear is a clear boundary', () => {
   const log = lines(
     { type: 'user', message: { content: 'Old task' } },

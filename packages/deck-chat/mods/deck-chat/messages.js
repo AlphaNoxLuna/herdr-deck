@@ -1,9 +1,10 @@
 // The chat's message list: the items of lib/items.js drawn as in the prototype (the person's messages
 // as bubbles on the right, the agent's answers, thinking, tool calls, todo list and plan as cards.js
-// draws them), and below them what the agent is doing now. It follows new output to the bottom
-// unless the reader has scrolled up. A chat that took a session over shows the session's history
-// above (history.js), drawn the same way, a page at a time: scrolling to the top or "Show earlier"
-// loads the page before, and the reader stays where they were.
+// draws them, Subtasks as subtask.js does), and below them what the agent is doing now. It follows new
+// output to the bottom unless the reader has scrolled up. An open Subtask's conversation is a list
+// of its own. A chat that took a session over shows the session's history above (history.js), drawn
+// the same way, a page at a time: scrolling to the top or "Show earlier" loads the page before, and
+// the reader stays where they were.
 import { div, image, svg } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
 import { terminals, home } from 'herdr'
@@ -22,9 +23,12 @@ const HEAD = 44
 const NEAR_TOP = 240
 
 export class Messages {
-  /** asks: draws the cards the agent waits on (asks.js). */
-  constructor({ asks } = {}) {
+  /** asks: draws the cards the agent waits on (asks.js); subtasks: draws Subtask cards (subtask.js);
+   * id: the scroll area's. */
+  constructor({ asks, subtasks, id = 'chat-scroll' } = {}) {
     this.asks = asks
+    this.subtasks = subtasks
+    this.id = id
     this.scroll = ScrollHandle.new()
     this.cards = new Cards()
     /** What the list showed last time, to tell when new output arrived. */
@@ -36,6 +40,7 @@ export class Messages {
 
   release() {
     this.cards.release()
+    this.scroll.release()
   }
 
   /** Whether the list was scrolled to its end at the last layout (true before the first). */
@@ -47,17 +52,22 @@ export class Messages {
   }
 
   /**
-   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, history (history.js, or null) }.
+   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now, session, items?, history? };
+   * items: a Subtask's conversation to show instead of the chat's, with nothing below it; history: what
+   * the session said before the chat took it over (history.js), shown above the chat.
    */
-  render(t, conn, { cwd, on, now, history = null }, cx) {
+  render(t, conn, ctx, cx) {
+    const { cwd, now } = ctx
     const chat = conn.chat
+    const items = ctx.items ?? chat.items
+    const history = ctx.items ? null : (ctx.history ?? null)
     this.cards.begin()
     // Tool calls sit close together, as in the prototype; everything else has room around it.
-    const row = (x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, { cwd, on }, cx))
+    const row = (x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, ctx, cx))
     const pages = history ? history.pages().map((p) => ({ from: p.from, rows: withLive(p.items, chat.items).map(row) })) : []
-    const rows = chat.items.map(row)
+    const rows = items.map(row)
     this.cards.end()
-    const below = this.below(t, conn, now)
+    const below = ctx.items ? null : this.below(t, conn, now)
     const column = () => v_flex().w_full().max_w(COLUMN).mx_auto()
     const children = []
     if (history && (history.more || history.loading || history.error)) children.push(this.head(t, history))
@@ -67,16 +77,16 @@ export class Messages {
       children.push(column().children(p.rows))
     }
     if (history) history.anchor = null
-    const said = chat.items.length || pages.some((p) => p.rows.length)
+    const said = items.length || pages.some((p) => p.rows.length)
     children.push(column()
-      .when(!said, (el) => el.child(this.empty(t, conn, cwd)))
+      .when(!said && !ctx.items, (el) => el.child(this.empty(t, conn, cwd)))
       .children(rows)
       .when(Boolean(below), (el) => el.child(below)))
     // The last child is an end mark that is also the bottom padding: scrolling to it shows the newest
     // output and leaves the list exactly at its end, so the next output follows too.
     children.push(div().h(8).w_full().flex_none())
     // Any event, a page of history, or a code block's editor taking the place of its plain text, is new output.
-    const shown = `${chat.seq}:${chat.items.length}:${conn.state}:${this.cards.made}:${history?.items.length ?? 0}`
+    const shown = `${chat.seq}:${items.length}:${conn.state}:${this.cards.made}:${history?.items.length ?? 0}`
     // The input box growing (a queue, pictures, more lines) shrinks the list: one that was at its end stays there.
     const view = this.scroll.viewport_size().height
     const shrunk = this.wasEnd && view < this.view - 1
@@ -88,7 +98,7 @@ export class Messages {
     }
     this.view = view
     this.wasEnd = end || shrunk
-    return v_flex().id('chat-scroll').flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
+    return v_flex().id(this.id).flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
       .px(20).pt(TOP)
       .when(Boolean(history), (el) => el.on_scroll_wheel((_e, cx) => {
         if (history.more && !history.loading && !history.error && this.scroll.offset().y < NEAR_TOP) history.load(cx)
@@ -142,16 +152,10 @@ export class Messages {
     if (x.t === 'todo') return this.cards.todo(t, x)
     if (x.t === 'plan') return this.cards.plan(t, x, cx)
     if (x.t === 'status') return mono(t, x.interrupted ? tr('Interrupted') : x.text, 12, t.warn).px(4)
-    if (x.t === 'divider') {
-      const rule = () => div().flex_1().h(1).bg(t.line2)
-      return h_flex().w_full().gap(12).items_center().mt(12).mb(8)
-        .child(rule())
-        .child(div().flex_none().font_family(MONO).text_size(10.5).font_medium().text_color(t.dim).child(tr('Context cleared').toUpperCase()))
-        .child(rule())
-    }
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     if (x.t === 'divider') return this.divider(t, x)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
+    if (x.t === 'subtask' && this.subtasks) return this.subtasks.card(t, x, this.cards, ctx, cx)
     return div()
   }
 

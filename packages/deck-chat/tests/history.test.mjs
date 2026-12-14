@@ -128,7 +128,8 @@ test('history shows a turn as the live chat showed it', () => {
   assert.deepEqual(history.map((x) => x.t), ['user', 'tool', 'thinking', 'tool', 'tool', 'tool', 'tool', 'text'])
   // Thinking took as long as from the line before it to its own.
   assert.ok(history[2].secs > 0)
-  assert.ok(history.every((x) => x.id.startsWith('h:') && typeof x.line === 'number'))
+  // A tool call goes by its id, as it does live; the rest by its line, apart from the live chat's.
+  assert.ok(history.every((x) => (x.t === 'tool' ? /^toolu_/.test(x.id) : x.id.startsWith('h:')) && typeof x.line === 'number'))
 })
 
 test('boundaries and handoffs are dividers; the todo list is one card, where it last changed; a call left without a result failed', () => {
@@ -168,6 +169,31 @@ test('a question the person answered is its record; one never answered is withdr
     { t: 'question', questions: [{ text: 'Which?', header: 'Pick', options: [{ label: 'A', about: 'first' }, { label: 'B' }] }], answer: [{ picks: [], other: 'B' }] },
     { t: 'question', questions: [{ text: 'Which?', header: 'Pick', options: [{ label: 'A', about: 'first' }, { label: 'B' }] }], cancelled: true },
   ])
+})
+
+test('a Subtask is its card, its conversation left in its own log to read when opened; one in the background ends with its notice', () => {
+  const log = lines(
+    ca(0, [{ type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Survey layouts', prompt: 'List them', subagent_type: 'general-purpose' } }]),
+    cu(1, [{ type: 'tool_result', tool_use_id: 'a1', content: [{ type: 'text', text: 'Two layouts.' }] }],
+      { toolUseResult: { status: 'completed', agentId: 'ag1', content: [{ type: 'text', text: 'Two layouts.' }], totalToolUseCount: 3 } }),
+    ca(2, [{ type: 'tool_use', id: 'a2', name: 'Agent', input: { description: 'Later', prompt: 'x', run_in_background: true } }]),
+    cu(3, [{ type: 'tool_result', tool_use_id: 'a2', content: 'Async agent launched successfully.\nagentId: ag2' }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'ag2' } }),
+    cu(4, '<task-notification>\n<task-id>ag2</task-id>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n<summary>Found two files.</summary>\n</task-notification>'),
+    ca(5, [{ type: 'tool_use', id: 'a3', name: 'Task', input: { description: 'Never back', prompt: 'y', run_in_background: true } }]),
+    cu(6, [{ type: 'tool_result', tool_use_id: 'a3', content: 'Async agent launched successfully.' }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'ag3' } }),
+  )
+  const items = historyItems('claude', historyEntries('claude', log, 0), { log: '/c/projects/-r/S.jsonl' })
+  assert.deepEqual(items.map(({ line: _l, ...x }) => x), [
+    { t: 'subtask', id: 'a1', status: 'ok', title: 'Survey layouts', items: [], log: '/c/projects/-r/S.jsonl', result: 'Two layouts.', steps: 3, agent: 'ag1' },
+    { t: 'subtask', id: 'a2', status: 'ok', title: 'Later', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag2', result: 'Found two files.' },
+    // Its notice never came: the agent ended before it did.
+    { t: 'subtask', id: 'a3', status: 'err', title: 'Never back', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag3' },
+  ])
+})
+
+test('thinking takes as long as the log says it did', () => {
+  const log = lines(cu(0, 'Go'), { ...ca(9, [{ type: 'thinking', thinking: 'Hmm.' }]), thinkingDurationMs: 2526 })
+  assert.equal(historyItems('claude', historyEntries('claude', log, 0))[1].secs, 3)
 })
 
 test('a Subtask’s own lines stay out of the main conversation', () => {

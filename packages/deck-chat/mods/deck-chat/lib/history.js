@@ -8,6 +8,7 @@
 // files and come next.
 import { decodeSessionLog } from './sessionlog.js'
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
+import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
 
 /** How many items a page shows at least, when the file has that many. */
 export const PAGE_ITEMS = 100
@@ -90,13 +91,42 @@ export function parseHistory(out) {
 /** Ids lib/sessionlog.js gives as a line's place in the text read, moved to its place in the file. */
 const shift = (id, start) => (typeof id === 'string' ? id.replace(/^l(\d+)/, (_, n) => `l${Number(n) + start}`) : id)
 
-/** The entries of lines read from `start` on (lib/sessionlog.js), with ids that hold across pages. */
-export function historyEntries(kind, text, start) {
-  return decodeSessionLog(kind, text).map((e) => ({ ...e, id: shift(e.id, start), ...(e.call !== undefined ? { call: shift(e.call, start) } : {}) }))
-}
-
 /** The file line an entry came from. */
 const lineOf = (id) => Number(/^l(\d+)/.exec(id)?.[1] ?? 0)
+
+/**
+ * The entries of lines read from `start` on (lib/sessionlog.js), with ids that hold across pages.
+ * Claude's also have `notice { call, status, text }`: the harness saying a Subtask that ran in the
+ * background ended (a `<task-notification>` the reader of the log never sees as a message).
+ */
+export function historyEntries(kind, text, start) {
+  const entries = decodeSessionLog(kind, text).map((e) => ({ ...e, id: shift(e.id, start), ...(e.call !== undefined ? { call: shift(e.call, start) } : {}) }))
+  if (kind !== 'claude' || !String(text).includes('<task-notification>')) return entries
+  // Each notice after the entries of its own line, in the order of the file.
+  return [...entries, ...claudeNotices(text, start)].sort((a, b) => lineOf(a.id) - lineOf(b.id))
+}
+
+function claudeNotices(text, start) {
+  const out = []
+  String(text).split('\n').forEach((row, i) => {
+    if (!row.includes('<task-notification>')) return
+    let d
+    try {
+      d = JSON.parse(row)
+    } catch {
+      return
+    }
+    if (d.type !== 'user' || d.isSidechain) return
+    const c = d.message?.content
+    const said = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text ?? '').join('\n') : ''
+    for (const m of said.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
+      const tag = (k) => m[1].match(new RegExp(`<${k}>([\\s\\S]*?)</${k}>`))?.[1]?.trim()
+      const call = tag('tool-use-id')
+      if (call) out.push({ id: `l${i + start}.n`, kind: 'notice', ...(d.timestamp ? { at: d.timestamp } : {}), call, status: tag('status') ?? '', text: tag('summary') ?? '' })
+    }
+  })
+  return out
+}
 
 /** Whole seconds between two log timestamps, at least one; 0 when either is unknown. */
 function secs(from, to) {
@@ -105,8 +135,12 @@ function secs(from, to) {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.max(1, Math.round((b - a) / 1000)) : 0
 }
 
-/** Claude's entries as items, the way lib/claude.js and lib/items.js make them from the stream. */
-function claudeItems(entries) {
+/**
+ * Claude's entries as items, the way lib/claude.js and lib/items.js make them from the stream. A
+ * Subtask's card comes without its conversation: that is in its own log, next to `log` (the session's
+ * file), which subtask.js reads when the person opens it.
+ */
+function claudeItems(entries, { log } = {}) {
   const items = []
   /** Tool calls by id: { name, input, index of their item (or -1) }. */
   const calls = new Map()
@@ -124,7 +158,14 @@ function claudeItems(entries) {
     if (e.kind === 'user') items.push({ t: 'user', id, text: e.text, line })
     else if (e.kind === 'handoff') items.push({ t: 'divider', id, kind: 'handoff', from: e.program ?? e.from, model: e.model, line })
     else if (e.kind === 'agent') items.push({ t: 'text', id, md: e.text, streaming: false, line })
-    else if (e.kind === 'thinking') items.push({ t: 'thinking', id, text: e.text, secs: secs(before, e.at), live: false, line })
+    else if (e.kind === 'thinking') {
+      const took = typeof e.ms === 'number' ? Math.max(1, Math.round(e.ms / 1000)) : secs(before, e.at)
+      items.push({ t: 'thinking', id, text: e.text, secs: took, live: false, line })
+    } else if (e.kind === 'notice') {
+      // A Subtask that ran in the background ended.
+      const i = items.findIndex((x) => x.t === 'subtask' && x.id === e.call && x.status === 'running')
+      if (i >= 0) items[i] = { ...items[i], status: e.status === 'completed' ? 'ok' : 'err', result: e.text }
+    }
     else if (e.kind === 'boundary') items.push({ t: 'divider', id, kind: e.boundary, line })
     else if (e.kind === 'error' && !e.aborted && e.text) items.push({ t: 'status', id, text: e.text, line })
     else if (e.kind === 'tool') {
@@ -133,12 +174,14 @@ function claudeItems(entries) {
       if (e.name === 'TodoWrite') {
         if (input.todos) todo(claudeTodos(input), line)
       } else if (e.name === 'ExitPlanMode') {
-        if (typeof input.plan === 'string' && input.plan.trim()) items.push({ t: 'plan', id: `h:${e.call}`, md: input.plan, line })
+        if (typeof input.plan === 'string' && input.plan.trim()) items.push({ t: 'plan', id: e.call, md: input.plan, line })
       } else if (e.name === 'AskUserQuestion') {
-        index = items.push({ t: 'question', id: `h:${e.call}`, questions: claudeQuestions(input), cancelled: true, line }) - 1
+        index = items.push({ t: 'question', id: e.call, questions: claudeQuestions(input), cancelled: true, line }) - 1
+      } else if (SUBTASK_TOOLS.has(e.name)) {
+        index = items.push({ t: 'subtask', id: e.call, status: 'running', ...subtaskCard(input), items: [], ...(log ? { log } : {}), line }) - 1
       } else {
         const body = claudeCard(e.name, input)
-        if (body) index = items.push({ t: 'tool', id: `h:${e.call}`, status: 'running', body, line }) - 1
+        if (body) index = items.push({ t: 'tool', id: e.call, status: 'running', body, line }) - 1
       }
       calls.set(e.call, { name: e.name, input, index })
     } else if (e.kind === 'result') {
@@ -152,7 +195,12 @@ function claudeItems(entries) {
         todo(tasks.map(({ text, state }) => ({ text, state })), line)
       }
       const x = items[call.index]
-      if (x?.t === 'tool') {
+      if (x?.t === 'subtask') {
+        // null: it went on in the background, to end with a notice.
+        const done = subtaskDone(block, e.extra)
+        const agent = e.extra?.agentId
+        items[call.index] = done ? { ...x, ...done } : { ...x, background: true, ...(agent ? { agent } : {}) }
+      } else if (x?.t === 'tool') {
         const done = claudeDone(call.name, call.input, block, e.extra)
         if (done) items[call.index] = { ...x, ...done }
       } else if (x?.t === 'question' && !e.isError) {
@@ -163,8 +211,9 @@ function claudeItems(entries) {
     }
     if (e.at) before = e.at
   }
-  // A call whose result never came was cut short, as a turn that ended under it.
-  return items.map((x) => (x.t === 'tool' && x.status === 'running' ? { ...x, status: 'err' } : x))
+  // A call whose result never came was cut short, as a turn that ended under it; a Subtask in the
+  // background that never reported ended with its agent.
+  return items.map((x) => ((x.t === 'tool' || x.t === 'subtask') && x.status === 'running' ? { ...x, status: 'err' } : x))
 }
 
 /** Per family: its entries as the chat's items. */
@@ -173,12 +222,12 @@ const FAMILIES = {
 }
 
 /**
- * The items history shows (lib/items.js shapes, plus `divider { kind: 'clear' | 'compact' | 'handoff',
- * from?, model? }`), oldest first. Ids start with `h:`, so they never meet the live chat's, and each
- * item has `line`, the file line it starts at.
+ * The items history shows (lib/items.js shapes), oldest first. A tool call's item goes by the call's
+ * id, as it does live; the others start with `h:`, so they never meet the live chat's. Each item has
+ * `line`, the file line it starts at. opts: { log }, the session's file.
  */
-export function historyItems(kind, entries) {
-  return FAMILIES[kind]?.items(entries) ?? []
+export function historyItems(kind, entries, opts = {}) {
+  return FAMILIES[kind]?.items(entries, opts) ?? []
 }
 
 /** History above the live chat: the chat has one todo list, the live one once it has its own. */
