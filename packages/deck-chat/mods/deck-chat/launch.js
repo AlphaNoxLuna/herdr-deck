@@ -48,7 +48,7 @@ async function placeBridge(machine, id) {
 }
 
 /**
- * Starts a chat of `kind` ('claude', 'codex') in the shown tab. Resolves true once the chat pane is split.
+ * Starts a chat of `kind` ('claude', 'codex', 'antigravity') in the shown tab. Resolves true once the chat pane is split.
  * resume: a session to take over (resume.js checked nobody else has it), until: how many lines its
  * file had, so history shows only those; cwd: the folder to work in, else the shown one.
  */
@@ -72,8 +72,8 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder } = 
   if (!where.bridge) {
     // No Node to run the bridge: the agent stays in CLI Mode, in a tab of its own as Deck's menu starts it.
     const on = machine ?? tr('this computer')
-    // A session taken over goes on there too.
-    const again = !resume ? [] : kind === 'claude' ? ['--resume', resume] : kind === 'codex' ? ['resume', resume] : []
+    // A session taken over goes on there too (agy takes --resume as Claude does, Codex `resume <id>`).
+    const again = !resume ? [] : kind === 'codex' ? ['resume', resume] : kind === 'claude' || kind === 'antigravity' ? ['--resume', resume] : []
     run('tab.new', { space: space.id, argv: [...cliArgv(kind, machine, shared('deck.agentEntries')), ...again], folder: cwd })
     notify({
       title: tr('{agent} runs in its terminal (CLI Mode)', { agent: NAMES[kind] ?? kind }),

@@ -95,3 +95,48 @@ test('the terminal a holder runs in is the nearest one up its chain whose progra
   assert.equal(holderTerminal({ chain: chain.slice(1) }, terms).address, 't2')
   assert.equal(holderTerminal({ chain }, [terms[2]]), null)
 })
+
+const AG = '.gemini/antigravity-cli'
+const AGY_LOG = '{"type":"USER_INPUT","content":"<USER_REQUEST>\\nhi\\n</USER_REQUEST>"}\n{"type":"PLANNER_RESPONSE","content":"hi"}\n'
+
+test('an Antigravity conversation: its transcript, and the folder agy last ran it in, from what agy and Deck keep', () => {
+  const transcript = `${AG}/brain/c1/.system_generated/logs/transcript.jsonl`
+  // Deck's statusLine heartbeat names the folder; without one, agy's last conversation per folder; without that, its metadata.
+  const h = home({
+    [transcript]: AGY_LOG,
+    [`${AG}/deck-heartbeats/c1.json`]: '{"cwd":"/r/beat","session_id":"c1"}',
+    [`${AG}/cache/last_conversations.json`]: '{\n  "/r/last": "c1",\n  "/r/other": "c2"\n}',
+  })
+  const t = look(h, 'antigravity', 'c1')
+  assert.equal(t.file, join(h, transcript))
+  assert.equal(t.lines, 2)
+  assert.equal(t.cwd, '/r/beat')
+  const h2 = home({ [transcript]: AGY_LOG, [`${AG}/cache/last_conversations.json`]: '{\n  "/r/last \\"x\\"": "c1",\n  "/r/other": "c2"\n}' })
+  assert.equal(look(h2, 'antigravity', 'c1').cwd, '/r/last "x"')
+  const h3 = home({
+    [transcript]: AGY_LOG,
+    [`${AG}/cache/conversation_metadata.json`]: '{\n "conversations": {\n  "c1": {\n   "summary": {\n    "ID": "c1",\n    "WorkspaceURIs": [\n     "file:///r/meta%20dir"\n    ]\n   }\n  }\n }\n}',
+  })
+  assert.equal(look(h3, 'antigravity', 'c1').cwd, '/r/meta dir')
+  assert.equal(look(home({ [transcript]: AGY_LOG }), 'antigravity', 'c1').cwd, null)
+})
+
+test('a process with an Antigravity conversation’s database open for writing holds it, as `agy acp` and agy’s terminal UI do; a reader doesn’t', async () => {
+  const h = home({ [`${AG}/brain/c3/.system_generated/logs/transcript.jsonl`]: AGY_LOG, [`${AG}/conversations/c3.db`]: '' })
+  const db = join(h, `${AG}/conversations/c3.db`)
+  // Antigravity's desktop app keeps every CLI conversation's database open to read it.
+  const open = (mode) => spawn(process.execPath, ['-e', `require('fs').openSync(${JSON.stringify(db)}, '${mode}'); setTimeout(() => {}, 30000)`], { stdio: 'ignore' })
+  const reader = open('r')
+  const writer = open('r+')
+  try {
+    let t
+    await until(() => (t = look(h, 'antigravity', 'c3')).holders.length)
+    await new Promise((r) => setTimeout(r, 200))
+    t = look(h, 'antigravity', 'c3')
+    assert.deepEqual(t.holders.map((x) => [x.pid, x.how]), [[writer.pid, ['open']]])
+    assert.ok(occupied(t))
+  } finally {
+    reader.kill()
+    writer.kill()
+  }
+})

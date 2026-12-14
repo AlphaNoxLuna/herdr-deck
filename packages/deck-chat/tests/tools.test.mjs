@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tail, head, patchDiff, addedDiff, replaceDiff, diffCount, diffRows, hitCount } from '../mods/deck-chat/lib/tools.js'
+import { tail, head, patchDiff, addedDiff, replaceDiff, fileDiff, diffCount, diffRows, hitCount } from '../mods/deck-chat/lib/tools.js'
 import { claudeCard, claudeDone, claudeTodos, nextTasks } from '../mods/deck-chat/lib/claudetools.js'
 
 // A real session (`claude -p` 2.1.346, haiku, with CLAUDE_CODE_ENABLE_TODO_TOOLS=1): tasks, a Read,
@@ -190,4 +190,34 @@ test('any other tool is a card with its name, the gist of its input, and its res
   assert.deepEqual(claudeCard('mcp__github__get_issue', { owner: 'a', repo: 'b', number: 3 }), { kind: 'other', name: 'github · get_issue', summary: 'a', output: '' })
   assert.deepEqual(claudeDone('Agent', { description: 'Survey layouts', prompt: 'Look…' }, { type: 'tool_result', content: [{ type: 'text', text: 'Found 3.' }] }, {}),
     { status: 'ok', body: { kind: 'other', name: 'Agent', summary: 'Survey layouts', output: 'Found 3.' } })
+})
+
+test('a file before and after a change becomes unified hunks with three lines of context, numbered as the file is', () => {
+  const before = Array.from({ length: 20 }, (_, i) => `l${i + 1}`)
+  const after = before.slice()
+  after[4] = 'five'
+  after.splice(15, 1)
+  assert.equal(fileDiff(`${before.join('\n')}\n`, `${after.join('\n')}\n`), [
+    '@@ -2,7 +2,7 @@', ' l2', ' l3', ' l4', '-l5', '+five', ' l6', ' l7', ' l8',
+    '@@ -13,7 +13,6 @@', ' l13', ' l14', ' l15', '-l16', ' l17', ' l18', ' l19',
+  ].join('\n'))
+  // Changes close together share a hunk.
+  assert.equal(fileDiff('a\nb\nc\nd\n', 'a\nB\nc\nD\n'), ['@@ -1,4 +1,4 @@', ' a', '-b', '+B', ' c', '-d', '+D'].join('\n'))
+})
+
+test('a new file is all added, an emptied one all removed, an unchanged one no diff', () => {
+  assert.equal(fileDiff('', 'x\ny\n'), ['@@ -0,0 +1,2 @@', '+x', '+y'].join('\n'))
+  assert.equal(fileDiff(null, 'x'), ['@@ -0,0 +1,1 @@', '+x'].join('\n'))
+  assert.equal(fileDiff('x\n', ''), ['@@ -1,1 +0,0 @@', '-x'].join('\n'))
+  assert.equal(fileDiff('same\n', 'same\n'), '')
+  const { add, del } = diffCount(fileDiff('a\nb\n', 'a\nc\nd\n'))
+  assert.deepEqual([add, del], [2, 1])
+})
+
+test('a huge rewrite is still a diff: the changed middle goes out and comes in whole', () => {
+  const a = Array.from({ length: 3000 }, (_, i) => `a${i}`)
+  const b = Array.from({ length: 3000 }, (_, i) => `b${i}`)
+  const d = fileDiff(['top', ...a, 'end'].join('\n'), ['top', ...b, 'end'].join('\n'))
+  assert.deepEqual(diffCount(d), { add: 3000, del: 3000 })
+  assert.match(d, /^@@ -1,3002 \+1,3002 @@\n top\n-a0/)
 })

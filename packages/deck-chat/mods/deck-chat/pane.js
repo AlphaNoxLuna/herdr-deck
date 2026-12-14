@@ -25,6 +25,8 @@ const QUEUES = Symbol.for('herdr.deck-chat.queues')
 const queues = () => (globalThis[QUEUES] ??= new Map())
 /** The agents' names, for the words that name them. */
 const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
+/** Their programs' names, where those differ. */
+const PRODUCTS = { claude: 'Claude Code' }
 
 export class ChatPane {
   /** p: { id, kind, hand, terminal, cwd, on?, resume?, until? }, as the launch split it (on: the agent's
@@ -183,7 +185,7 @@ export class ChatPane {
     const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
     const tools = [...this.models.render(t, chat.session, program), ...this.permission.render(t, chat.session)]
     this.asks.sync(chat.items)
-    const ctx = { cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history }
+    const ctx = { cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history, agent: agent.name, product: PRODUCTS[s.kind ?? this.p.kind] ?? agent.name }
     // An open Subtask takes the place of the main conversation and the input box.
     const subtask = this.subtasks.view(t, this.conn, ctx, cx)
     return v_flex().id('chat-root').size_full().bg(t.background)

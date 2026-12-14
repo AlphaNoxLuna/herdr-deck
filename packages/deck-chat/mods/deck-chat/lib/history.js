@@ -4,12 +4,13 @@
 // lines asked for travel; lib/sessionlog.js decodes them. Pure, like lib/items.js.
 //
 // Families: the file is found by each one's own rules (Deck's lib/collect.js), and what its entries
-// look like as items is per family (FAMILIES). Claude and Codex are done (Codex's in
-// lib/codextools.js); Antigravity finds its files and comes next.
+// look like as items is per family (FAMILIES). Claude, Codex (lib/codextools.js) and Antigravity
+// (lib/agytools.js) are done.
 import { decodeSessionLog } from './sessionlog.js'
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
 import { codexEntries, codexItems } from './codextools.js'
 import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
+import { agyHistoryItems } from './agytools.js'
 
 /** How many items a page shows at least, when the file has that many. */
 export const PAGE_ITEMS = 100
@@ -99,6 +100,9 @@ tail -n $((total - start + part)) "$f" | head -n $((end - start)) | F=$f LC_ALL=
       gsub(/"image_url":"data:[^"]*"/, "\"image_url\":\"\"")
       gsub(/"url":"data:[^"]*"/, "\"url\":\"\"")
     }
+  } else if (kind == "antigravity") {
+    if (!index($0, "\"type\":\"USER_INPUT\"") && !index($0, "\"type\":\"PLANNER_RESPONSE\"") && !index($0, "\"type\":\"GENERIC\"")) { row[NR] = ""; next }
+    result[NR] = index($0, "\"type\":\"GENERIC\"") > 0
   }
   row[NR] = length($0) < bytes ? $0 : ""
 }
@@ -106,6 +110,12 @@ END {
   if (paged) for (k in again) row[k] = ""
   size = 0
   for (k = NR; k >= 1 && size + length(row[k]) + 1 <= bytes; k--) size += length(row[k]) + 1
+  # Antigravity pairs results with the calls before them in order: results at the top of a page go
+  # to the page before it, with their calls, unless the page holds nothing else.
+  if (kind == "antigravity" && start + k > 0) {
+    for (j = k + 1; j <= NR && (result[j] || row[j] == ""); j++) ;
+    if (j <= NR) k = j - 1
+  }
   printf "F\t%d\t%d\t%d\t%s\n", total, start + k, end, ENVIRON["F"]
   for (i = k + 1; i <= NR; i++) print row[i]
 }'`
@@ -270,6 +280,7 @@ export function subtaskHistory(kind, out) {
 const FAMILIES = {
   claude: { items: claudeItems },
   codex: { items: codexItems },
+  antigravity: { items: agyHistoryItems },
 }
 
 /**
