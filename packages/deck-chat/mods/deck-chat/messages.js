@@ -1,10 +1,12 @@
 // The chat's message list: the items of lib/items.js drawn as in the prototype (the person's messages
-// as bubbles on the right, the agent's answers as Markdown), and below them what the agent is doing
-// now. It follows new output to the bottom unless the reader has scrolled up.
+// as bubbles on the right, the agent's answers, thinking, tool calls, todo list and plan as cards.js
+// draws them), and below them what the agent is doing now. It follows new output to the bottom
+// unless the reader has scrolled up.
 import { div, image, svg } from 'gpui-kit'
-import { h_flex, v_flex, TextView, ScrollHandle } from 'gpui-base'
+import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
 import { terminals, home } from 'herdr'
 import { tr, MONO, mono, spinner } from './ui.js'
+import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
 
 /** The column the conversation reads in, as wide as the prototype's. */
@@ -13,8 +15,13 @@ const COLUMN = 780
 export class Messages {
   constructor() {
     this.scroll = ScrollHandle.new()
+    this.cards = new Cards()
     /** What the list showed last time, to tell when new output arrived. */
     this.shown = ''
+  }
+
+  release() {
+    this.cards.release()
   }
 
   /** Whether the list was scrolled to its end at the last layout (true before the first). */
@@ -26,14 +33,17 @@ export class Messages {
   }
 
   /**
-   * conn: the pane's Connection (its chat and state). ctx: { cwd, now }.
+   * conn: the pane's Connection (its chat and state). ctx: { cwd, on, now }.
    */
-  render(t, conn, { cwd, now }, cx) {
+  render(t, conn, { cwd, on, now }, cx) {
     const chat = conn.chat
-    const rows = chat.items.map((x) => div().w_full().mb(10).child(this.item(t, x, cx)))
+    this.cards.begin()
+    // Tool calls sit close together, as in the prototype; everything else has room around it.
+    const rows = chat.items.map((x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, { cwd, on }, cx)))
+    this.cards.end()
     const below = this.below(t, conn, now)
-    const last = chat.items.at(-1)
-    const shown = `${chat.items.length}:${last?.md?.length ?? 0}:${chat.status.state}:${conn.state}`
+    // Any event, or a code block's editor taking the place of its plain text, is new output.
+    const shown = `${chat.seq}:${chat.items.length}:${conn.state}:${this.cards.made}`
     if (shown !== this.shown) {
       if (this.atEnd()) this.scroll.scroll_to_item(1)
       this.shown = shown
@@ -49,18 +59,18 @@ export class Messages {
       .child(div().h(1).w_full().flex_none())
   }
 
-  item(t, x, cx) {
+  item(t, x, ctx, cx) {
     if (x.t === 'user') {
       return h_flex().w_full().justify_end().mt(18)
         .child(div().max_w('78%').px(12).py(8).bg(t.raised).border_1().border_color(t.line2)
           .rounded_tl(12).rounded_tr(12).rounded_bl(12).rounded_br(4)
           .text_size(13.5).text_color(t.foreground).child(x.text))
     }
-    if (x.t === 'text') {
-      return div().w_full().text_size(13.5).text_color(t.foreground)
-        .child(TextView.markdown(`chat-md-${x.id}`, x.streaming ? `${x.md}▍` : x.md).selectable(true)
-          .on_link_click((url, cx) => { if (/^[a-z][a-z0-9+.-]*:/i.test(url)) cx.open_url(url) }))
-    }
+    if (x.t === 'text') return div().w_full().text_size(13.5).text_color(t.foreground).child(this.cards.markdown(t, `chat-md-${x.id}`, x.md, x.streaming, cx))
+    if (x.t === 'thinking') return this.cards.thinking(t, x)
+    if (x.t === 'tool') return this.cards.tool(t, x, ctx)
+    if (x.t === 'todo') return this.cards.todo(t, x)
+    if (x.t === 'plan') return this.cards.plan(t, x, cx)
     if (x.t === 'status') return mono(t, x.text, 12, t.warn).px(4)
     return div()
   }

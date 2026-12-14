@@ -76,7 +76,7 @@ export class ChatPane {
     const chat = this.conn.chat
     const ready = this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
     return v_flex().id('chat-root').size_full().bg(t.background)
-      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, now: Date.now() }, cx))
+      .child(this.messages.render(t, this.conn, { cwd: this.p.cwd, on: this.p.on ?? null, now: Date.now() }, cx))
       .child(this.composer.render(t, { ready }, cx))
   }
 
@@ -90,6 +90,7 @@ export class ChatPane {
     if (!gone) return
     run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
+    this.messages.release()
     const map = { ...(shared(PANES) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES, map)
