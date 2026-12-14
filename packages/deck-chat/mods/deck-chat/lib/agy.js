@@ -12,11 +12,13 @@
 //   - the model picker's models are configOptions' `model`, efforts its `thought_level`;
 //   - the person's permission modes are the session's own (`modes`);
 //   - a question comes as an elicitation (the client declares `elicitation.form`), an approval as
-//     session/request_permission, the todo list as the tool update_steps.
+//     session/request_permission, the todo list as the tool update_steps;
+//   - a subagent's call (invoke_subagent) only says it started it: the subagent's report is read
+//     from the transcript when the turn ends (lib/agytools.js agyReports).
 import { openSync, readSync, fstatSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { agyLive, agyTodos } from './agytools.js'
+import { agyLive, agyTodos, SUBAGENT, agySubtaskLive, agyReports } from './agytools.js'
 import { sessionTeller, waitList, lastWords, userEcho } from './adapterkit.js'
 
 export const AGY_APP = 'antigravity'
@@ -38,6 +40,9 @@ export function lastModel(transcript) {
   }
   return null
 }
+
+/** A conversation's transcript, under home `home`. */
+const transcriptOf = (home, id) => join(home, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
 
 /** The last `bytes` of a file, from its first whole line; '' when it can't be read. */
 function readTail(path, bytes = TAIL_BYTES) {
@@ -138,6 +143,8 @@ export function createAgy(opts, io) {
   /** Tool calls as reported so far, by tool call id, and the card last shown for each. */
   const calls = new Map()
   const shown = new Map()
+  /** Subagents started and not yet reported, by the id of the call that started them: their task. */
+  const subagents = new Map()
   /** The text or thinking block streaming now: { kind, key, id }. */
   let block = null
   let blocks = 0
@@ -252,7 +259,7 @@ export function createAgy(opts, io) {
         opened(await request('session/new', params))
       }
       const want = opts.resume
-        ? lastModel(readTail(join(opts.home ?? homedir(), '.gemini', 'antigravity-cli', 'brain', opts.resume, '.system_generated', 'logs', 'transcript.jsonl')))
+        ? lastModel(readTail(transcriptOf(opts.home ?? homedir(), opts.resume)))
         : opts.model
       const pick = want ? pickOf(want) : null
       if (pick) await switchTo(pick)
@@ -298,6 +305,7 @@ export function createAgy(opts, io) {
     close()
     const call = { ...calls.get(id), ...defined(u) }
     calls.set(id, call)
+    if (call.name === SUBAGENT) return subagent(id, call)
     if (call.name === 'update_steps') {
       if (call.status !== 'failed') todos(agyTodos(call.args ?? call.rawInput))
       return
@@ -308,6 +316,27 @@ export function createAgy(opts, io) {
     if (shown.get(id) === said) return
     shown.set(id, said)
     io.emit({ type: 'tool', id, ...card })
+  }
+
+  /** A subagent's call began or moved on: its Subtask card, running until its report comes (reported). */
+  function subagent(id, call) {
+    const card = agySubtaskLive(call)
+    const said = JSON.stringify(card)
+    if (shown.get(id) === said) return
+    shown.set(id, said)
+    if (card.status === 'running') subagents.set(id, card.title)
+    else subagents.delete(id)
+    io.emit({ type: 'subtask', id, ...card })
+  }
+
+  /** At a turn's end: the reports the transcript holds now, for the subagents still running. */
+  function reported() {
+    if (!subagents.size || !sid) return
+    const live = [...subagents].map(([id, title]) => ({ id, title }))
+    for (const { id, result } of agyReports(live, readTail(transcriptOf(opts.home ?? homedir(), sid)))) {
+      subagents.delete(id)
+      io.emit({ type: 'subtask', id, status: 'ok', result })
+    }
   }
 
   function tellCommands(list) {
@@ -427,6 +456,7 @@ export function createAgy(opts, io) {
     stopping = false
     calls.clear()
     shown.clear()
+    reported()
     io.emit({
       type: 'turn_end',
       ok,

@@ -76,13 +76,14 @@
 //                                                on its plan (Markdown, '' when it wrote none)
 //   answered    { id, choice? | answers? | cancelled? }   card `id` was answered (as in `answer`), or
 //                                                the agent withdrew it (cancelled: true)
-//   subtask     { id, status?, title?, background?, agent?, result?, steps? }   a Subtask: the agent
-//                                                handed work to a subagent (Claude's Task tool). id: that
-//                                                call's; status 'running' | 'ok' | 'err'; title: what it
-//                                                was asked to do; background: it runs on past its turn;
+//   subtask     { id, status?, title?, background?, agent?, result?, steps?, opaque? }   a Subtask: the
+//                                                agent handed work to a subagent (Claude's Task tool). id:
+//                                                that call's; status 'running' | 'ok' | 'err'; title: what
+//                                                it was asked to do; background: it runs on past its turn;
 //                                                agent: its agent id; result: its report, once done;
-//                                                steps: the tools it used. Fields merge into the card's
-//                                                earlier ones.
+//                                                steps: the tools it used; opaque: the agent tells nothing
+//                                                of its conversation (Antigravity). Fields merge into the
+//                                                card's earlier ones.
 //   A Subtask's own conversation comes as the events above (user, text_*, thinking_*, tool, todo,
 //   subtask) with `parent`: the id of the Subtask they belong to. They fold into its card, never into
 //   the main conversation, and come whole rather than streamed.
@@ -125,7 +126,7 @@
  *   | { type: 'question', id: string, questions: { text: string, header?: string, options: { label: string, about?: string }[], multi?: boolean }[], toolUseId?: string }
  *   | { type: 'question', id: string, kind: 'plan', plan: string, toolUseId?: string }
  *   | { type: 'answered', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[], cancelled?: boolean }
- *   | { type: 'subtask', id: string, status?: 'running' | 'ok' | 'err', title?: string, background?: boolean, agent?: string, result?: string, steps?: number }
+ *   | { type: 'subtask', id: string, status?: 'running' | 'ok' | 'err', title?: string, background?: boolean, agent?: string, result?: string, steps?: number, opaque?: boolean }
  * ) & { parent?: string }} ChatEvent
  */
 

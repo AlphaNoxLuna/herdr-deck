@@ -4,6 +4,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgy, agyModels, lastModel, formQuestions, formContent } from '../mods/deck-chat/lib/agy.js'
+import { emptyChat, reduce } from '../mods/deck-chat/lib/items.js'
 import { agyLive, agyCard, agyTodos } from '../mods/deck-chat/lib/agytools.js'
 
 // Real `agy acp` 1.5.30 sessions (mac-mini, notes/samples/agy-*.ndjson, paths shortened to /work),
@@ -433,4 +434,50 @@ test('a denied edit fails its card with agy’s reason', () => {
   assert.equal(card.status, 'err')
   assert.match(card.body.error, /^permission check failed for write_file/)
   assert.equal(card.body.path, '/work/a.txt')
+})
+
+// agy (local, 1.5.30) starting a subagent with invoke_subagent and waiting for it. ACP says only that
+// the call started it: nothing of the subagent's conversation, nor its report, which the conversation's
+// transcript holds (fixtures/agy-subagent-transcript.jsonl, the same conversation).
+const SUB = readFileSync(new URL('./fixtures/agy-subagent.ndjson', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+const SUB_LOG = readFileSync(new URL('./fixtures/agy-subagent-transcript.jsonl', import.meta.url), 'utf8')
+const CALL = 'call_12447378410261920391'
+
+/** Plays the recorded subagent turn in a chat whose home holds `transcript` (null: none yet). */
+async function subagentTurn(transcript) {
+  const home = mkdtempSync(join(tmpdir(), 'deck-agy-'))
+  if (transcript !== null) {
+    const logs = join(home, '.gemini', 'antigravity-cli', 'brain', NEW.sessionId, '.system_generated', 'logs')
+    mkdirSync(logs, { recursive: true })
+    writeFileSync(join(logs, 'transcript.jsonl'), transcript)
+  }
+  const r = await opened({ home })
+  r.adapter.command({ type: 'send', text: 'Use your invoke_subagent tool.' })
+  await flush()
+  for (const row of SUB) if (row.dir === 'in' && row.msg.method) r.mine(row.msg)
+  await r.answer('session/prompt', SUB.find((row) => row.msg.result?.stopReason).msg.result)
+  return r
+}
+const fold = (events) => events.reduce((c, e, i) => reduce(c, { seq: i + 1, at: i, ...e }), emptyChat())
+
+test('a subagent agy starts is a Subtask card of its task with nothing to open; at the turn’s end its report fills it in', async () => {
+  const r = await subagentTurn(SUB_LOG)
+  const cards = r.events.filter((e) => e.type === 'subtask')
+  assert.deepEqual(cards, [
+    { type: 'subtask', id: CALL, status: 'running', title: 'Read the file /work/a.txt and report its contents in one line.', background: true, opaque: true },
+    { type: 'subtask', id: CALL, status: 'ok', result: '`/work/a.txt` contains: `hello`' },
+  ])
+  // Not a tool card too; the report comes before the turn ends.
+  assert.ok(!r.events.some((e) => e.type === 'tool'))
+  assert.ok(r.events.indexOf(cards[1]) < r.events.findIndex((e) => e.type === 'turn_end'))
+  const card = fold(r.events).items.find((x) => x.t === 'subtask')
+  assert.deepEqual([card.status, card.result, card.items, card.agent], ['ok', '`/work/a.txt` contains: `hello`', [], undefined])
+})
+
+test('a subagent whose report isn’t in the transcript yet runs on past the turn', async () => {
+  const r = await subagentTurn(SUB_LOG.trim().split('\n').slice(0, 4).join('\n') + '\n')
+  assert.equal(r.events.filter((e) => e.type === 'subtask').length, 1)
+  assert.equal(fold(r.events).items.find((x) => x.t === 'subtask').status, 'running')
+  const none = await subagentTurn(null)
+  assert.equal(fold(none.events).items.find((x) => x.t === 'subtask').status, 'running')
 })

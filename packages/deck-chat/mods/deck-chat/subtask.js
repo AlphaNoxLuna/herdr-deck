@@ -6,7 +6,8 @@
 //
 // A Subtask from the session's history may come without its conversation (lib/items.js `subtask`
 // with `agent`, and `log` or `session` saying where its session's files are); opening it reads its
-// subagent's log on the agent's machine (lib/subtasks.js).
+// subagent's log on the agent's machine (lib/subtasks.js). An agent that tells nothing of its
+// subagent's conversation (Antigravity: `opaque`) gives a card with no way in and no steps.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
 import { exec, checking, home } from 'herdr'
@@ -174,9 +175,9 @@ export class Subtasks {
           .child(div().flex_1())
           .when(this.openable(x), (el) => el.child(open)))
         .child(div().w_full().mb(4).text_size(13.5).font_medium().text_color(t.foreground).child(x.title || ' '))
-        .when(x.status === 'running', (el) => el.child(div().w_full().truncate().font_family(MONO).text_size(11.5).text_color(t.dim).child(this.step(x, ctx) || ' ')))
+        .when(x.status === 'running' && !x.opaque, (el) => el.child(div().w_full().truncate().font_family(MONO).text_size(11.5).text_color(t.dim).child(this.step(x, ctx) || ' ')))
         .when(x.status !== 'running' && Boolean(x.result), (el) => el.child(report()))
-        .child(mono(t, steps === 1 ? tr('1 step') : tr('{n} steps', { n: steps }), 10.5, t.dim).mt(8)))
+        .when(!x.opaque, (el) => el.child(mono(t, steps === 1 ? tr('1 step') : tr('{n} steps', { n: steps }), 10.5, t.dim).mt(8))))
   }
 
   // ---- the conversation, in place of the main one
