@@ -132,6 +132,32 @@ test('history shows a turn as the live chat showed it', () => {
   assert.ok(history.every((x) => (x.t === 'tool' ? /^toolu_/.test(x.id) : x.id.startsWith('h:')) && typeof x.line === 'number'))
 })
 
+// A real session of `claude -p` 2.1.346 (haiku) with two Subtasks, one in the foreground and one in
+// the background, which reports in a turn of its own: its log and the stream the chat got live.
+const SUB_LOG = readFileSync(new URL('./fixtures/claude-history-subtasks.jsonl', import.meta.url), 'utf8')
+const SUB_LIVE = readFileSync(new URL('./fixtures/claude-history-subtasks-live.ndjson', import.meta.url), 'utf8').trim().split('\n')
+
+test('history shows Subtasks as the live chat showed them, their conversation left for opening', () => {
+  let chat = emptyChat()
+  let seq = 0
+  const adapter = createClaude({ cwd: '/work', sessionId: 'S' }, {
+    emit: (e) => { chat = reduce(chat, { ...e, seq: ++seq, at: seq * 1000 }) },
+    write() {}, log() {}, status() {},
+  })
+  adapter.command({ type: 'send', text: JSON.parse(SUB_LOG.split('\n')[0]).message.content })
+  for (const l of SUB_LIVE) adapter.line(l)
+  const history = historyItems('claude', historyEntries('claude', SUB_LOG, 0), { log: '/c/S.jsonl' })
+  const card = ({ items: _i, log: _l, ...x }) => x
+  assert.deepEqual(looks(history).map(card), looks(chat.items).map(card))
+  const subs = history.filter((x) => x.t === 'subtask')
+  assert.deepEqual(subs.map((x) => [x.title, x.status, Boolean(x.background), x.agent, x.log, x.items.length]), [
+    ['List files', 'ok', false, 'a37687e843ede58cb', '/c/S.jsonl', 0],
+    ['List again', 'ok', true, 'a3c425c34c2adf846', '/c/S.jsonl', 0],
+  ])
+  // Its thinking took as long as the log says.
+  assert.ok(history.filter((x) => x.t === 'thinking').every((x) => x.secs >= 1))
+})
+
 test('boundaries and handoffs are dividers; the todo list is one card, where it last changed; a call left without a result failed', () => {
   const log = lines(
     cu(0, 'Fix it'),
@@ -178,14 +204,15 @@ test('a Subtask is its card, its conversation left in its own log to read when o
       { toolUseResult: { status: 'completed', agentId: 'ag1', content: [{ type: 'text', text: 'Two layouts.' }], totalToolUseCount: 3 } }),
     ca(2, [{ type: 'tool_use', id: 'a2', name: 'Agent', input: { description: 'Later', prompt: 'x', run_in_background: true } }]),
     cu(3, [{ type: 'tool_result', tool_use_id: 'a2', content: 'Async agent launched successfully.\nagentId: ag2' }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'ag2' } }),
-    cu(4, '<task-notification>\n<task-id>ag2</task-id>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n<summary>Found two files.</summary>\n</task-notification>'),
+    // As Claude Code 2.1.346 writes it: the report is the result; the summary only says it finished.
+    cu(4, '<task-notification>\n<task-id>ag2</task-id>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n<summary>Agent "Later" finished</summary>\n<result>Found two files.</result>\n<usage><subagent_tokens>9</subagent_tokens><tool_uses>2</tool_uses></usage>\n</task-notification>'),
     ca(5, [{ type: 'tool_use', id: 'a3', name: 'Task', input: { description: 'Never back', prompt: 'y', run_in_background: true } }]),
     cu(6, [{ type: 'tool_result', tool_use_id: 'a3', content: 'Async agent launched successfully.' }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'ag3' } }),
   )
   const items = historyItems('claude', historyEntries('claude', log, 0), { log: '/c/projects/-r/S.jsonl' })
   assert.deepEqual(items.map(({ line: _l, ...x }) => x), [
     { t: 'subtask', id: 'a1', status: 'ok', title: 'Survey layouts', items: [], log: '/c/projects/-r/S.jsonl', result: 'Two layouts.', steps: 3, agent: 'ag1' },
-    { t: 'subtask', id: 'a2', status: 'ok', title: 'Later', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag2', result: 'Found two files.' },
+    { t: 'subtask', id: 'a2', status: 'ok', title: 'Later', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag2', result: 'Found two files.', steps: 2 },
     // Its notice never came: the agent ended before it did.
     { t: 'subtask', id: 'a3', status: 'err', title: 'Never back', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag3' },
   ])

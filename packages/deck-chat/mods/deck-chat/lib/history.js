@@ -96,7 +96,7 @@ const lineOf = (id) => Number(/^l(\d+)/.exec(id)?.[1] ?? 0)
 
 /**
  * The entries of lines read from `start` on (lib/sessionlog.js), with ids that hold across pages.
- * Claude's also have `notice { call, status, text }`: the harness saying a Subtask that ran in the
+ * Claude's also have `notice { call, status, text, steps? }`: the harness saying a Subtask that ran in the
  * background ended (a `<task-notification>` the reader of the log never sees as a message).
  */
 export function historyEntries(kind, text, start) {
@@ -122,7 +122,14 @@ function claudeNotices(text, start) {
     for (const m of said.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
       const tag = (k) => m[1].match(new RegExp(`<${k}>([\\s\\S]*?)</${k}>`))?.[1]?.trim()
       const call = tag('tool-use-id')
-      if (call) out.push({ id: `l${i + start}.n`, kind: 'notice', ...(d.timestamp ? { at: d.timestamp } : {}), call, status: tag('status') ?? '', text: tag('summary') ?? '' })
+      // The report is its result; the summary only says that it finished.
+      const steps = Number(tag('tool_uses') ?? NaN)
+      if (call) {
+        out.push({
+          id: `l${i + start}.n`, kind: 'notice', ...(d.timestamp ? { at: d.timestamp } : {}), call,
+          status: tag('status') ?? '', text: tag('result') ?? tag('summary') ?? '', ...(Number.isFinite(steps) ? { steps } : {}),
+        })
+      }
     }
   })
   return out
@@ -163,8 +170,9 @@ function claudeItems(entries, { log } = {}) {
       items.push({ t: 'thinking', id, text: e.text, secs: took, live: false, line })
     } else if (e.kind === 'notice') {
       // A Subtask that ran in the background ended.
-      const i = items.findIndex((x) => x.t === 'subtask' && x.id === e.call && x.status === 'running')
-      if (i >= 0) items[i] = { ...items[i], status: e.status === 'completed' ? 'ok' : 'err', result: e.text }
+      // One the person sent on again may report more than once: the last report stands.
+      const i = items.findIndex((x) => x.t === 'subtask' && x.id === e.call && x.background)
+      if (i >= 0) items[i] = { ...items[i], status: e.status === 'completed' ? 'ok' : 'err', result: e.text, ...(e.steps !== undefined ? { steps: e.steps } : {}) }
     }
     else if (e.kind === 'boundary') items.push({ t: 'divider', id, kind: e.boundary, line })
     else if (e.kind === 'error' && !e.aborted && e.text) items.push({ t: 'status', id, text: e.text, line })
