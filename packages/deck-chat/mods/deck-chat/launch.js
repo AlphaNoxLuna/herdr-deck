@@ -103,19 +103,20 @@ export async function newChat(cx, { kind, model } = {}) {
     // without a frame of the two side by side.
     if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
     run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props: { id, kind, hand, terminal, cwd, on: machine } })
-    if ((await placed(cx, before)) !== 'dropped' || tries === 3) break
+    if ((await stays(cx, before)) || tries === 3) break
   }
   setShared(PENDING, null)
 }
 
-/** Watches the chat pane split after `before` (pane ids) for a moment: 'kept', 'dropped' (it showed,
- * then went) or 'unseen'. */
-async function placed(cx, before) {
+/** Whether the chat pane split after `before` (pane ids) shows up and is still there after a moment.
+ * A dropped split may go before it ever shows. */
+async function stays(cx, before) {
   let seen = false
   for (let i = 0; i < 25; i++) {
     await cx.sleep(100)
-    if (newChatPane(panes(), before)) seen = true
-    else if (seen) return 'dropped'
+    const here = Boolean(newChatPane(panes(), before))
+    if (seen && !here) return false
+    seen ||= here
   }
-  return seen ? 'kept' : 'unseen'
+  return seen
 }
