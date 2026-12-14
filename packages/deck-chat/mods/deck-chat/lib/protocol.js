@@ -13,6 +13,8 @@
 //   hello  { after, bridge }  after: the highest seq the pane has (0: none); bridge: the bridge id
 //                             those events came from (null: none). Another id replays from the start.
 //   send   { text }           a message from the person to the agent.
+//   interrupt {}              stop the turn in progress. Esc pressed in the host terminal (what
+//                             `hc interrupt` does) does the same.
 //   end    {}                 end the agent: the bridge stops the CLI and exits.
 //
 // Bridge → pane control lines (not numbered, not buffered):
@@ -37,6 +39,7 @@
 /**
  * @typedef {{ type: 'hello', after: number, bridge: string | null }
  *   | { type: 'send', text: string }
+ *   | { type: 'interrupt' }
  *   | { type: 'end' }} Command
  *
  * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number }

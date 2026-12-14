@@ -149,6 +149,8 @@ export function createClaude(opts, io) {
         io.emit({ type: 'turn_start' })
         io.emit({ type: 'user', id, text: cmd.text })
         io.status('working')
+      } else if (cmd.type === 'interrupt') {
+        control({ subtype: 'interrupt' }).catch((e) => io.log(`interrupt failed: ${e.message}`))
       }
     },
 

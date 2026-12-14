@@ -116,6 +116,14 @@ test('control requests to the CLI resolve with its answer, or reject with its er
   await assert.rejects(bad, /bypass_not_launched/)
 })
 
+test('an interrupt asks the CLI to stop the turn', () => {
+  const r = harness()
+  r.adapter.command({ type: 'interrupt' })
+  assert.equal(r.writes.length, 1)
+  assert.equal(r.writes[0].type, 'control_request')
+  assert.deepEqual(r.writes[0].request, { subtype: 'interrupt' })
+})
+
 test('echoes of local commands and messages the CLI made up itself are not the person speaking', () => {
   const r = harness()
   r.adapter.line(JSON.stringify({ type: 'user', message: { role: 'user', content: '<local-command-stdout>Set model to `sonnet`</local-command-stdout>' }, isReplay: true, local_command_run: { command: 'model', args: 'sonnet' } }))
