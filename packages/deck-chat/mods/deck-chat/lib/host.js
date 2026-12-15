@@ -32,9 +32,25 @@ export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
 
 /** resume: the id of a session the chat takes over, which the CLI then goes on writing. first: a
  * file on the bridge's machine holding the message the chat sends first (lib/handoff.js `firstText`:
- * a Handoff Packet). */
-export function bridgeArgs({ kind, hand, model, resume, first }) {
-  return ['--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...(first ? ['--first', first] : [])]
+ * a Handoff Packet). cli: the person's own commands by family (ownCommands), which the bridge starts
+ * its CLI and asks the others for their models with, in `shell`, their login shell. */
+export function bridgeArgs({ kind, hand, model, resume, first, cli, shell }) {
+  return [
+    '--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...(first ? ['--first', first] : []),
+    ...(cli && Object.keys(cli).length ? ['--cli', JSON.stringify(cli), ...(shell ? ['--shell', shell] : [])] : []),
+  ]
+}
+
+/**
+ * How the bridge starts a CLI: `spawn` ({ command, args }, the adapter's or a probe's) as it is; or,
+ * with the person's own command `run` (ownCommands), that command with the adapter's arguments after it, in
+ * their interactive login shell `shell`, as CLI Mode runs it, so a wrapper their rc file defines (a
+ * function like `cme`) is found.
+ */
+export function cliSpawn(spawn, run, shell) {
+  if (!run?.length) return { command: spawn.command, args: spawn.args }
+  const sh = SH_LIKE.has(String(shell ?? '').split('/').pop()) ? shell : '/bin/sh'
+  return { command: sh, args: ['-lic', '"$0" "$@"', ...run, ...spawn.args] }
 }
 
 /** Where a chat's bridge writes its port and token (lib/protocol.js), private to this person. */
@@ -79,6 +95,17 @@ export function cliHostArgv(shell, argv) {
  * (shared `deck.agentEntries`) gives it there, else the one Herdr's program table runs (`known`:
  * that machine's knownAgents, as Deck keeps them in shared `new-menu.agents`), else the CLI's own name.
  */
+/**
+ * The person's own commands on `machine` (null: this computer) for the agent families, where Deck's
+ * settings give one (`deck.agentEntries`, as `cme` or `tclaude --dangerously-skip-permissions`):
+ * { [kind]: argv }, which a chat starts that family's CLI with too, and asks it for its models with.
+ * A family that keeps its CLI's own command isn't there: the bridge runs the CLI itself.
+ */
+export function ownCommands(machine, entries, known = []) {
+  const all = resolveMachineEntries(machine, Array.isArray(known) ? known : [], entries ?? {})
+  return Object.fromEntries(all.filter((e) => e.source === 'builtin' && e.commandOverridden).map((e) => [e.key, e.run]))
+}
+
 export function cliArgv(kind, machine, entries, known = []) {
   return resolveMachineEntries(machine, Array.isArray(known) ? known : [], entries ?? {}).find((e) => e.key === kind)?.run ?? [kind]
 }

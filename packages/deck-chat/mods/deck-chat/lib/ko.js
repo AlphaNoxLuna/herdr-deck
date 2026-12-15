@@ -94,7 +94,6 @@ export const KO = {
   'effort {level}': '추론 {level}',
   '{name} · effort': '{name} · 추론 강도',
   'Takes effect from your next message.': '다음 메시지부터 적용됩니다.',
-  Next: '다음',
   current: '현재',
   'More models': '더 많은 모델',
   'No models listed yet.': '아직 표시된 모델이 없습니다.',

@@ -4,7 +4,7 @@
 // where no Node 22 can run it, the agent starts in its terminal UI (CLI Mode) instead.
 import { appHome, exec, hc, focused, spaces, panes, run, shared, setShared, notify, readTextFile } from 'herdr'
 import { tr } from './ui.js'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv, resumeArgv, newChatPane } from './lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, cliArgv, ownCommands, resumeArgv, newChatPane } from './lib/host.js'
 import { CACHE, probeScript, parseProbe, nodeReady, packScript, parsePack, uploadSteps, bridgeAt, handAt } from './lib/remote.js'
 import { STAY_KEY, PANES_KEY, stayKey } from './lib/modes.js'
 import { firstCommand, HANDOFFS, linkHandoff } from './lib/handoff.js'
@@ -81,7 +81,9 @@ export async function startHost(cx, { space, tab, kind, model, resume, until, cw
   if (!where.bridge) return { cli: where.found, cwd }
 
   const hand = machine ? handAt(where.found.home, id) : handPath(appHome(), id)
-  const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume, first }))
+  // The CLIs start with the person's own commands, as Deck's menu starts them in CLI Mode.
+  const cli = ownCommands(machine, shared('deck.agentEntries'), shared('new-menu.agents')?.[machine ?? ''])
+  const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume, first, cli, shell: where.found.shell }))
   const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv, machine }))
   let terminal = null
   try {

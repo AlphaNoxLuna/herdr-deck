@@ -96,6 +96,27 @@ test('a family whose CLI isn’t on the machine has no models (null); one that n
   await assert.rejects(probe('claude', { run: slow.run, cwd: slow.dir, timeout: 300 }), /didn’t list its models/)
 })
 
+// Deck's settings give a family a command of the person's own (company's `tclaude`): it is asked
+// through that, in their login shell, and stopped with the shell once it answered.
+test('a family with a command of the person’s own is asked through it; one the shell doesn’t find isn’t there', async () => {
+  const b = bin(['claude'])
+  writeFileSync(join(b.dir, 'tclaude'), '#!/bin/sh\nexec "$(dirname "$0")/claude" --mine "$@"\n')
+  chmodSync(join(b.dir, 'tclaude'), 0o755)
+  let child = null
+  const run = (command, args, opts) => {
+    child = spawn(command, args, { ...opts, env: { ...process.env, HOME: b.dir, PATH: `${b.dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_ARGS: join(b.dir, 'claude.args') } })
+    return child
+  }
+  const models = await probe('claude', { run, cwd: b.dir, own: ['tclaude'], shell: '/bin/sh' })
+  assert.deepEqual(models.map((m) => m.id), ['claude-opus-5-5', 'claude-haiku-5-5'])
+  assert.deepEqual(JSON.parse(readFileSync(join(b.dir, 'claude.args'), 'utf8')), ['--mine', ...CLAUDE_PROBE_ARGS])
+  assert.equal(child.spawnargs[0], '/bin/sh')
+  // The fake never ends by itself: stopping the shell's group ended it too.
+  for (let i = 0; i < 200 && child.exitCode === null && child.signalCode === null; i++) await new Promise((r) => setTimeout(r, 10))
+  assert.ok(child.exitCode !== null || child.signalCode !== null)
+  assert.equal(await probe('claude', { run, cwd: b.dir, own: ['nowhere-claude'], shell: '/bin/sh' }), null)
+})
+
 test('a bridge lists the other families once, keeps them for the bridges after it, and leaves its own to its session', async () => {
   const b = bin(['claude', 'codex', 'agy'])
   const home = b.dir

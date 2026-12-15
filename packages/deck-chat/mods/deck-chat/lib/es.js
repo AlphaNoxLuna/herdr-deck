@@ -94,7 +94,6 @@ export const ES = {
   'effort {level}': 'esfuerzo {level}',
   '{name} · effort': '{name} · esfuerzo',
   'Takes effect from your next message.': 'Se aplica desde tu próximo mensaje.',
-  Next: 'Próximo',
   current: 'actual',
   'More models': 'Más modelos',
   'No models listed yet.': 'Aún no hay modelos en la lista.',

@@ -94,7 +94,6 @@ export const ZH = {
   'effort {level}': '推理强度 {level}',
   '{name} · effort': '{name} · 推理强度',
   'Takes effect from your next message.': '从下一条消息起生效。',
-  Next: '下一条',
   current: '当前',
   'More models': '更多模型',
   'No models listed yet.': '还没有列出模型。',

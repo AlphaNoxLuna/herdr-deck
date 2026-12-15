@@ -20,8 +20,10 @@ const until = async (fn, what) => {
   assert.fail(`timed out waiting for ${what}`)
 }
 
-/** Starts the real bridge with a fake `claude` first on PATH (none: `claude` isn't there), in a fresh folder. */
-function start(t, { claude = true, first = null } = {}) {
+/** Starts the real bridge with a fake `claude` first on PATH (none: `claude` isn't there), in a fresh
+ * folder. cli: the person's own command, which the bridge runs in /bin/sh; `wrap` is one there that
+ * starts the fake `claude` with an argument of its own. */
+function start(t, { claude = true, first = null, cli = null } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
   const extra = []
   if (first !== null) {
@@ -31,6 +33,11 @@ function start(t, { claude = true, first = null } = {}) {
   if (claude) {
     copyFileSync(FAKE, join(dir, 'claude'))
     chmodSync(join(dir, 'claude'), 0o755)
+  }
+  if (cli) {
+    writeFileSync(join(dir, 'wrap'), '#!/bin/sh\nexec "$(dirname "$0")/claude" --wrapped "$@"\n')
+    chmodSync(join(dir, 'wrap'), 0o755)
+    extra.push('--cli', JSON.stringify({ claude: cli }), '--shell', '/bin/sh')
   }
   const hand = join(dir, 'hand', 'c1.json')
   const env = { ...process.env, HOME: dir, PATH: `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_CLAUDE_ARGS: join(dir, 'args.json') }
@@ -144,6 +151,37 @@ test('a CLI that isn’t on PATH ends the agent with the missing command named',
   await until(() => p.lines.some((e) => e.type === 'exit'), 'the exit event')
   const exit = p.lines.find((e) => e.type === 'exit')
   assert.equal(exit.missing, 'claude')
+  assert.equal(exit.code, 127)
+  await until(() => b.exited, 'the bridge to end')
+})
+
+// Deck's settings give the agent a command of the person's own (`cme`, `tclaude …`): the chat's CLI
+// starts with it, in their login shell, as CLI Mode starts it.
+test('with the person’s own command, the CLI starts through it, the chat’s arguments after theirs', async (t) => {
+  const b = start(t, { cli: ['wrap', '--mine'] })
+  await until(() => existsSync(join(b.dir, 'args.json')), 'claude to start')
+  const args = JSON.parse(readFileSync(join(b.dir, 'args.json'), 'utf8'))
+  assert.deepEqual(args.slice(0, 3), ['--wrapped', '--mine', '-p'])
+  assert.match(b.stdout, /spawn wrap --mine -p .* · in \/bin\/sh/)
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  p.send({ type: 'send', text: 'Say hi' })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
+})
+
+test('a command of the person’s own that the shell doesn’t find ends the agent with it named', async (t) => {
+  const b = start(t, { cli: ['nowhere-cme'] })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'exit'), 'the exit event')
+  const exit = p.lines.find((e) => e.type === 'exit')
+  assert.equal(exit.missing, 'nowhere-cme')
   assert.equal(exit.code, 127)
   await until(() => b.exited, 'the bridge to end')
 })

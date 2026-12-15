@@ -1,8 +1,9 @@
 // The Antigravity adapter: drives `agy acp`, the Agent Client Protocol (JSON-RPC 2.0, one message a
 // line) on its stdin and stdout, and turns what it says into the chat events of lib/protocol.js. It
 // has the shape lib/claude.js describes, and like it writes nothing itself: the bridge gives it `io`
-// and feeds it agy's lines. The one thing it reads is the conversation's transcript, for the model the
-// conversation last ran on: agy opens a session on its default model.
+// and feeds it agy's lines. What it reads itself: the conversation's transcript, for the model the
+// conversation last ran on, and agy's settings.json, for the model a new session starts on and whether
+// agy asks at all: agy opens a session on its default model, whatever its settings name.
 //
 // What `agy acp` 1.5.30 does (notes/codex-agy-remote.md, section 2):
 //   - a session is a conversation, its id the one under ~/.gemini/antigravity-cli/brain/, and agy
@@ -15,7 +16,7 @@
 //     session/request_permission, the todo list as the tool update_steps;
 //   - a subagent's call (invoke_subagent) only says it started it: the subagent's report is read
 //     from the transcript when the turn ends (lib/agytools.js agyReports).
-import { openSync, readSync, fstatSync, closeSync } from 'node:fs'
+import { openSync, readSync, fstatSync, closeSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { agyLive, agyTodos, SUBAGENT, agySubtaskLive, agyReports } from './agytools.js'
@@ -39,6 +40,22 @@ export function lastModel(transcript) {
     } catch {}
   }
   return null
+}
+
+/**
+ * agy's own settings under home `home` (~/.gemini/antigravity-cli/settings.json), the ones its terminal
+ * UI starts with: { model?, toolPermission? }; {} when there are none. model: a model's id or the name
+ * agy shows for it, as "Gemini 4 Neon (XHigh)"; toolPermission 'always-proceed': agy never asks.
+ */
+export function agySettings(home) {
+  try {
+    const s = JSON.parse(readFileSync(join(home, '.gemini', 'antigravity-cli', 'settings.json'), 'utf8'))
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return {}
+    const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+    return { model: text(s.model), toolPermission: text(s.toolPermission) }
+  } catch {
+    return {}
+  }
 }
 
 /** A conversation's transcript, under home `home`. */
@@ -151,6 +168,8 @@ export function createAgy(opts, io) {
   let asked = 0
   let sent = 0
   let stderr = ''
+  /** agy's settings, as its terminal UI starts with them. */
+  const own = agySettings(opts.home ?? homedir())
   /** The open session's id, its configOptions and the models agy lists. */
   let sid = null
   let config = []
@@ -205,6 +224,8 @@ export function createAgy(opts, io) {
       ...modelNow(),
       permissionMode: r?.modes?.currentModeId ?? optionOf(config, 'mode')?.currentValue,
       modes: modes.map((m) => ({ id: m.id, name: m.name ?? m.id, about: m.description ?? '' })),
+      // agy's default mode asks "per your permission settings": with always-proceed it never does.
+      ...(own.toolPermission === 'always-proceed' ? { alwaysProceed: true } : {}),
     })
     io.log(`session ${sid}`)
   }
@@ -239,7 +260,13 @@ export function createAgy(opts, io) {
     return best
   }
 
-  /** Opens the chat's session: a new one, or the conversation it goes on with, on the model it last used. */
+  /** The id of a model agy lists, from its id or the name agy shows for it; else `want` as it is. */
+  const listed = (want) => available.find((m) => m.modelId === want || m.name === want)?.modelId ?? want
+
+  /**
+   * Opens the chat's session: the conversation it goes on with, on the model it last used; or a new
+   * one, on the model picked for it, else the one agy's settings name (with the effort in its name).
+   */
   async function open() {
     try {
       const init = await request('initialize', {
@@ -260,7 +287,7 @@ export function createAgy(opts, io) {
       }
       const want = opts.resume
         ? lastModel(readTail(transcriptOf(opts.home ?? homedir(), opts.resume)))
-        : opts.model
+        : opts.model ?? (own.model ? listed(own.model) : null)
       const pick = want ? pickOf(want) : null
       if (pick) await switchTo(pick)
       else if (want) io.log(`model ${want} isn't listed: staying on ${session.model}`)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, settling, resumeArgv, cliHostArgv } from '../mods/deck-chat/lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, ownCommands, cliSpawn, settling, resumeArgv, cliHostArgv } from '../mods/deck-chat/lib/host.js'
 
 // herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
 // person's own `claude` wrapper are missing; an interactive login shell has both.
@@ -44,6 +44,32 @@ test('a chat that takes a session over tells the bridge to resume it', () => {
 // machine, which the bridge sends as the chat's first message.
 test('a chat that starts with a message tells the bridge the file it is in', () => {
   assert.deepEqual(bridgeArgs({ kind: 'codex', hand: '/h.json', first: '/tmp/herdr-handoffs/x.first.json' }), ['--kind', 'codex', '--hand', '/h.json', '--first', '/tmp/herdr-handoffs/x.first.json'])
+})
+
+// A chat starts its agent's CLI the way Deck's menu starts it in CLI Mode: with the person's own
+// command on that machine, if Deck's settings give one; otherwise the bridge runs the CLI itself.
+test('a chat starts its CLIs with the person’s own commands, which the bridge is told with their shell', () => {
+  const entries = {
+    '': { builtins: { claude: { command: 'cme' } }, custom: [{ id: 'x', command: 'aider' }] },
+    company: { builtins: { claude: { command: 'tclaude --dangerously-skip-permissions' }, antigravity: { command: 'agy --sandbox' } } },
+  }
+  assert.deepEqual(ownCommands(null, entries), { claude: ['cme'] })
+  assert.deepEqual(ownCommands('company', entries), { claude: ['tclaude', '--dangerously-skip-permissions'], antigravity: ['agy', '--sandbox'] })
+  assert.deepEqual(ownCommands('mac-mini', entries), {})
+  // Herdr's own program table isn't the person's command: Codex's TUI flags don't go to its app-server.
+  assert.deepEqual(ownCommands('company', null, [{ key: 'codex', run: ['codex', '--no-daemon'], installed: true }]), {})
+  assert.deepEqual(ownCommands(null, { '': { builtins: { claude: { command: 'claude' } } } }), {})
+  assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', cli: { claude: ['tclaude', '--dangerously-skip-permissions'] }, shell: '/bin/bash' }),
+    ['--kind', 'claude', '--hand', '/h.json', '--cli', '{"claude":["tclaude","--dangerously-skip-permissions"]}', '--shell', '/bin/bash'])
+  assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', cli: {}, shell: '/bin/zsh' }), ['--kind', 'claude', '--hand', '/h.json'])
+})
+
+test('the bridge runs the person’s command in their interactive login shell, the CLI’s arguments after it', () => {
+  const spawn = { command: 'claude', args: ['-p', '--verbose'] }
+  assert.deepEqual(cliSpawn(spawn, ['cme'], '/bin/zsh'), { command: '/bin/zsh', args: ['-lic', '"$0" "$@"', 'cme', '-p', '--verbose'] })
+  assert.deepEqual(cliSpawn({ command: 'agy', args: ['acp'] }, ['agy', '--sandbox'], '/opt/homebrew/bin/fish'), { command: '/bin/sh', args: ['-lic', '"$0" "$@"', 'agy', '--sandbox', 'acp'] })
+  assert.deepEqual(cliSpawn(spawn, null, '/bin/zsh'), spawn)
+  assert.deepEqual(cliSpawn(spawn, [], '/bin/zsh'), spawn)
 })
 
 test('each chat’s handshake lives in the app’s data folder under its id', () => {

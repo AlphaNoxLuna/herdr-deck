@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createAgy, agyModels, lastModel, formQuestions, formContent } from '../mods/deck-chat/lib/agy.js'
+import { createAgy, agyModels, lastModel, agySettings, formQuestions, formContent } from '../mods/deck-chat/lib/agy.js'
 import { emptyChat, reduce } from '../mods/deck-chat/lib/items.js'
 import { agyLive, agyCard, agyTodos } from '../mods/deck-chat/lib/agytools.js'
 
@@ -39,10 +39,22 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
 }
 
+/** A home of its own, with agy's settings.json holding `settings` when given. */
+function homeWith(settings) {
+  const home = mkdtempSync(join(tmpdir(), 'deck-agy-'))
+  if (settings) {
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true })
+    writeFileSync(join(home, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify(settings))
+  }
+  return home
+}
+/** A home without agy's settings, so the person's own don't reach the tests. */
+const BARE = homeWith()
+
 /** An adapter whose output is recorded, with helpers that answer its requests as agy would. */
 function harness(opts = {}) {
   const r = { events: [], writes: [], logs: [], states: [] }
-  r.adapter = createAgy({ cwd: '/work', ...opts }, {
+  r.adapter = createAgy({ cwd: '/work', home: BARE, ...opts }, {
     emit: (e) => r.events.push(e),
     write: (o) => r.writes.push(o),
     log: (s) => r.logs.push(s),
@@ -283,6 +295,55 @@ test('a picked model and effort are switched to before the message, and the turn
   await r.answer('session/set_config_option', { configOptions: cfg('gemini-4-carbon', 'low') })
   assert.deepEqual(r.events.slice(-2), [{ type: 'session', model: 'gemini-4-carbon', effort: 'low' }, { type: 'meta', model: 'gemini-4-carbon', effort: 'low' }])
   assert.ok(r.req('session/prompt'))
+})
+
+test('agy’s settings: the model it names, by id or shown name, and whether it never asks', () => {
+  assert.deepEqual(agySettings(homeWith({ model: ' Gemini 4 Neon (XHigh) ', toolPermission: 'always-proceed', colorScheme: 'dark' })),
+    { model: 'Gemini 4 Neon (XHigh)', toolPermission: 'always-proceed' })
+  assert.deepEqual(agySettings(homeWith({ model: '' })), { model: undefined, toolPermission: undefined })
+  assert.deepEqual(agySettings(BARE), {})
+  const broken = homeWith()
+  mkdirSync(join(broken, '.gemini', 'antigravity-cli'), { recursive: true })
+  writeFileSync(join(broken, '.gemini', 'antigravity-cli', 'settings.json'), '{ not json')
+  assert.deepEqual(agySettings(broken), {})
+})
+
+test('a new session starts on the model and effort agy’s settings name, as its terminal UI would', async () => {
+  const cfg = (model, level) => NEW.configOptions.map((o) => (o.id === 'model' ? { ...o, currentValue: model } : o.id === 'thought_level' ? { ...o, currentValue: level } : o))
+  // By the name agy shows: the family, then its level.
+  const r = await opened({ home: homeWith({ model: 'Gemini 4 Hydrogen (XHigh)' }) })
+  assert.deepEqual(r.req('session/set_config_option').params, { sessionId: NEW.sessionId, configId: 'model', value: 'gemini-4-hydrogen' })
+  await r.answer('session/set_config_option', { configOptions: cfg('gemini-4-hydrogen', 'high') })
+  assert.deepEqual(r.req('session/set_config_option').params, { sessionId: NEW.sessionId, configId: 'thought_level', value: 'xhigh' })
+  await r.answer('session/set_config_option', { configOptions: cfg('gemini-4-hydrogen', 'xhigh') })
+  assert.deepEqual(r.events.at(-1), { type: 'session', model: 'gemini-4-hydrogen', effort: 'xhigh' })
+
+  // By id; a level the session is on already isn't set again.
+  const i = await opened({ home: homeWith({ model: 'gemini-4-neon-xhigh' }) })
+  assert.deepEqual(i.req('session/set_config_option').params, { sessionId: NEW.sessionId, configId: 'thought_level', value: 'xhigh' })
+
+  // A model picked for the chat (a handoff) goes before the settings', and a resumed conversation stays on its own.
+  const p = await opened({ home: homeWith({ model: 'Gemini 4 Hydrogen (XHigh)' }), model: 'gemini-4-carbon-low' })
+  assert.equal(p.req('session/set_config_option').params.value, 'gemini-4-carbon')
+  const home = homeWith({ model: 'Gemini 4 Hydrogen (XHigh)' })
+  const q = harness({ resume: 'C9', home })
+  q.adapter.start()
+  await q.answer('initialize', INIT)
+  const { sessionId: _s, ...rest } = NEW
+  await q.answer('session/resume', rest)
+  assert.equal(q.req('session/set_config_option'), undefined)
+
+  // A model agy doesn't list leaves the session on agy's default.
+  const u = await opened({ home: homeWith({ model: 'Gemini 9' }) })
+  assert.equal(u.req('session/set_config_option'), undefined)
+  assert.ok(u.logs.some((l) => l.includes('Gemini 9')))
+})
+
+test('with always-proceed in agy’s settings, the session says agy never asks', async () => {
+  const r = await opened({ home: homeWith({ toolPermission: 'always-proceed' }) })
+  assert.equal(r.events.find((e) => e.sessionId).alwaysProceed, true)
+  const s = await opened({ home: homeWith({ toolPermission: 'strict' }) })
+  assert.equal(s.events.find((e) => e.sessionId).alwaysProceed, undefined)
 })
 
 test('a conversation goes on with session/resume, back on the model its transcript last names; load’s replay goes unshown', async () => {

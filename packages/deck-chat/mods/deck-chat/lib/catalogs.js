@@ -1,13 +1,15 @@
 // The other agent families' models, for the model picker's cross-family switch (lib/models.js): each
 // bridge asks the other families' CLIs on its own machine, without opening a session, and keeps what
 // they said in ~/.cache/herdr-deck/chat/models.json, so the bridges after it know at once. The pane
-// hears them in the session's `catalogs` (lib/protocol.js). Runs in the bridge under Node.
+// hears them in the session's `catalogs` (lib/protocol.js). A family Deck's settings give a command of
+// the person's own (`tclaude`) is asked through it, as its agents start. Runs in the bridge under Node.
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { dirname, join } from 'node:path'
 import { claudeModels } from './claude.js'
 import { codexModels } from './codextools.js'
+import { cliSpawn } from './host.js'
 
 /** Where the lists are kept, from the machine's home. */
 export const CATALOG_FILE = '.cache/herdr-deck/chat/models.json'
@@ -55,26 +57,40 @@ export function agyCatalog(stdout) {
   return [...families.values()].map((f) => ({ id: f.id, name: f.name, efforts: LEVELS.filter((l) => f.levels.has(l)) }))
 }
 
+/** Stops a CLI being asked: with the shell it runs in, when it runs in one (a group of its own). */
+function stop(child) {
+  try {
+    if (child.group) process.kill(-child.pid, 'SIGTERM')
+    else child.kill('SIGTERM')
+  } catch {}
+}
+
 /**
  * Asks family `kind`'s CLI for its models: resolves with them ({ id, name, efforts } as lib/models.js
- * has them), with null when the CLI isn't on the machine, or rejects. run: spawn, for tests.
+ * has them), with null when the CLI isn't on the machine, or rejects. own: the person's command for
+ * the family, run in their login shell `shell` (lib/host.js cliSpawn). run: spawn, for tests.
  */
-export function probe(kind, { run = spawn, cwd, timeout = PROBE_MS } = {}) {
+export function probe(kind, { run = spawn, cwd, timeout = PROBE_MS, own = null, shell } = {}) {
   const how = PROBES[kind]
+  const name = own?.[0] ?? how.command
+  const { command, args } = cliSpawn(how, own, shell)
   return new Promise((resolve, reject) => {
-    const child = run(how.command, how.args, { cwd, stdio: ['pipe', 'pipe', 'ignore'] })
+    const child = run(command, args, { cwd, stdio: ['pipe', 'pipe', 'ignore'], detached: Boolean(own?.length) })
+    child.group = Boolean(own?.length)
     let done = false
     const end = (fn, value) => {
       if (done) return
       done = true
       clearTimeout(timer)
       child.stdin.end()
-      if (child.exitCode === null) child.kill('SIGTERM')
+      if (child.exitCode === null) stop(child)
       fn(value)
     }
-    const timer = setTimeout(() => end(reject, new Error(`${how.command} didn’t list its models in ${Math.round(timeout / 1000)} s`)), timeout)
+    const timer = setTimeout(() => end(reject, new Error(`${name} didn’t list its models in ${Math.round(timeout / 1000)} s`)), timeout)
     child.stdin.on('error', () => {})
     child.on('error', (err) => end(err.code === 'ENOENT' ? resolve : reject, err.code === 'ENOENT' ? null : err))
+    // The shell says 127 when it finds no such command: the family isn't there, as with ENOENT.
+    if (child.group) child.on('exit', (code) => { if (code === 127) end(resolve, null) })
     how.talk(child, (models) => end(resolve, models), (err) => end(reject, err))
   })
 }
@@ -161,9 +177,10 @@ function readCache(file) {
  * The other families' models for a bridge whose agent is of family `own`, on the machine whose home is
  * `home`. emit(catalogs): every time it knows more, { [kind]: models | null }. Their kept lists come at
  * once; the rest are asked for after `delay`. own(models): the agent's own models, kept for the others.
- * stop(): the bridge is ending.
+ * stop(): the bridge is ending. commands: the person's own command per family ({ [kind]: argv }), run
+ * in their login shell `shell`.
  */
-export function createCatalogs({ home, own, emit, log = () => {}, run = spawn, now = Date.now, delay = DELAY_MS, retry = RETRY_MS }) {
+export function createCatalogs({ home, own, emit, log = () => {}, run = spawn, now = Date.now, delay = DELAY_MS, retry = RETRY_MS, commands = {}, shell }) {
   const file = join(home, CATALOG_FILE)
   const known = {}
   const timers = new Set()
@@ -200,7 +217,7 @@ export function createCatalogs({ home, own, emit, log = () => {}, run = spawn, n
   }
 
   function look(kind, tries) {
-    probe(kind, { run: track, cwd: home }).then((models) => {
+    probe(kind, { run: track, cwd: home, own: commands[kind] ?? null, shell }).then((models) => {
       if (stopped) return
       log(models ? `${kind} lists ${models.length} models` : `${kind} isn't installed here`)
       known[kind] = models
@@ -229,7 +246,7 @@ export function createCatalogs({ home, own, emit, log = () => {}, run = spawn, n
       stopped = true
       for (const t of timers) clearTimeout(t)
       timers.clear()
-      for (const child of children) child.kill('SIGTERM')
+      for (const child of children) stop(child)
     },
   }
 }

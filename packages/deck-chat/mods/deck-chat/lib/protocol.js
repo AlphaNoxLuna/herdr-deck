@@ -43,6 +43,8 @@
 //               models: what the CLI offers, as lib/models.js describes them. commands: the agent's
 //               own / commands, [{ name, about, hint }]; images: it takes pictures. modes: the
 //               permission modes the agent itself lists, [{ id, name, about }] (Antigravity's session).
+//               alwaysProceed: the agent's own settings let it go on without asking in its default
+//               mode (Antigravity's toolPermission 'always-proceed').
 //               catalogs: the other families' models on the bridge's machine, { [kind]: models | null }
 //               (null: that CLI isn't there), for a switch to another family (lib/catalogs.js).
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
@@ -106,7 +108,7 @@
  *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], catalogs?: Record<string, object[] | null> }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], alwaysProceed?: boolean, catalogs?: Record<string, object[] | null> }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
  *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string }[] }

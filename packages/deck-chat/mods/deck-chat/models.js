@@ -2,8 +2,8 @@
 // panel above it. The model panel lists the agent families on the left and the pointed-at family's
 // models on the right; the effort panel lists the levels the next model takes. A pick is only staged
 // (lib/models.js): the next message takes it to the bridge, which switches before handing that message
-// to the CLI. The chip shows it, marked NEXT, until the bridge reports the agent uses it. A model of
-// another family is a handoff instead (pane.js): its chip and NEXT mark take the warning color.
+// to the CLI. The chip shows it, as it shows a value in use, until the bridge reports the agent uses it.
+// A model of another family is a handoff instead (pane.js).
 import { div, svg, image } from 'gpui-kit'
 import { h_flex, v_flex, Popover } from 'gpui-base'
 import { tr, MONO, icon } from './ui.js'
@@ -99,19 +99,18 @@ export class ModelPicker {
     const family = FAMILIES.find((f) => f.kind === kind)
     const name = cats[kind]?.find((m) => m.id === model)?.name ?? model ?? family?.name ?? kind
     const levels = effortsOf(cats, kind, model)
-    const tip = away ? tr('Switches to {agent} when you send.', { agent: family?.name ?? kind })
-      : this.next.model ? tr('Takes effect from your next message.') : tr('Model')
+    const tip = away ? tr('Switches to {agent} when you send.', { agent: family?.name ?? kind }) : tr('Model')
     const out = [this.panel('chat-model-pop', 'model',
-      chip(t, 'chat-model', Boolean(this.next.model), tip, [
+      chip(t, 'chat-model', tip, [
         tile(t, family ?? { kind, name: kind }, programs[kind], 13),
         div().min_w(0).truncate().child(name),
-      ], away),
+      ]),
       this.models(t, session, cats, programs, { kind, model }, machine))]
     if (levels.length) {
       out.push(this.panel('chat-effort-pop', 'effort',
-        chip(t, 'chat-effort', Boolean(this.next.effort), this.next.effort ? tr('Takes effect from your next message.') : tr('Reasoning effort'), [
+        chip(t, 'chat-effort', tr('Reasoning effort'), [
           div().child(tr('effort {level}', { level: effort ?? '–' })),
-        ], away && Boolean(this.next.effort)),
+        ]),
         this.efforts(t, session, family?.name ?? kind, levels, effort)))
     }
     return out
@@ -181,24 +180,14 @@ export class ModelPicker {
   }
 }
 
-/** A picker's chip in the input box's bar: what it shows, then a chevron. A staged one is outlined in the
- * accent and marked NEXT; in the warning color when it hands the chat to another family (away). */
-function chip(t, id, staged, tip, children, away = false) {
-  const ink = away ? t.warn : t.accent
-  return h_flex().id(id).h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6).border_1()
-    .border_color(staged ? ink + (away ? '99' : '80') : '#00000000').when(staged, (el) => el.border_dashed())
-    .font_family(MONO).text_size(11).text_color(staged ? ink : t.fg2)
-    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(staged ? ink : t.foreground))
+/** A picker's chip in the input box's bar: what it shows, then a chevron. A staged value looks like one in use. */
+function chip(t, id, tip, children) {
+  return h_flex().id(id).h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6)
+    .font_family(MONO).text_size(11).text_color(t.fg2)
+    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
     .tooltip(tip)
     .children(children)
-    .when(staged, (el) => el.child(nextMark(t, ink)))
     .child(icon('chevron-down', 10).text_color(t.dim))
-}
-
-/** The NEXT mark on a chip whose value waits for the next message. */
-function nextMark(t, ink = t.accent) {
-  return div().flex_none().px(4).py(2).rounded(3).bg(ink + '24').text_color(ink)
-    .font_family(MONO).text_size(9).font_semibold().child(tr('Next').toUpperCase())
 }
 
 function heading(t, text) {

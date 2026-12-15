@@ -4,6 +4,11 @@
 // only Node's own modules.
 //
 //   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>] [--first <file>]
+//                   [--cli <JSON { kind: argv }> [--shell <login shell>]]
+//
+// --cli holds the person's own commands by family (Deck's settings, as `cme`): the CLI starts with its
+// family's, and the other families are asked for their models with theirs, in the person's interactive
+// login shell, as CLI Mode starts them (lib/host.js cliSpawn).
 //
 // The handshake file (mode 0600, removed on exit) tells the pane where to connect:
 // { bridge, port, token, pid, terminal }. The token never goes in argv or the log. While it runs, the
@@ -32,6 +37,7 @@ const { osc7501, logLine } = await import('./lib/terminal.js')
 const { createSessionFile, SESSION_DIR } = await import('./lib/sessionfile.js')
 const { firstCommand } = await import('./lib/handoff.js')
 const { createCatalogs } = await import('./lib/catalogs.js')
+const { cliSpawn } = await import('./lib/host.js')
 
 /** A bridge no pane ever reached (its launch was cut short) ends after this long. */
 const ORPHAN_MS = 120_000
@@ -47,11 +53,13 @@ const { values: opt } = parseArgs({
     session: { type: 'string' },
     resume: { type: 'string' },
     first: { type: 'string' },
+    cli: { type: 'string' },
+    shell: { type: 'string' },
   },
 })
 const family = ADAPTERS[opt.kind]
 if (!family || !opt.hand) {
-  process.stderr.write(`usage: node bridge.mjs --kind ${Object.keys(ADAPTERS).join('|')} --hand <file> [--model m] [--session id | --resume id] [--first file]\n`)
+  process.stderr.write(`usage: node bridge.mjs --kind ${Object.keys(ADAPTERS).join('|')} --hand <file> [--model m] [--session id | --resume id] [--first file] [--cli json [--shell sh]]\n`)
   process.exit(2)
 }
 
@@ -117,31 +125,56 @@ renameSync(`${opt.hand}.tmp`, opt.hand)
 log(`deck-chat bridge · node ${process.version} · pid ${process.pid}`)
 log(`listening on 127.0.0.1:${port} · token required`)
 
-const { command, args } = adapter.spawn
-log(`spawn ${command} ${args.join(' ')}`)
-const cli = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+/** The person's own commands by family, where Deck's settings give one; the agent's family's starts it. */
+let commands = {}
+if (opt.cli) {
+  try {
+    const all = JSON.parse(opt.cli)
+    if (!all || typeof all !== 'object' || Array.isArray(all)) throw new Error('not commands by family')
+    const words = (v) => Array.isArray(v) && v.length > 0 && v.every((a) => typeof a === 'string')
+    commands = Object.fromEntries(Object.entries(all).filter(([, v]) => words(v)))
+  } catch (e) {
+    log(`--cli ${opt.cli}: ${e.message}; starting each CLI itself`)
+  }
+}
+const own = commands[opt.kind] ?? null
+const { command, args } = cliSpawn(adapter.spawn, own, opt.shell)
+/** The CLI as the person knows it: their own command, or the CLI's name. */
+const name = own?.[0] ?? command
+log(own ? `spawn ${[...own, ...adapter.spawn.args].join(' ')} · in ${command}` : `spawn ${command} ${args.join(' ')}`)
+// The person's command runs in a shell of its own group, without a terminal (an interactive shell
+// would take this one's), and the whole group is stopped with it.
+const cli = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], detached: Boolean(own) })
+const stopCli = (signal) => {
+  try {
+    if (own) process.kill(-cli.pid, signal)
+    else cli.kill(signal)
+  } catch {}
+}
 cli.stdin.on('error', () => {})
 createInterface({ input: cli.stdout }).on('line', (line) => adapter.line(line))
 cli.stderr.setEncoding('utf8').on('data', (text) => {
   adapter.stderr(text)
-  for (const l of text.split('\n')) if (l.trim()) log(`\x1b[2m${command}: ${l}\x1b[0m`)
+  for (const l of text.split('\n')) if (l.trim()) log(`\x1b[2m${name}: ${l}\x1b[0m`)
 })
 let ended = false
 const cliEnded = (code, signal) => {
   if (ended) return
   ended = true
-  log(`${command} exited (${signal ?? `code ${code}`})`)
+  // The shell says 127 when it finds no such command.
+  if (own && code === 127) missing ??= name
+  log(`${name} exited (${signal ?? `code ${code}`})`)
   adapter.exit(code, signal)
   const linger = () => {
-    if (server.everConnected()) setTimeout(() => shutdown(`${command} ended`), LINGER_MS)
+    if (server.everConnected()) setTimeout(() => shutdown(`${name} ended`), LINGER_MS)
     else setTimeout(linger, 100)
   }
   linger()
 }
 cli.on('error', (err) => {
   if (err.code === 'ENOENT') {
-    missing = command
-    log(`${command} was not found on PATH: ${process.env.PATH}`)
+    missing = name
+    log(`${name} was not found on PATH: ${process.env.PATH}`)
   }
   adapter.stderr(`${err.message}\n`)
   cliEnded(127, null)
@@ -156,6 +189,8 @@ if (first) {
 catalogs = createCatalogs({
   home: homedir(),
   own: opt.kind,
+  commands,
+  shell: opt.shell,
   emit: (found) => io.emit({ type: 'session', catalogs: found }),
   log,
 })
@@ -169,7 +204,7 @@ function shutdown(why) {
   rmSync(opt.hand, { force: true })
   sessionFile.remove()
   catalogs?.stop()
-  if (!ended) cli.kill('SIGTERM')
+  if (!ended) stopCli('SIGTERM')
   server.close()
   setTimeout(() => process.exit(0), 200)
 }

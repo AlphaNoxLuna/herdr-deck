@@ -94,7 +94,6 @@ export const JA = {
   'effort {level}': '推論 {level}',
   '{name} · effort': '{name} · 推論の強さ',
   'Takes effect from your next message.': '次のメッセージから有効になります。',
-  Next: '次回',
   current: '現在',
   'More models': 'その他のモデル',
   'No models listed yet.': 'まだモデルが一覧にありません。',

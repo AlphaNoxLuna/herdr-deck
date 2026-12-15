@@ -94,7 +94,6 @@ export const DE = {
   'effort {level}': 'Aufwand {level}',
   '{name} · effort': '{name} · Aufwand',
   'Takes effect from your next message.': 'Gilt ab deiner nächsten Nachricht.',
-  Next: 'Nächste',
   current: 'aktuell',
   'More models': 'Weitere Modelle',
   'No models listed yet.': 'Noch keine Modelle aufgelistet.',

@@ -94,7 +94,6 @@ export const RU = {
   'effort {level}': 'глубина {level}',
   '{name} · effort': '{name} · глубина рассуждений',
   'Takes effect from your next message.': 'Применится со следующего сообщения.',
-  Next: 'Далее',
   current: 'текущая',
   'More models': 'Другие модели',
   'No models listed yet.': 'Список моделей ещё не получен.',

@@ -49,8 +49,10 @@ export class PermissionPicker {
     const own = session.modes ?? []
     const modes = own.length ? own.map((m) => m.id) : MODES[session.kind]
     if (!modes) return []
-    // A mode Deck has no words for reads as the agent says it.
+    // A mode Deck has no words for reads as the agent says it. Antigravity's default mode asks as its
+    // settings say: with always-proceed, never.
     const words = (m) => {
+      if (session.alwaysProceed && m === 'default') return [tr('Full access'), tr('Never asks')]
       const said = own.find((x) => x.id === m)
       return (ABOUT[`${session.kind}:${m}`] ?? ABOUT[m])?.() ?? [said?.name ?? m, said?.about ?? '']
     }
