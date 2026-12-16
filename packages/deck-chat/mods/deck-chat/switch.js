@@ -1,37 +1,20 @@
 // The Handoff Packet a chat hands to an agent of another family, as lib/switch.js makes it: the session
 // log and the Workspace Snapshot are read on the agent's machine when the message is sent, and the
-// Handoff Archive is written there when the packet points to one, as Deck's continue.js does. The
-// message the new agent starts with waits there too, for its bridge.
+// Handoff Archive is written there when the packet points to one, as Deck's continue.js does.
 import { exec } from 'herdr'
-import { tr } from './ui.js'
 import { LOG_SH, SNAPSHOT_SH, parseLogRead, parseSnapshot, needsHead, chatPacket, firstMessage, writeSteps } from './lib/switch.js'
-import { PRUNE_ARCHIVE_SH, HANDOFF_ARCHIVE_DIR, ARCHIVE_TTL_HOURS, LOG_TAIL, LOG_HEAD, firstText, firstMessagePath } from './lib/handoff.js'
-
-/** How much of a first message one exec writes: it is ASCII (lib/handoff.js `firstText`), and Linux
- * caps one argument at 128 KiB. */
-const FIRST_PIECE = 64_000
+import { PRUNE_ARCHIVE_SH, HANDOFF_ARCHIVE_DIR, ARCHIVE_TTL_HOURS, LOG_TAIL, LOG_HEAD } from './lib/handoff.js'
 
 /** Writes `text` to `file` in the Handoff Archives' folder on the machine; false when it couldn't. */
-async function writeThere(file, text, on, size) {
+async function writeThere(file, text, on) {
   const run = (script, args) => exec('sh', ['-c', script, 'deck-chat', ...args], { on, timeout: 10_000 }).then((r) => r.code === 0, () => false)
   if (!(await run(PRUNE_ARCHIVE_SH, [HANDOFF_ARCHIVE_DIR, String(ARCHIVE_TTL_HOURS)]))) return false
-  for (const [script, args] of writeSteps(file, text, size)) if (!(await run(script, args))) return false
+  for (const [script, args] of writeSteps(file, text)) if (!(await run(script, args))) return false
   return true
 }
 
 /**
- * Writes the message the new agent starts with ({ text, effort?, images? }) on its machine (`on`), for
- * its bridge's `--first`, which sends it and deletes the file: resolves with the file's path. Throws
- * when it can't be written.
- */
-export async function writeFirst(first, on) {
-  const file = firstMessagePath(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
-  if (!(await writeThere(file, firstText(first), on, FIRST_PIECE))) throw new Error(tr('Couldn’t write the first message on {machine}.', { machine: on ?? tr('this computer') }))
-  return file
-}
-
-/**
- * The message the new agent starts with (lib/handoff.js `firstText` takes it): the Handoff Packet of the
+ * The message the new agent starts with: the Handoff Packet of the
  * chat's session, with the person's message as its first instruction. from: what the old agent was,
  * { kind, session, cfg?, on, cwd, terminal, program, model }; msg: { text, images }; to: { kind, effort? }.
  * What can't be read leaves its part out: the message always goes.

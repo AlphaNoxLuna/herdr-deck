@@ -143,7 +143,7 @@ export const KO = {
   'There is no session {id} here.': '여기에는 세션 {id}이(가) 없습니다.',
   'Message Codex…  / for commands, @ for files': 'Codex에게 메시지…  / 명령, @ 파일',
   'Full access': '전체 접근',
-  'Couldn’t write the first message on {machine}.': '{machine}에 첫 메시지를 쓰지 못했습니다.',
+  'Permissions changed. Check the permission level before sending again.': '권한이 변경되었습니다. 권한을 확인한 후 다시 보내세요.',
   'Handed off to {to} · {model}': '{to} · {model}(으)로 넘김',
   'Handed off to {to}': '{to}(으)로 넘김',
   'Handing off to {agent}…': '{agent}(으)로 넘기는 중…',
@@ -182,4 +182,6 @@ export const KO = {
   'Allow safe commands and edits; ask before risky ones.': '안전한 명령과 편집은 허용하고, 위험한 것은 묻습니다.',
   'Allow commands and edits without prompts.': '명령과 편집을 묻지 않고 허용합니다.',
   'Permissions': '권한',
+  'Choose permissions': '권한 선택',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '{agent}에서는 ‘먼저 묻기’를 사용할 수 없습니다. 보내기 전에 권한을 선택하세요.',
 }

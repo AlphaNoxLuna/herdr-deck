@@ -176,6 +176,8 @@ export function createAgy(opts, io) {
   let available = []
   /** Why the session didn't open, for every message that then can't go. */
   let failed = null
+  /** Do not run the next message under the previous permissions after a refused pick. */
+  let modeError = null
   /** Resolves once the session is open (or failed to), and the end of the last turn handed over. */
   let ready = Promise.resolve()
   let chain = Promise.resolve()
@@ -212,8 +214,10 @@ export function createAgy(opts, io) {
     return { model, effort: level && efforts.includes(level) ? level : null }
   }
 
+  const initialMode = (r) => r?.modes?.currentModeId ?? optionOf(r?.configOptions ?? [], 'mode')?.currentValue
+
   /** A session agy opened (session/new, /resume or /load answered): tell the pane all about it. */
-  function opened(r, id) {
+  function opened(r, id, mode = initialMode(r)) {
     sid = r?.sessionId ?? id
     config = r?.configOptions ?? []
     available = r?.models?.availableModels ?? []
@@ -222,7 +226,7 @@ export function createAgy(opts, io) {
       sessionId: sid,
       models: agyModels(config, available),
       ...modelNow(),
-      permissionMode: r?.modes?.currentModeId ?? optionOf(config, 'mode')?.currentValue,
+      permissionMode: mode,
       modes: modes.map((m) => ({ id: m.id, name: m.name ?? m.id, about: m.description ?? '' })),
       // agy's default mode asks "per your permission settings": with always-proceed it never does.
       ...(own.toolPermission === 'always-proceed' ? { alwaysProceed: true } : {}),
@@ -283,9 +287,10 @@ export function createAgy(opts, io) {
         const how = caps.sessionCapabilities?.resume ? 'session/resume' : 'session/load'
         opened(await request(how, { ...params, sessionId: opts.resume }), opts.resume)
       } else {
-        opened(await request('session/new', params))
-        // A chat handed over starts in the mode carried over to it, before its first message goes.
-        if (opts.mode && opts.mode !== session.permissionMode) await setMode(opts.mode)
+        const r = await request('session/new', params)
+        // The pane sends the handoff packet only once the requested mode is in effect.
+        if (opts.mode && opts.mode !== initialMode(r)) await request('session/set_mode', { sessionId: r.sessionId, modeId: opts.mode })
+        opened(r, undefined, opts.mode)
       }
       const want = opts.resume
         ? lastModel(readTail(transcriptOf(opts.home ?? homedir(), opts.resume)))
@@ -499,6 +504,7 @@ export function createAgy(opts, io) {
   /** One message, once the session is open and the turn before it ended. */
   async function turn(cmd) {
     if (!sid) return finished(null, new Error(failed ?? 'no session'))
+    if (modeError) return finished(null, modeError)
     if (cmd.model || cmd.effort) await switchTo(cmd)
     if (session.model) io.emit({ type: 'meta', model: session.model, effort: session.effort ?? null })
     const prompt = [
@@ -531,8 +537,14 @@ export function createAgy(opts, io) {
 
   function setMode(mode) {
     return request('session/set_mode', { sessionId: sid, modeId: mode }).then(
-      () => tellSession({ permissionMode: mode }),
-      (err) => io.log(`permission mode ${mode} refused: ${words(err)}`),
+      () => {
+        modeError = null
+        tellSession({ permissionMode: mode })
+      },
+      (err) => {
+        modeError = err
+        io.log(`permission mode ${mode} refused: ${words(err)}`)
+      },
     )
   }
 
@@ -587,7 +599,7 @@ export function createAgy(opts, io) {
       } else if (cmd.type === 'answer') {
         answer(cmd)
       } else if (cmd.type === 'mode') {
-        ready.then(() => sid && setMode(cmd.mode))
+        ready = ready.then(() => sid && setMode(cmd.mode))
       }
     },
 

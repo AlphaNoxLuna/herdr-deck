@@ -143,7 +143,7 @@ export const ZH = {
   'There is no session {id} here.': '这里没有会话 {id}。',
   'Message Codex…  / for commands, @ for files': '给 Codex 发消息…  / 查命令，@ 选文件',
   'Full access': '完全访问',
-  'Couldn’t write the first message on {machine}.': '无法在 {machine} 上写入首条消息。',
+  'Permissions changed. Check the permission level before sending again.': '权限已变化。请核对权限后重新发送。',
   'Handed off to {to} · {model}': '已转交给 {to} · {model}',
   'Handed off to {to}': '已转交给 {to}',
   'Handing off to {agent}…': '正在转交给 {agent}…',
@@ -182,4 +182,6 @@ export const ZH = {
   'Allow safe commands and edits; ask before risky ones.': '安全的命令和修改直接做，有风险的先问。',
   'Allow commands and edits without prompts.': '命令和修改都不问，直接做。',
   'Permissions': '权限',
+  'Choose permissions': '选择权限',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '{agent} 不支持“先问我”。请先选择权限再发送。',
 }

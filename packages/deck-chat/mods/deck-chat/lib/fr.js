@@ -143,7 +143,7 @@ export const FR = {
   'There is no session {id} here.': 'Aucune session {id} ici.',
   'Message Codex…  / for commands, @ for files': 'Message à Codex…  / pour les commandes, @ pour les fichiers',
   'Full access': 'Accès complet',
-  'Couldn’t write the first message on {machine}.': 'Impossible d’écrire le premier message sur {machine}.',
+  'Permissions changed. Check the permission level before sending again.': 'Les autorisations ont changé. Vérifiez le niveau avant de renvoyer le message.',
   'Handed off to {to} · {model}': 'Transmis à {to} · {model}',
   'Handed off to {to}': 'Transmis à {to}',
   'Handing off to {agent}…': 'Transmission à {agent}…',
@@ -182,4 +182,6 @@ export const FR = {
   'Allow safe commands and edits; ask before risky ones.': 'Autorise les commandes et modifications sûres ; demande pour les risquées.',
   'Allow commands and edits without prompts.': 'Autorise commandes et modifications sans demander.',
   'Permissions': 'Autorisations',
+  'Choose permissions': 'Choisir les autorisations',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '« Demander d’abord » est indisponible pour {agent}. Choisissez un niveau avant l’envoi.',
 }

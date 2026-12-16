@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stage, pickerFor, catalogsOf, handoffTo, NAMES, productOf, PERM_LEVELS, permModes, levelOf, carriedMode, switchMode, carriedEffort, shortName, searchModels, favoriteModels, toggleFavorite } from '../mods/deck-chat/lib/models.js'
+import { stage, pickerFor, catalogsOf, handoffTo, NAMES, productOf, PERM_LEVELS, permModes, levelOf, switchMode, ChatPermissions, carriedEffort, shortName, searchModels, favoriteModels, toggleFavorite } from '../mods/deck-chat/lib/models.js'
 
 // Models as the pickers know them, by family: Claude's as its CLI lists them (2.1.346), trimmed.
 const ALL = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -104,15 +104,16 @@ test('agy that always proceeds has full access in its default mode and no asking
   assert.equal(levelOf('codex', 'untrusted · read-only'), null, 'a Codex config that is none of its presets')
 })
 
-// A chat handed to another family keeps its level: the new family's mode of that level, else of the
-// nearest level below it, so the new agent never does more than the old one did.
-test('a handoff keeps the permission level, or takes the nearest level below it', () => {
+const carriedMode = (kind, permissionMode, to, opts) => switchMode({ kind, permissionMode, ...opts }, to).mode
+
+test('a handoff keeps the permission level, with Auto for Edit freely on Codex and Full access on ordinary agy', () => {
   assert.equal(carriedMode('codex', 'read-only', 'claude'), 'default')
   assert.equal(carriedMode('codex', 'auto', 'claude'), 'auto')
   assert.equal(carriedMode('codex', 'full-access', 'claude'), 'bypassPermissions')
   assert.equal(carriedMode('claude', 'bypassPermissions', 'codex'), 'full-access')
   assert.equal(carriedMode('claude', 'acceptEdits', 'antigravity'), 'accept-edits')
-  assert.equal(carriedMode('claude', 'acceptEdits', 'codex'), 'read-only', 'Codex has no edit level: ask')
+  assert.equal(carriedMode('claude', 'acceptEdits', 'codex'), 'auto')
+  assert.equal(carriedMode('antigravity', 'accept-edits', 'codex'), 'auto')
   assert.equal(carriedMode('claude', 'bypassPermissions', 'antigravity'), 'auto', 'agy has no full level: auto')
 })
 
@@ -122,8 +123,14 @@ test('full access goes over as full access to agy that always proceeds, and back
   assert.equal(carriedMode('antigravity', 'default', 'claude', ap), 'bypassPermissions')
   assert.equal(carriedMode('antigravity', 'default', 'codex', ap), 'full-access')
   assert.equal(carriedMode('antigravity', 'default', 'claude'), 'default', 'without always-proceed agy’s default asks')
-  // agy that always proceeds can't ask: a chat that asked gets its least.
-  assert.equal(carriedMode('codex', 'read-only', 'antigravity', ap), 'accept-edits')
+})
+
+test('a handoff to agy that cannot ask needs an explicit pick for Ask first, Plan and unknown modes', () => {
+  const ap = { alwaysProceed: true }
+  assert.equal(carriedMode('codex', 'read-only', 'antigravity', ap), null)
+  assert.equal(carriedMode('claude', 'plan', 'antigravity', ap), null)
+  assert.equal(carriedMode('codex', undefined, 'antigravity', ap), null)
+  assert.equal(switchMode({ kind: 'claude', permissionMode: 'default', ...ap }, 'antigravity', null, 'auto').mode, 'auto')
 })
 
 test('a mode of no level (plan, or a Codex config) goes over as ask', () => {
@@ -132,11 +139,35 @@ test('a mode of no level (plan, or a Codex config) goes over as ask', () => {
   assert.equal(carriedMode('codex', undefined, 'claude'), 'default')
 })
 
-test('a mode picked for the new family wins over the carried one; one picked for another family doesn’t count', () => {
-  assert.equal(switchMode('codex', 'read-only', 'claude', null), 'default')
-  assert.equal(switchMode('codex', 'read-only', 'claude', { kind: 'claude', mode: 'auto' }), 'auto')
-  assert.equal(switchMode('codex', 'read-only', 'claude', { kind: 'antigravity', mode: 'auto' }), 'default')
-  assert.equal(switchMode('codex', 'read-only', 'claude', { kind: 'claude', mode: 'plan' }), 'default', 'plan is no level to pick')
+test('a new choice wins before the old agent replies and cancelling the switch discards only the staged choice', () => {
+  const permissions = new ChatPermissions()
+  const s = { kind: 'claude', permissionMode: 'bypassPermissions' }
+  permissions.pick({ level: 'ask', mode: 'default' }, false)
+  assert.equal(permissions.forSwitch(s, 'codex').mode, 'read-only')
+  permissions.pick({ level: 'auto', mode: 'auto' }, true)
+  assert.equal(permissions.forSwitch(s, 'antigravity').mode, 'auto')
+  permissions.cancel()
+  assert.equal(permissions.forSwitch(s, 'codex').mode, 'read-only')
+  permissions.observe({ ...s, permissionMode: 'default' })
+  assert.equal(permissions.forSwitch({ ...s, permissionMode: 'acceptEdits' }, 'codex').mode, 'auto')
+})
+
+test('the same chat recovers Edit freely after running Codex on Auto', () => {
+  const claude = { kind: 'claude', permissionMode: 'acceptEdits' }
+  const intoCodex = switchMode(claude, 'codex')
+  assert.equal(intoCodex.mode, 'auto')
+  const codex = { kind: 'codex', permissionMode: 'auto' }
+  assert.equal(switchMode(codex, 'antigravity', intoCodex).mode, 'accept-edits')
+  assert.equal(switchMode(codex, 'claude', intoCodex).mode, 'acceptEdits')
+  assert.equal(switchMode(codex, 'claude').mode, 'auto', 'another chat has its own choice')
+})
+
+test('a new pick or a mode change by the running agent supersedes the carried preference', () => {
+  const agy = { kind: 'antigravity', permissionMode: 'auto' }
+  const intoAgy = switchMode({ kind: 'codex', permissionMode: 'full-access' }, 'antigravity')
+  assert.equal(switchMode(agy, 'claude', intoAgy).mode, 'bypassPermissions')
+  assert.equal(switchMode(agy, 'claude', intoAgy, 'auto').mode, 'auto')
+  assert.equal(switchMode({ ...agy, permissionMode: 'plan' }, 'codex', intoAgy).mode, 'read-only')
 })
 
 // The model panel: a search over every family's models, favorites kept as `kind:id`, and the short name

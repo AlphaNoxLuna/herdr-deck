@@ -6,13 +6,17 @@ import { writeFileSync } from 'node:fs'
 
 writeFileSync(process.env.FAKE_CLAUDE_ARGS, JSON.stringify(process.argv.slice(2)))
 const session = process.argv[process.argv.indexOf('--session-id') + 1]
+const permissionMode = process.argv.includes('--permission-mode') ? process.argv[process.argv.indexOf('--permission-mode') + 1] : 'default'
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\n')
 process.stderr.write('fake claude ready\n')
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line)
+  if (m.request?.subtype === 'initialize') {
+    return out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { current_permission_mode: permissionMode } } })
+  }
   if (m.type !== 'user') return
-  out({ type: 'system', subtype: 'init', session_id: session, model: 'claude-haiku-5-5', permissionMode: 'default', cwd: process.cwd() })
+  out({ type: 'system', subtype: 'init', session_id: session, model: 'claude-haiku-5-5', permissionMode, cwd: process.cwd() })
   out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session })
   out({ type: 'user', message: m.message, session_id: session, parent_tool_use_id: null, isReplay: true })
   const se = (event) => out({ type: 'stream_event', event, session_id: session, parent_tool_use_id: null, api_message_id: 'msg_1' })

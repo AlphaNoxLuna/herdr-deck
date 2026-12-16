@@ -16,7 +16,7 @@
 // session its CLI runs (lib/sessionfile.js). --first names a file holding the message the agent starts
 // with (a Handoff Packet, lib/handoff.js `firstText`): the bridge reads and removes it, and sends it
 // as soon as the agent starts. --mode is the permission mode the agent starts in, in its family's
-// words (a chat handed over keeps the old agent's, lib/models.js `carriedMode`). It also lists the
+// words (lib/models.js `switchMode` maps the chat's permission level). It also lists the
 // other agent families' models for the model picker (lib/catalogs.js).
 
 const major = Number(process.versions.node.split('.')[0])

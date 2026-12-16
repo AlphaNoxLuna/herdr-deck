@@ -69,7 +69,7 @@ export function stayOnCli(kind, machine) {
  * { props, host }: the chat pane's props and the terminal's pane; or { cli, cwd } where no Node can
  * run the bridge (cli: what lib/remote.js parseProbe found). Throws with what went wrong.
  */
-export async function startHost(cx, { space, tab, kind, model, resume, until, cwd: folder, first, mode }) {
+export async function startHost(cx, { space, tab, kind, model, resume = undefined, until = undefined, cwd: folder, first = undefined, mode = undefined }) {
   const machine = space.machine ?? null
   const id = `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   let where

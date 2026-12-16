@@ -111,22 +111,59 @@ export function permModes(kind, { alwaysProceed = false } = {}) {
 export const levelOf = (kind, mode, opts) => permModes(kind, opts).find((m) => m.mode === mode)?.level ?? null
 
 /**
- * The mode a chat handed from family `kind`, in `mode`, to family `to` starts its new agent in: `to`'s
- * mode of the same level, else of the nearest level below it, so the new agent never does more than the
- * old one did; a mode of no level goes over as ask. Only a family with nothing that low (agy that always
- * proceeds can't ask) gives its least.
+ * The chat's preferred level and the destination's actual mode. Keep the preference across handoffs
+ * while the agent still reports the mapped mode. An explicit pick for the next message wins.
+ * A null mode needs a choice before sending: agy with always-proceed cannot ask.
  */
-export function carriedMode(kind, mode, to, opts) {
-  const at = PERM_LEVELS.indexOf(levelOf(kind, mode, opts) ?? 'ask')
-  const modes = permModes(to, opts)
-  return [...modes].reverse().find((m) => PERM_LEVELS.indexOf(m.level) <= at)?.mode ?? modes[0]?.mode
+export function switchMode(session, to, carried = null, picked = null) {
+  const current = levelOf(session.kind, session.permissionMode, session) ?? 'ask'
+  const preferred = picked ?? (carried && carried.mode === session.permissionMode ? carried.preferred : current)
+  const at = PERM_LEVELS.indexOf(to === 'codex' && preferred === 'edit' ? 'auto' : preferred)
+  const match = permModes(to, session).reverse().find((m) => PERM_LEVELS.indexOf(m.level) <= at)
+  return { preferred, level: match?.level ?? null, mode: match?.mode ?? null }
 }
 
-/** The mode the new agent of family `to` starts in: the one `picked` for it ({ kind, mode }, in the
- * permission control while the switch was staged), else the current one carried over. */
-export function switchMode(kind, mode, to, picked, opts) {
-  if (picked?.kind === to && permModes(to, opts).some((m) => m.mode === picked.mode)) return picked.mode
-  return carriedMode(kind, mode, to, opts)
+/** Check the level as well as the native id: agy's "default" can mean Ask first or Full access. */
+export function handoffState({ session, items, ended }, permission) {
+  if (ended || items.some((item) => item.t === 'status')) return 'failed'
+  if (!session.permissionMode) return 'waiting'
+  const level = levelOf(session.kind, session.permissionMode, session)
+  return level && level === permission.level && session.permissionMode === permission.mode ? 'ready' : 'mismatch'
+}
+
+/** One chat's choice. A pick for the running agent applies even before its reply. A pick for a
+ * staged handoff stays separate until the new agent accepts it. */
+export class ChatPermissions {
+  carried = null
+  requested = null
+  staged = null
+
+  pick(choice, away) {
+    if (away) this.staged = choice.level
+    else {
+      this.requested = choice
+      this.carried = null
+    }
+  }
+
+  observe(session) {
+    if (this.requested?.mode === session.permissionMode) this.requested = null
+    if (this.carried && this.carried.mode !== session.permissionMode) this.carried = null
+  }
+
+  forSwitch(session, to) {
+    return switchMode(session, to, this.carried, this.staged ?? this.requested?.level)
+  }
+
+  cancel() {
+    this.staged = null
+  }
+
+  commit(permission) {
+    this.carried = permission
+    this.requested = null
+    this.staged = null
+  }
 }
 
 /** A model's name without its maker's, over its thinking levels: "4 Neon" for Gemini 4 Neon. */
