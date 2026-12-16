@@ -55,3 +55,14 @@ export function fenceLang(info) {
   const word = String(info ?? '').trim().split(/\s+/)[0].toLowerCase()
   return langOf(`code.${ALIAS[word] ?? word}`)
 }
+
+const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+/** Plain text as HTML that shows it as written (TextView.html, which can be selected): markup escaped,
+ * line breaks and runs of spaces kept. */
+export function plainHtml(text) {
+  return String(text ?? '')
+    .replace(/[&<>"']/g, (c) => ESCAPES[c])
+    .replace(/ {2}/g, ' &nbsp;')
+    .replace(/\n/g, '<br>')
+}

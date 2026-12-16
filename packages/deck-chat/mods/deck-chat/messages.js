@@ -1,19 +1,23 @@
 // The chat's message list: the items of lib/items.js drawn as in the prototype (the person's messages
 // as bubbles on the right, the agent's answers, thinking, tool calls, todo list and plan as cards.js
-// draws them, Subtasks as subtask.js does), and below them what the agent is doing now. It follows new
+// draws them, Subtasks as subtask.js does), and below them what the agent is doing now. Runs of
+// thinking and tool calls, and runs of edits, are one row each (lib/rows.js). Messages and answers
+// can be selected, and copied whole with the button that shows on hover. It follows new
 // output to the bottom unless the reader has scrolled up. An open Subtask's conversation is a list
 // of its own. A chat that took a session over shows the session's history above (history.js), drawn
 // the same way, a page at a time: scrolling to the top or "Show earlier" loads the page before, and
 // the reader stays where they were. A chat handed to another family keeps what the agents before said
 // above a line naming the one it went to, faded and read-only.
 import { div, image, svg } from 'gpui-kit'
-import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
+import { h_flex, v_flex, ScrollHandle, TextView } from 'gpui-base'
 import { terminals, home } from 'herdr'
-import { tr, MONO, mono, spinner } from './ui.js'
+import { tr, MONO, mono, spinner, herdrMark } from './ui.js'
 import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
 import { withLive } from './lib/history.js'
 import { withoutPacketLine } from './lib/switch.js'
+import { chatRows } from './lib/rows.js'
+import { plainHtml } from './lib/markdown.js'
 
 /** The column the conversation reads in, as wide as the prototype's. */
 const COLUMN = 780
@@ -73,11 +77,15 @@ export class Messages {
     const history = ctx.items ? null : (ctx.history ?? past[0]?.history ?? null)
     const before = !ctx.history && past.length > 0
     this.cards.begin()
-    // Tool calls sit close together, as in the prototype; everything else has room around it.
-    const row = (x) => div().w_full().mb(x.t === 'tool' ? 2 : 10).child(this.item(t, x, ctx, cx))
-    const pages = history ? history.pages().map((p) => ({ from: p.from, rows: withLive(p.items, before ? past[0].items : chat.items).map(row) })) : []
-    const earlier = past.map((p) => ({ rows: p.items.map(row), to: p.to }))
-    const rows = items.map(row)
+    // Tool calls, groups and Subtask lines sit close together, as in the prototype; an answer keeps
+    // room for its copy button; everything else has room around it.
+    const gap = (x) => (x.t === 'tool' || x.t === 'subtask' ? 2 : x.t === 'text' ? 4 : 10)
+    const draw = (list) => chatRows(list).map((r) => (r.t === 'process' ? div().w_full().mb(2).child(this.cards.processGroup(t, r.items, ctx))
+      : r.t === 'edits' ? div().w_full().mb(2).child(this.cards.editGroup(t, r.items, ctx))
+        : div().w_full().mb(gap(r.item)).child(this.item(t, r.item, ctx, cx))))
+    const pages = history ? history.pages().map((p) => ({ from: p.from, rows: draw(withLive(p.items, before ? past[0].items : chat.items)) })) : []
+    const earlier = past.map((p) => ({ rows: draw(p.items), to: p.to }))
+    const rows = draw(items)
     this.cards.end()
     const below = ctx.items ? null : this.below(t, conn, now, ctx.agent ?? 'Claude', ctx.handing)
     const column = () => v_flex().w_full().max_w(COLUMN).mx_auto()
@@ -155,15 +163,25 @@ export class Messages {
 
   item(t, x, ctx, cx) {
     if (x.t === 'user') {
-      return v_flex().w_full().items_end().gap(6).mt(18)
+      // Its copy button hangs below the bubble's right edge, in the room above what follows.
+      const key = `user-${x.id}`
+      return this.cards.hoverable(v_flex().id(`chat-user-${x.id}`), key).relative().w_full().items_end().gap(6).mt(18)
         .when(Boolean(x.images?.length), (el) => el.child(h_flex().flex_wrap().justify_end().gap(6)
           .children(x.images.map((p) => div().size(72).rounded(8).border_1().border_color(t.line2).bg(t.raised).overflow_hidden()
             .child(p.ref ? image(p.ref).size(70) : div())))))
-        .when(Boolean(x.text), (el) => el.child(div().max_w('78%').px(12).py(8).bg(t.raised).border_1().border_color(t.line2)
-          .rounded_tl(12).rounded_tr(12).rounded_bl(12).rounded_br(4)
-          .text_size(13.5).text_color(t.foreground).child(x.text)))
+        .when(Boolean(x.text), (el) => el
+          .child(div().max_w('78%').px(12).py(8).bg(t.raised).border_1().border_color(t.line2)
+            .rounded_tl(12).rounded_tr(12).rounded_bl(12).rounded_br(4)
+            .text_size(13.5).text_color(t.foreground).child(TextView.html(`chat-user-text-${x.id}`, plainHtml(x.text)).selectable(true)))
+          .child(div().absolute().right(0).bottom(-22).child(this.cards.copyButton(t, key, x.text))))
     }
-    if (x.t === 'text') return div().w_full().text_size(13.5).text_color(t.foreground).child(this.cards.markdown(t, `chat-md-${x.id}`, x.md, x.streaming, cx))
+    if (x.t === 'text') {
+      // Its copy button sits under it, at the left, once it stops streaming.
+      const key = `md-${x.id}`
+      return this.cards.hoverable(v_flex().id(`chat-text-${x.id}`), key).w_full().text_size(13.5).text_color(t.foreground)
+        .child(this.cards.markdown(t, `chat-md-${x.id}`, x.md, x.streaming, cx))
+        .when(!x.streaming, (el) => el.child(h_flex().w_full().mt(2).ml(-4).child(this.cards.copyButton(t, key, x.md))))
+    }
     if (x.t === 'thinking') return this.cards.thinking(t, x)
     if (x.t === 'tool') return this.cards.tool(t, x, ctx)
     if (x.t === 'todo') return this.cards.todo(t, x)
@@ -172,7 +190,7 @@ export class Messages {
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     if (x.t === 'divider') return this.divider(t, x)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
-    if (x.t === 'subtask' && this.subtasks) return this.subtasks.card(t, x, this.cards, ctx, cx)
+    if (x.t === 'subtask' && this.subtasks) return this.subtasks.card(t, x, this.cards, ctx)
     return div()
   }
 
@@ -222,7 +240,7 @@ export class Messages {
     if (chat.status.state === 'blocked' && this.asks) return this.asks.waiting(t, chat.items)
     if (chat.turn || chat.status.state === 'working') {
       const since = chat.turn?.since
-      return line(spinner(t), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
+      return line(herdrMark(t, 16), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
         .child(div().text_color(t.dim).child(tr('· esc to stop')))
     }
     return null

@@ -17,10 +17,13 @@ export function subtaskCard(input = {}) {
   return { title, ...(input.run_in_background ? { background: true } : {}) }
 }
 
+/** Whole seconds from a duration in milliseconds, at least one; undefined when there is none. */
+export const wholeSecs = (ms) => (Number.isFinite(ms) && ms >= 0 ? Math.max(1, Math.round(ms / 1000)) : undefined)
+
 /**
  * How a Subtask's call ended, from its `tool_result` block and the message's `tool_use_result`:
- * { status: 'ok' | 'err', result, steps?, agent? } (steps: the tools it used; agent: its agent id),
- * or null when the call only started it in the background, to report later.
+ * { status: 'ok' | 'err', result, steps?, secs?, agent? } (steps: the tools it used; secs: how long it
+ * ran; agent: its agent id), or null when the call only started it in the background, to report later.
  */
 export function subtaskDone(block, extra) {
   const ex = extra && typeof extra === 'object' ? extra : {}
@@ -30,10 +33,12 @@ export function subtaskDone(block, extra) {
   const own = Array.isArray(ex.content) ? ex.content.filter((c) => c?.type === 'text').map((c) => c.text).join('\n').trim() : ''
   const agent = ex.agentId ?? text.match(/(?:^|\n)agentId: ([\w-]+)/)?.[1]
   const steps = ex.totalToolUseCount ?? Number(text.match(/<usage>[\s\S]*?\btool_uses: (\d+)/)?.[1] ?? NaN)
+  const secs = wholeSecs(ex.totalDurationMs ?? Number(text.match(/<usage>[\s\S]*?\bduration_ms: (\d+)/)?.[1] ?? NaN))
   return {
     status: 'ok',
     result: own || subtaskReport(text),
     ...(Number.isFinite(steps) ? { steps } : {}),
+    ...(secs !== undefined ? { secs } : {}),
     ...(agent ? { agent } : {}),
   }
 }
@@ -72,6 +77,15 @@ export function subtaskStep(sub) {
 
 /** How many steps a Subtask took: what its agent reported once done, else its tool calls so far. */
 export const subtaskSteps = (sub) => sub?.steps ?? (sub?.items ?? []).filter((x) => x.t === 'tool' || x.t === 'subtask').length
+
+/**
+ * The conversation of a Subtask whose agent tells nothing of it (Antigravity's), once it reported:
+ * the report as its only message. [] when it has a conversation of its own, or a log to read one from.
+ */
+export function reportOnly(sub) {
+  if (sub?.items?.length || sub?.agent || !sub?.result) return []
+  return [{ t: 'text', id: `${sub.id}:report`, md: sub.result, streaming: false }]
+}
 
 /** The Subtask a path of Subtask ids leads to (each one inside the one before), or null. */
 export function findSubtask(items, path) {

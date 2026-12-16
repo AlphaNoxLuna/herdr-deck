@@ -567,7 +567,7 @@ test('a Subtask is a card from its call’s first byte: its title, its agent, th
     { type: 'subtask', id: FG, status: 'running', title: '' },
     { type: 'subtask', id: FG, status: 'running', title: 'Run ls and report filenames' },
     { type: 'subtask', id: FG, agent: 'afbcab4d48e2f5f64' },
-    { type: 'subtask', id: FG, status: 'ok', result: 'The `ls` command in `/work` listed two files: `a.txt` and `b.txt`.', steps: 1, agent: 'afbcab4d48e2f5f64' },
+    { type: 'subtask', id: FG, status: 'ok', result: 'The `ls` command in `/work` listed two files: `a.txt` and `b.txt`.', steps: 1, secs: 3, agent: 'afbcab4d48e2f5f64' },
   ])
   // It is no tool card.
   assert.ok(!r.events.some((e) => e.type === 'tool' && (e.id === FG || e.id === BG)))
@@ -612,7 +612,7 @@ test('a Subtask in the background runs on after its turn and finishes when it re
   const end = r.events.findIndex((e) => e.type === 'subtask' && e.id === BG && e.status === 'ok')
   const turnEnds = r.events.map((e, i) => (e.type === 'turn_end' ? i : -1)).filter((i) => i >= 0)
   assert.ok(end > turnEnds[1], `${end} after ${turnEnds}`)
-  assert.deepEqual(r.events[end], { type: 'subtask', id: BG, status: 'ok', result: 'The directory listing contains two files: `a.txt` and `b.txt`. I ran `ls -1` once in `/work` and ran no other commands.', steps: 1 })
+  assert.deepEqual(r.events[end], { type: 'subtask', id: BG, status: 'ok', result: 'The directory listing contains two files: `a.txt` and `b.txt`. I ran `ls -1` once in `/work` and ran no other commands.', steps: 1, secs: 3 })
   assert.equal(r.events.filter((e) => e.parent === BG && e.type === 'tool' && e.status === 'ok').length, 1)
   // The CLI forwards no prompt for it: the call's own input tells it.
   assert.ok(r.events.find((e) => e.parent === BG && e.type === 'user').text.startsWith('Run the Bash command `ls -1` once'))

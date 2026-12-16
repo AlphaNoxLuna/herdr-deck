@@ -12,7 +12,7 @@
 // and it answers through io: emit(event), write(object for the CLI's stdin), log(text), status(state, kind?).
 
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
-import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
+import { SUBTASK_TOOLS, subtaskCard, subtaskDone, wholeSecs } from './subtasks.js'
 import { PLAN_OPTIONS } from './protocol.js'
 import { sessionTeller, waitList, lastWords, userEcho } from './adapterkit.js'
 
@@ -378,7 +378,11 @@ export function createClaude(opts, io) {
       // A Subtask in the foreground ends with its call's result, which comes right after this.
       subtasks.delete(m.tool_use_id)
       const steps = m.usage?.tool_uses
-      io.emit({ type: 'subtask', id: m.tool_use_id, ...under, status: m.status === 'completed' ? 'ok' : 'err', result: m.summary ?? '', ...(typeof steps === 'number' ? { steps } : {}) })
+      const secs = wholeSecs(m.usage?.duration_ms)
+      io.emit({
+        type: 'subtask', id: m.tool_use_id, ...under, status: m.status === 'completed' ? 'ok' : 'err', result: m.summary ?? '',
+        ...(typeof steps === 'number' ? { steps } : {}), ...(secs !== undefined ? { secs } : {}),
+      })
     }
   }
 

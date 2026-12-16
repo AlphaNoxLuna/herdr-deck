@@ -201,18 +201,18 @@ test('a Subtask is its card, its conversation left in its own log to read when o
   const log = lines(
     ca(0, [{ type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Survey layouts', prompt: 'List them', subagent_type: 'general-purpose' } }]),
     cu(1, [{ type: 'tool_result', tool_use_id: 'a1', content: [{ type: 'text', text: 'Two layouts.' }] }],
-      { toolUseResult: { status: 'completed', agentId: 'ag1', content: [{ type: 'text', text: 'Two layouts.' }], totalToolUseCount: 3 } }),
+      { toolUseResult: { status: 'completed', agentId: 'ag1', content: [{ type: 'text', text: 'Two layouts.' }], totalToolUseCount: 3, totalDurationMs: 64_000 } }),
     ca(2, [{ type: 'tool_use', id: 'a2', name: 'Agent', input: { description: 'Later', prompt: 'x', run_in_background: true } }]),
     cu(3, [{ type: 'tool_result', tool_use_id: 'a2', content: 'Async agent launched successfully.\nagentId: ag2' }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'ag2' } }),
     // As Claude Code 2.1.346 writes it: the report is the result; the summary only says it finished.
-    cu(4, '<task-notification>\n<task-id>ag2</task-id>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n<summary>Agent "Later" finished</summary>\n<result>Found two files.</result>\n<usage><subagent_tokens>9</subagent_tokens><tool_uses>2</tool_uses></usage>\n</task-notification>'),
+    cu(4, '<task-notification>\n<task-id>ag2</task-id>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n<summary>Agent "Later" finished</summary>\n<result>Found two files.</result>\n<usage><subagent_tokens>9</subagent_tokens><tool_uses>2</tool_uses><duration_ms>5200</duration_ms></usage>\n</task-notification>'),
     ca(5, [{ type: 'tool_use', id: 'a3', name: 'Task', input: { description: 'Never back', prompt: 'y', run_in_background: true } }]),
     cu(6, [{ type: 'tool_result', tool_use_id: 'a3', content: 'Async agent launched successfully.' }], { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'ag3' } }),
   )
   const items = historyItems('claude', historyEntries('claude', log, 0), { log: '/c/projects/-r/S.jsonl' })
   assert.deepEqual(items.map(({ line: _l, ...x }) => x), [
-    { t: 'subtask', id: 'a1', status: 'ok', title: 'Survey layouts', items: [], log: '/c/projects/-r/S.jsonl', result: 'Two layouts.', steps: 3, agent: 'ag1' },
-    { t: 'subtask', id: 'a2', status: 'ok', title: 'Later', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag2', result: 'Found two files.', steps: 2 },
+    { t: 'subtask', id: 'a1', status: 'ok', title: 'Survey layouts', items: [], log: '/c/projects/-r/S.jsonl', result: 'Two layouts.', steps: 3, secs: 64, agent: 'ag1' },
+    { t: 'subtask', id: 'a2', status: 'ok', title: 'Later', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag2', result: 'Found two files.', steps: 2, secs: 5 },
     // Its notice never came: the agent ended before it did.
     { t: 'subtask', id: 'a3', status: 'err', title: 'Never back', background: true, items: [], log: '/c/projects/-r/S.jsonl', agent: 'ag3' },
   ])
