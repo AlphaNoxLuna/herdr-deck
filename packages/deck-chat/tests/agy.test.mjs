@@ -441,6 +441,22 @@ test('/clear opens a new session in the chat, on the same model and mode, and th
   assert.equal(r.events.at(-1).type, 'turn_end')
 })
 
+test('a message sent immediately after a permission pick waits for acceptance and stops on refusal', async () => {
+  const r = await opened({ home: homeWith({ toolPermission: 'always-proceed' }) })
+  r.adapter.command({ type: 'mode', mode: 'auto' })
+  r.adapter.command({ type: 'send', text: 'wait' })
+  await flush()
+  assert.equal(r.req('session/prompt'), undefined)
+  await r.fail('session/set_mode', { code: -32602, message: 'Auto unavailable' })
+  assert.equal(r.req('session/prompt'), undefined)
+  assert.equal(r.events.at(-1).error, 'Auto unavailable')
+  r.adapter.command({ type: 'mode', mode: 'accept-edits' })
+  r.adapter.command({ type: 'send', text: 'try again' })
+  await flush()
+  await r.answer('session/set_mode', {})
+  assert.equal(r.req('session/prompt').params.prompt[0].text, 'try again')
+})
+
 test('the permission mode is the session’s own, switched with set_mode; the / menu is agy’s commands but logout', async () => {
   const r = await opened()
   r.adapter.command({ type: 'mode', mode: 'accept-edits' })

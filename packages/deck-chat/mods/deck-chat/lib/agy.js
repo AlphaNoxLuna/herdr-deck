@@ -176,6 +176,8 @@ export function createAgy(opts, io) {
   let available = []
   /** Why the session didn't open, for every message that then can't go. */
   let failed = null
+  /** Do not run the next message under the previous permissions after a refused pick. */
+  let modeError = null
   /** Resolves once the session is open (or failed to), and the end of the last turn handed over. */
   let ready = Promise.resolve()
   let chain = Promise.resolve()
@@ -502,6 +504,7 @@ export function createAgy(opts, io) {
   /** One message, once the session is open and the turn before it ended. */
   async function turn(cmd) {
     if (!sid) return finished(null, new Error(failed ?? 'no session'))
+    if (modeError) return finished(null, modeError)
     if (cmd.model || cmd.effort) await switchTo(cmd)
     if (session.model) io.emit({ type: 'meta', model: session.model, effort: session.effort ?? null })
     const prompt = [
@@ -534,8 +537,14 @@ export function createAgy(opts, io) {
 
   function setMode(mode) {
     return request('session/set_mode', { sessionId: sid, modeId: mode }).then(
-      () => tellSession({ permissionMode: mode }),
-      (err) => io.log(`permission mode ${mode} refused: ${words(err)}`),
+      () => {
+        modeError = null
+        tellSession({ permissionMode: mode })
+      },
+      (err) => {
+        modeError = err
+        io.log(`permission mode ${mode} refused: ${words(err)}`)
+      },
     )
   }
 
@@ -590,7 +599,7 @@ export function createAgy(opts, io) {
       } else if (cmd.type === 'answer') {
         answer(cmd)
       } else if (cmd.type === 'mode') {
-        ready.then(() => sid && setMode(cmd.mode))
+        ready = ready.then(() => sid && setMode(cmd.mode))
       }
     },
 
