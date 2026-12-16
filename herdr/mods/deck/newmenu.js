@@ -2,14 +2,14 @@
 // A built-in agent whose kind Deck settings put in Chat Mode starts as a chat (the deck-chat mod).
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
-import { spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from 'herdr'
+import { spaces, panes, terminals, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from 'herdr'
 import { palette, MONO, icon, tile, agentEntriesConfig, tr } from './ui.js'
 import { showMain } from './nav.js'
 import { openBrowserTab } from './browser.js'
 import { deckSettingsSpec } from './settings.js'
 import { MENU_WIDTH, MENU_PAD, ROW_H, HEADER_H, STATUS_H, MAX_HEIGHT, newMenuLayout, formatShortcut } from './lib/newmenu.js'
 import { enabledMenuAgents } from './lib/entries.js'
-import { MODES_KEY, readModes } from './lib/modes.js'
+import { MODES_KEY, PANES_KEY, chatIdOf, readModes } from './lib/modes.js'
 
 // Reuses Herdr's agent cache key so each machine's installed list shows immediately on open.
 const KNOWN = 'new-menu.agents'
@@ -90,16 +90,23 @@ export class NewMenu {
   render() {
     const t = palette()
     const space = spaces().find((s) => s.active)
-    const folder = panes().find((p) => p.focused)?.cwd || space?.folder
+    const all = panes()
+    const pane = all.find((p) => p.focused)
+    const folder = pane?.cwd || space?.folder
     const hasSpace = Boolean(space)
     const startTerminal = () => { showMain(); run('tab.new', { space: space?.id }) }
     const startBrowser = () => openBrowserTab({ space: space?.id, machine: space?.machine ?? null })
     const startAgent = (agent) => {
+      // A chat pane has no cwd. Inherit the folder of its own bridge, as shown in the pane header.
+      const chat = pane?.mod === 'deck-chat' ? shared(PANES_KEY)?.[pane.pane] : null
+      const host = chat && terminals().find((t) => chatIdOf(t.argv) === chat)
+      const chatCwd = host && (host.foreground?.cwd || all.find((p) => p.terminal === host.address)?.cwd || host.cwd)
       showMain()
       // The deck-chat pane opened as the new tab starts the chat there and then takes the tab.
       if (agent.source === 'builtin' && readModes(shared(MODES_KEY))[agent.key] === 'chat') {
-        run('tab.new', { space: space?.id, mod: 'deck-chat', props: { start: true, kind: agent.key, ...(folder ? { cwd: folder } : {}) } })
-      } else run('tab.new', { space: space?.id, argv: agent.run })
+        const cwd = chatCwd || folder
+        run('tab.new', { space: space?.id, mod: 'deck-chat', props: { start: true, kind: agent.key, ...(cwd ? { cwd } : {}) } })
+      } else run('tab.new', { space: space?.id, argv: agent.run, ...(chatCwd ? { folder: chatCwd } : {}) })
     }
     const openWorktree = (action, width, height) => () => openOverlay({
       mod: 'worktree', kind: 'dialog', width, height,

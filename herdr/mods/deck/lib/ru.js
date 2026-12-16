@@ -413,9 +413,6 @@ export const RU = {
   Chat: 'Чат',
   CLI: 'CLI',
   'Interaction mode': 'Режим работы',
-  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': 'Как показываются новые и запущенные агенты этого вида: в их собственном интерфейсе терминала или в панели чата.',
-  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': 'Агенты в покое переключаются сразу. Работающие и ждущие вас переключаются, когда закончится текущий ход. Чату нужен Node 22 или новее на машине агента; без него агент остаётся в CLI. Свои записи всегда работают в CLI.',
-  'Deck settings changed: this agent switches when its current turn ends': 'Настройки Deck изменились: агент переключится, когда закончится текущий ход',
-  'switch pending → Chat': 'ждёт переключения → Чат',
-  'switch pending → CLI': 'ждёт переключения → CLI',
+  'Open new agents in a terminal or a chat pane.': 'Открывать новых агентов в терминале или в чате.',
+  'Open agents keep their current mode. Terminal commands and custom entries always use CLI. Chat requires Node 22 or newer on the agent’s machine. Otherwise Deck opens the CLI.': 'Уже открытые агенты сохраняют свой режим. Команды терминала и пользовательские записи всегда используют CLI. Для чата на машине агента нужен Node 22 или новее. Иначе Deck откроет CLI.',
 }

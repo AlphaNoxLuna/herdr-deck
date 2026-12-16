@@ -10,4 +10,4 @@ Chat Mode 要为 Claude Code、Codex、Antigravity 提供逐字流式、真正�
 
 ## 后续影响
 
-- Agent 在 CLI Mode 和 Chat Mode 之间切换，等于结束进程、在另一种模式里 resume 同一个会话。
+- 切换运行中 Agent 的交互模式需要结束进程并恢复会话。因此，Deck 只在新建 Agent 时读取模式设置。已有 Agent 保持原模式，终端命令始终使用 CLI Mode。

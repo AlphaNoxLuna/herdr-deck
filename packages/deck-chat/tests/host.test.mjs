@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, ownCommands, cliSpawn, settling, resumeArgv, cliHostArgv } from '../mods/deck-chat/lib/host.js'
+import { hostArgv, hcRunArgs, bridgeArgs, handPath, newChatPane, cliArgv, ownCommands, cliSpawn, settling, resumeArgv } from '../mods/deck-chat/lib/host.js'
 
 // herdr-core starts programs with the non-interactive login environment, where node (nvm) and the
 // person's own `claude` wrapper are missing; an interactive login shell has both.
@@ -108,14 +108,6 @@ test('in CLI Mode each family goes on with a session its own way', () => {
   assert.deepEqual(resumeArgv('antigravity', 'c-1'), ['--resume', 'c-1'])
   assert.deepEqual(resumeArgv('claude', null), [])
   assert.deepEqual(resumeArgv('other', 'x'), [])
-})
-
-// A chat switched back to CLI Mode runs its agent the way Deck's menu does: in the person's
-// interactive shell (wrappers from their rc file work), which stays when the agent exits.
-test('an agent switched to CLI Mode runs in the person’s interactive login shell, which stays after it', () => {
-  assert.deepEqual(cliHostArgv('/bin/zsh', ['cme', '--resume', 's-1']), ['/bin/zsh', '-lic', '"$0" "$@"; exec "/bin/zsh" -l', 'cme', '--resume', 's-1'])
-  assert.deepEqual(cliHostArgv('/opt/homebrew/bin/fish', ['codex']), ['/bin/sh', '-lic', '"$0" "$@"; exec "/bin/sh" -l', 'codex'])
-  assert.deepEqual(cliHostArgv('/weird path/zsh', ['agy']), ['/bin/sh', '-lic', '"$0" "$@"; exec "/bin/sh" -l', 'agy'])
 })
 
 // On another machine Herdr can drop a pane split while the host terminal's adoption is still being

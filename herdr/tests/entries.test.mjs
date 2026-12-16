@@ -11,7 +11,6 @@ import {
   enabledMenuAgents,
   resolveRunningProgram,
   resolveEntryProtocol,
-  isCustomEntry,
   setBuiltinOverride,
   resetBuiltinOverride,
   upsertCustomEntry,
@@ -176,16 +175,6 @@ test('resolveRunningProgram and resolveEntryProtocol match custom entries by arg
 
   assert.equal(resolveEntryProtocol(null, ['wclaude', '--profile', 'work'], cfg), 'claude')
   assert.equal(resolveEntryProtocol(null, ['opencode'], cfg), null)
-})
-
-// Custom entries always run in CLI Mode: Deck settings' Chat Mode is for the built-in agents only.
-test('isCustomEntry tells a custom entry’s agent by its argv, whatever its protocol', () => {
-  const cfg = { '': { custom: [{ id: 'c-1', command: 'wclaude --profile work', protocol: 'claude' }, { id: 'c-2', command: 'cc-lite', protocol: 'generic' }] } }
-  assert.equal(isCustomEntry(null, ['wclaude', '--profile', 'work', '--resume', 'x'], cfg), true)
-  assert.equal(isCustomEntry(null, ['cc-lite'], cfg), true)
-  assert.equal(isCustomEntry(null, ['claude'], cfg), false)
-  assert.equal(isCustomEntry('mac-mini', ['cc-lite'], cfg), false)
-  assert.equal(isCustomEntry(null, null, cfg), false)
 })
 
 test('setBuiltinOverride strips null/undefined fields and clears empty override entries', () => {

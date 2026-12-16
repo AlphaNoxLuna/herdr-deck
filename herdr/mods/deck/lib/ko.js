@@ -413,9 +413,6 @@ export const KO = {
   Chat: '채팅',
   CLI: 'CLI',
   'Interaction mode': '상호작용 모드',
-  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': '이 종류의 에이전트(새로 시작하는 것과 실행 중인 것)를 보여 주는 방식: 자체 터미널 UI 또는 채팅 창.',
-  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': '쉬고 있는 에이전트는 바로 전환됩니다. 작업 중이거나 당신을 기다리는 에이전트는 현재 턴이 끝난 뒤 전환됩니다. 채팅에는 에이전트가 있는 머신에 Node 22 이상이 필요하며, 없으면 CLI에 남습니다. 사용자 정의 항목은 항상 CLI로 실행됩니다.',
-  'Deck settings changed: this agent switches when its current turn ends': 'Deck 설정이 바뀌었습니다: 이 에이전트는 현재 턴이 끝나면 전환됩니다',
-  'switch pending → Chat': '전환 대기 → 채팅',
-  'switch pending → CLI': '전환 대기 → CLI',
+  'Open new agents in a terminal or a chat pane.': '새 에이전트를 터미널이나 채팅 창에서 엽니다.',
+  'Open agents keep their current mode. Terminal commands and custom entries always use CLI. Chat requires Node 22 or newer on the agent’s machine. Otherwise Deck opens the CLI.': '이미 열린 에이전트는 현재 모드를 유지합니다. 터미널 명령과 사용자 지정 항목은 항상 CLI로 실행됩니다. 채팅에는 에이전트가 실행되는 기기에 Node 22 이상이 필요합니다. 없으면 CLI로 열립니다.',
 }

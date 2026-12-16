@@ -3,9 +3,8 @@
 import { div } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
 import { panes, props, run, home, spaces, window, shared } from 'herdr'
-import { palette, MONO, icon, iconButton, tile, programFor, machineTag, pill, statusLabel, switchTag, chatTag, tr } from './ui.js'
+import { palette, MONO, icon, iconButton, tile, programFor, machineTag, pill, statusLabel, chatTag, tr } from './ui.js'
 import { agentList, contextOf, rev } from './data.js'
-import { switchOf } from './modes.js'
 import { chatIdOf, PANES_KEY } from './lib/modes.js'
 import { kfmt, machineOf, tildify, duration, num } from './lib/format.js'
 import { BROWSER_TABS, browserTabKey } from './browser.js'
@@ -45,7 +44,6 @@ export class PaneHead {
     const branch = p.branch ?? (chat ? agent?.branch : null)
     const where = cwd ? (machine ? cwd : tildify(cwd, home())) : ''
     const st = p.status ?? (chat ? agent?.status : null)
-    const sw = agent ? switchOf(agent) : null
     const ink = p.focused ? t.foreground : t.muted
     return h_flex().id(`deck-pane-${id}`).size_full().pl(12).pr(6).gap(10).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .font_family(MONO).text_size(11.5).text_color(t.muted).overflow_hidden()
@@ -54,7 +52,6 @@ export class PaneHead {
       .child(p.mod && !(chat && agent) ? icon(browserMeta ? 'globe' : 'file', 14).text_color(t.muted) : tile(t, prog, 16))
       .child(div().flex_none().max_w(200).truncate().font_medium().text_color(ink).child(name))
       .when(Boolean(chat), (el) => el.child(chatTag(t)))
-      .when(Boolean(sw?.busy), (el) => el.child(switchTag(t, `deck-switch-${id}`, sw.to)))
       .when(Boolean(shownMachine), (el) => el.child(machineTag(t, shownMachine)))
       .child(div().min_w(0).truncate().text_color(t.dim).child(where))
       .when(Boolean(branch), (el) => el.child(h_flex().flex_none().gap(5).items_center()

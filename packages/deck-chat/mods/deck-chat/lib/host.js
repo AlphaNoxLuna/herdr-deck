@@ -80,17 +80,6 @@ export function resumeArgv(kind, id) {
 }
 
 /**
- * argv for a terminal that runs an agent in its terminal UI (CLI Mode) as Deck's menu does: in the
- * person's interactive login shell, so their rc file's PATH and wrappers apply, and that shell stays
- * once the agent exits.
- */
-export function cliHostArgv(shell, argv) {
-  const named = SH_LIKE.has(String(shell ?? '').split('/').pop()) && /^[\w./-]+$/.test(String(shell))
-  const sh = named ? shell : '/bin/sh'
-  return [sh, '-lic', `"$0" "$@"; exec "${sh}" -l`, ...argv]
-}
-
-/**
  * The argv that starts agent `kind` ('claude', 'codex', 'antigravity') in its terminal UI on
  * `machine` (null: this computer), as Deck's New menu does: the command `entries`
  * (shared `deck.agentEntries`) gives it there, else the one Herdr's program table runs (`known`:

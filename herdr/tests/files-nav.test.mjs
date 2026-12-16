@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
-// Intercept Herdr/GPUI runtime imports so the real Files view and nav.js run under Node.
+// Intercept Herdr/GPUI runtime imports so the real Deck views run under Node.
 const RUNTIME_KEY = '__herdrFilesNavTestRuntime'
 const ls = new Map()
 globalThis.localStorage = {
@@ -75,6 +75,7 @@ class StubTextState {
   focus() {}
   blur() {}
   set_selected_range() {}
+  set_auto_grow() {}
   release() {}
 }
 
@@ -84,6 +85,9 @@ globalThis[RUNTIME_KEY] = {
     setShared: (k, v) => { herdrState.shared[k] = v; return null },
     spaces: () => herdrState.spaces,
     panes: () => herdrState.panes,
+    terminals: () => herdrState.terminals ?? [],
+    keys: () => [],
+    knownAgents: async () => [],
     focused: () => herdrState.focused,
     agents: () => herdrState.agents,
     machines: () => herdrState.machines,
@@ -95,12 +99,12 @@ globalThis[RUNTIME_KEY] = {
     window: () => herdrState.window,
     checking: () => herdrState.checking,
     props: () => ({ part: 'files' }),
-    run: () => null,
-    openOverlay: () => 'ov-1',
+    run: (name, args) => { if (name === 'tab.new') herdrState.newTab = args },
+    openOverlay: (spec) => { herdrState.overlay = spec; return 'ov-1' },
     closeOverlay: () => null,
     notify: () => 'n-1',
     exec: async () => ({ code: 0, stdout: '', stderr: '' }),
-    hc: async () => ({ code: 0, stdout: '', stderr: '' }),
+    hc: async () => ({ code: 0, stdout: '{}', stderr: '' }),
     readTextFile: async () => null,
     watchFolder: () => {
       let resolve
@@ -129,11 +133,11 @@ globalThis[RUNTIME_KEY] = {
 
 const herdrStubUrl = 'data:text/javascript,' + encodeURIComponent(
   `const h = globalThis[${JSON.stringify(RUNTIME_KEY)}].herdr;
-   export const { shared, setShared, spaces, panes, focused, agents, machines, layout, settings, theme, home, appHome, window, checking, props, run, openOverlay, closeOverlay, notify, exec, hc, readTextFile, watchFolder } = h;`
+   export const { shared, setShared, spaces, panes, focused, agents, machines, layout, settings, theme, home, appHome, window, checking, props, run, openOverlay, closeOverlay, notify, exec, hc, readTextFile, watchFolder, terminals, keys, knownAgents, pickFiles, writeTextFile, setAgentOrder, nextCommand } = h;`
 )
 const gpuiStubUrl = 'data:text/javascript,' + encodeURIComponent(
   `const g = globalThis[${JSON.stringify(RUNTIME_KEY)}].gpui;
-   export const { View, div, svg, image, h_flex, v_flex, Input, Editor, TextView, InputState, TextareaState, EditorState, ScrollHandle, WebSocket } = g;`
+   export const { View, div, svg, image, h_flex, v_flex, Input, Editor, TextView, InputState, TextareaState, EditorState, ScrollHandle, WebSocket, Textarea, Popup, Popover } = g;`
 )
 const loaderUrl = 'data:text/javascript,' + encodeURIComponent(
   `export async function resolve(specifier, context, nextResolve) {
@@ -146,9 +150,14 @@ const loaderUrl = 'data:text/javascript,' + encodeURIComponent(
 register(loaderUrl)
 
 const { Files } = await import('../mods/deck/files.js')
+const { NewMenu } = await import('../mods/deck/newmenu.js')
+const { Agents } = await import('../mods/deck/agents.js')
+const { DeckSettings } = await import('../mods/deck/settings.js')
+const { ChatPane } = await import('../../packages/deck-chat/mods/deck-chat/pane.js')
 
 function makeCx() {
   const timers = []
+  const intervals = []
   let stopped = false
   const cx = {
     focus_handle: () => ({ focus() {}, is_focused: () => false }),
@@ -158,7 +167,11 @@ function makeCx() {
     write_to_clipboard: () => {},
     spawn: (fn) => { Promise.resolve().then(() => fn(cx)) },
     sleep: () => Promise.resolve(),
-    timer: { every: () => {}, after: (ms, fn) => timers.push({ ms, fn }) },
+    timer: { every: (_, fn) => intervals.push(fn), after: (ms, fn) => timers.push({ ms, fn }) },
+    async _tick() {
+      for (const fn of intervals) fn(cx)
+      await new Promise((resolve) => setImmediate(resolve))
+    },
     _flushTimers() { while (timers.length) timers.shift().fn(cx) },
     _resetStop() { stopped = false },
     _stopped() { return stopped },
@@ -197,6 +210,9 @@ function resetState({ spaces, panes, focused, roots = {} }) {
   herdrState.shared = { 'deck.files.roots': { ...roots } }
   herdrState.spaces = spaces
   herdrState.panes = panes
+  herdrState.terminals = []
+  herdrState.agents = []
+  herdrState.newTab = null
   herdrState.focused = focused
 }
 
@@ -272,4 +288,89 @@ test('parent navigation works when initial render has no active space yet or fal
   view.render(cx)
   assert.equal(view.root, '/Users/me')
   assert.equal(herdrState.shared['deck.files.roots']['sp-1'], '/Users/me')
+})
+
+test('the New menu starts agents in the focused chat’s folder, even with two hosts in the tab', () => {
+  const chat = { pane: 'chat', tab: 'tb', mod: 'deck-chat', focused: true, terminal: null }
+  resetState({
+    spaces: [{ id: 'sp', active: true, folder: '/old', machine: null }],
+    panes: [{ tab: 'tb', terminal: 't1', cwd: '/other' }, { tab: 'tb', terminal: 't2', cwd: '/current' }, chat],
+    focused: { space: 'sp', tab: 'tb', pane: chat.pane, cwd: null },
+  })
+  herdrState.terminals = ['t1', 't2'].map((address) => ({
+    address, argv: ['node', '/deck-chat/bridge.mjs', '--hand', `/tmp/${address}.json`],
+  }))
+  herdrState.shared['deck.chat.panes'] = { chat: 't2' }
+  herdrState.shared['deck.chat.modes'] = { antigravity: 'chat' }
+  herdrState.shared['new-menu.agents'] = { '': [{ key: 'antigravity', installed: true }, { key: 'codex', installed: true }] }
+  const cx = makeCx()
+  const start = (kind) => {
+    herdrState.newTab = null
+    click(new NewMenu(cx).render(), `nm-agent-${kind}`, cx)
+    return herdrState.newTab
+  }
+  assert.equal(start('antigravity').props.cwd, '/current')
+  assert.equal(start('codex').folder, '/current')
+
+  herdrState.terminals[1].foreground = { cwd: '/current/subdir' }
+  assert.equal(start('antigravity').props.cwd, '/current/subdir')
+
+  herdrState.shared['deck.chat.panes'] = {}
+  assert.equal(start('antigravity').props.cwd, '/old')
+  assert.equal(start('codex').folder, undefined)
+
+  chat.focused = false
+  herdrState.panes[0].focused = true
+  assert.equal(start('antigravity').props.cwd, '/other')
+  assert.equal(start('codex').folder, undefined)
+})
+
+test('Chat mode only opens new Deck agents as chats, including when Codex is running in a shell', async () => {
+  const pane = { pane: 'p', terminal: 't', focused: true, cwd: '/work' }
+  resetState({ spaces: [{ id: 'sp', active: true }], panes: [pane], focused: pane })
+  herdrState.shared['new-menu.agents'] = { '': [{ key: 'codex', installed: true }] }
+  herdrState.terminals = [{ address: 't', argv: ['/bin/zsh', '-l'], foreground: { argv: ['codex'] } }]
+  herdrState.agents = [{ address: 't', pane: 'p', app: 'codex', status: 'working' }]
+  herdrState.overlay = null
+  const cx = makeCx()
+  new Agents(cx)
+  const settings = new DeckSettings(cx)
+  settings.pickMode('codex', 'chat')
+  click(new NewMenu(cx).render(), 'nm-agent-codex', cx)
+  assert.equal(herdrState.newTab.mod, 'deck-chat')
+  assert.equal(herdrState.newTab.props.kind, 'codex')
+  for (const status of ['working', 'blocked', 'idle']) {
+    herdrState.agents[0].status = status
+    await cx._tick()
+    assert.equal(herdrState.overlay, null)
+  }
+
+  // A new command typed into another shell after Chat was selected also stays in its terminal.
+  herdrState.panes.push({ pane: 'p2', terminal: 't2', cwd: '/work' })
+  herdrState.terminals.push({ address: 't2', argv: ['/bin/zsh', '-l'], foreground: { argv: ['codex'] } })
+  herdrState.agents.push({ address: 't2', pane: 'p2', app: 'codex', status: 'idle' })
+  await cx._tick()
+  assert.equal(herdrState.overlay, null)
+})
+
+test('picking CLI leaves an open chat running even after the turn ends', async () => {
+  const pane = { pane: 'p', tab: 'tb', mod: 'deck-chat', focused: true }
+  resetState({ spaces: [{ id: 'sp', active: true, tabs: [{ id: 'tb' }] }], panes: [pane], focused: pane })
+  herdrState.shared['deck.chat.panes'] = { p: 'c1' }
+  herdrState.shared['deck.chat.modes'] = { codex: 'chat' }
+  herdrState.shared['new-menu.agents'] = { '': [{ key: 'codex', installed: true }] }
+  const cx = makeCx()
+  // Skip the bridge connection and command loop. Run the pane's regular timers with a live chat.
+  const chat = new ChatPane({ ...cx, spawn() {} }, { id: 'c1', kind: 'codex', terminal: 'host' })
+  const sent = []
+  chat.conn.state = 'live'
+  chat.conn.send = (cmd) => sent.push(cmd)
+  chat.conn.chat.turn = { since: 1 }
+  new DeckSettings(cx).pickMode('codex', 'cli')
+  click(new NewMenu(cx).render(), 'nm-agent-codex', cx)
+  assert.deepEqual(herdrState.newTab.argv, ['codex'])
+  await cx._tick()
+  chat.conn.chat.turn = null
+  await cx._tick()
+  assert.deepEqual(sent, [])
 })

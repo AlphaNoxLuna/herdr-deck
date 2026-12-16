@@ -9,7 +9,7 @@ import { pickAccent } from './nav.js'
 import { LANGS } from './lib/i18n.js'
 import { ACCENTS, DEFAULT_ACCENT, accentLabel, accentTone, parseAppearanceJson, patchAppearanceJson } from './lib/theme.js'
 import { resolveMachineEntries } from './lib/entries.js'
-import { MODES_KEY, STAY_KEY, CHAT_KINDS, readModes, withMode, withoutStays } from './lib/modes.js'
+import { MODES_KEY, CHAT_KINDS, readModes, withMode } from './lib/modes.js'
 import { AgentEntriesSection } from './entries.js'
 
 const SECTIONS = ['appearance', 'agents', 'chat', 'language']
@@ -164,12 +164,10 @@ export class DeckSettings {
         .child(tr('Herdr’s own menus and dialogs follow Herdr, not this setting.')))
   }
 
-  /** A kind's Interaction Mode: every part follows at once, and its running agents switch (modes.js). */
+  /** The mode Deck uses the next time it starts this kind of agent. */
   pickMode(kind, mode) {
     if (checking()) return
     setShared(MODES_KEY, withMode(shared(MODES_KEY), kind, mode))
-    // Machines and sessions that kept this kind in CLI Mode get another try.
-    setShared(STAY_KEY, withoutStays(shared(STAY_KEY), kind))
   }
 
   chatBody(t) {
@@ -184,14 +182,14 @@ export class DeckSettings {
         .child(v_flex().flex_1().min_w(0).gap(3)
           .child(div().text_size(13.5).text_color(t.foreground).child(e.defaultName))
           .child(div().text_size(12).line_height('17px').text_color(t.muted)
-            .child(tr('How new and running agents of this kind are shown: their own terminal UI, or a chat pane.'))))
+            .child(tr('Open new agents in a terminal or a chat pane.'))))
         .child(div().flex_none().child(seg(t, `ds-chat-${k}`, choices, modes[k], (v) => this.pickMode(k, v), { h: 28, size: 11.5 })))
     })
     return v_flex().w_full()
       .child(div().px(2).pb(8).text_size(13).font_semibold().text_color(t.foreground).child(tr('Interaction mode')))
       .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.surface).children(rows))
       .child(div().px(2).pt(10).text_size(12).line_height('19px').text_color(t.muted)
-        .child(tr('Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.')))
+        .child(tr('Open agents keep their current mode. Terminal commands and custom entries always use CLI. Chat requires Node 22 or newer on the agent’s machine. Otherwise Deck opens the CLI.')))
   }
 
   render(cx) {

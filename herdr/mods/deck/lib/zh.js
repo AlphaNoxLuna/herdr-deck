@@ -413,9 +413,6 @@ export const ZH = {
   Chat: '聊天',
   CLI: 'CLI',
   'Interaction mode': '交互模式',
-  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': '这一种 Agent（新开的和运行中的）怎么显示：自己的终端界面，或聊天窗格。',
-  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': '空闲的 Agent 立刻切换；正在跑或在等你的，在当前这一轮结束后切换。聊天模式要求 Agent 所在机器装有 Node 22 或更新版本，没有就留在 CLI。自定义条目始终是 CLI。',
-  'Deck settings changed: this agent switches when its current turn ends': 'Deck 设置已改：这个 Agent 在当前这一轮结束后切换',
-  'switch pending → Chat': '待切换 → 聊天',
-  'switch pending → CLI': '待切换 → CLI',
+  'Open new agents in a terminal or a chat pane.': '新建 Agent 时使用终端或聊天窗格。',
+  'Open agents keep their current mode. Terminal commands and custom entries always use CLI. Chat requires Node 22 or newer on the agent’s machine. Otherwise Deck opens the CLI.': '已打开的 Agent 保持原模式。终端命令和自定义条目始终使用 CLI。聊天需要 Agent 所在机器安装 Node 22 或更高版本，否则使用 CLI。',
 }
