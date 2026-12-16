@@ -9,7 +9,7 @@
 import { decodeSessionLog } from './sessionlog.js'
 import { claudeCard, claudeDone, claudeTodos, claudeQuestions, nextTasks } from './claudetools.js'
 import { codexEntries, codexItems } from './codextools.js'
-import { SUBTASK_TOOLS, subtaskCard, subtaskDone } from './subtasks.js'
+import { SUBTASK_TOOLS, subtaskCard, subtaskDone, wholeSecs } from './subtasks.js'
 import { agyHistoryItems, agyEntries } from './agytools.js'
 import { packetItems } from './packet.js'
 import { putTodo } from './tools.js'
@@ -142,7 +142,7 @@ const lineOf = (id) => Number(/^l(\d+)/.exec(id)?.[1] ?? 0)
 
 /**
  * The entries of lines read from `start` on (lib/sessionlog.js), with ids that hold across pages.
- * Claude's also have `notice { call, status, text, steps? }`: the harness saying a Subtask that ran in the
+ * Claude's also have `notice { call, status, text, steps?, secs? }`: the harness saying a Subtask that ran in the
  * background ended (a `<task-notification>` the reader of the log never sees as a message); and
  * Antigravity's `notice { from, text }`, a subagent's message (lib/agytools.js agyEntries).
  */
@@ -172,10 +172,12 @@ function claudeNotices(text, start) {
       const call = tag('tool-use-id')
       // The report is its result; the summary only says that it finished.
       const steps = Number(tag('tool_uses') ?? NaN)
+      const secs = wholeSecs(Number(tag('duration_ms') ?? NaN))
       if (call) {
         out.push({
           id: `l${i + start}.n`, kind: 'notice', ...(d.timestamp ? { at: d.timestamp } : {}), call,
           status: tag('status') ?? '', text: tag('result') ?? tag('summary') ?? '', ...(Number.isFinite(steps) ? { steps } : {}),
+          ...(secs !== undefined ? { secs } : {}),
         })
       }
     }
@@ -216,7 +218,12 @@ function claudeItems(entries, { log } = {}) {
       // A Subtask that ran in the background ended.
       // One the person sent on again may report more than once: the last report stands.
       const i = items.findIndex((x) => x.t === 'subtask' && x.id === e.call && x.background)
-      if (i >= 0) items[i] = { ...items[i], status: e.status === 'completed' ? 'ok' : 'err', result: e.text, ...(e.steps !== undefined ? { steps: e.steps } : {}) }
+      if (i >= 0) {
+        items[i] = {
+          ...items[i], status: e.status === 'completed' ? 'ok' : 'err', result: e.text,
+          ...(e.steps !== undefined ? { steps: e.steps } : {}), ...(e.secs !== undefined ? { secs: e.secs } : {}),
+        }
+      }
     }
     else if (e.kind === 'boundary') items.push({ t: 'divider', id, kind: e.boundary, line })
     else if (e.kind === 'error' && !e.aborted && e.text) items.push({ t: 'status', id, text: e.text, line })

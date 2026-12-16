@@ -36,6 +36,10 @@ _避免_：Subagent、Child Agent
 由 **Agent** 在自身进程内派出、拥有独立子对话的子任务（如 Claude 的 Task 工具），不占终端，区别于 **Helper**。
 _避免_：Subagent、Sidechain
 
+**Process Group**：
+**Chat Mode** 里同一 **Agent** 连续的思考与工具调用（不含文件改动和 **Subtask**）合成的一行摘要。
+_避免_：Tool Group、Activity、Steps Block
+
 ### Agent 交接
 
 **Handoff Packet**：

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { splitMarkdown, fenceLang } from '../mods/deck-chat/lib/markdown.js'
+import { splitMarkdown, fenceLang, plainHtml } from '../mods/deck-chat/lib/markdown.js'
 
 test('an answer splits into its prose and its fenced code blocks', () => {
   const md = 'Fixed it:\n\n```js\n  return exp * 1000 <= clock.now()\n```\n\nThat is all.'
@@ -50,4 +50,14 @@ test('a fence’s language names the editor’s', () => {
   assert.equal(fenceLang('yml'), 'yaml')
   assert.equal(fenceLang('rust'), 'rust')
   assert.equal(fenceLang(''), 'txt')
+})
+
+test('plain text shows as written in a TextView: markup escaped, lines and runs of spaces kept', () => {
+  assert.equal(plainHtml('a < b && <i>x</i>'), 'a &lt; b &amp;&amp; &lt;i&gt;x&lt;/i&gt;')
+  assert.equal(plainHtml('one\ntwo\n\nthree'), 'one<br>two<br><br>three')
+  assert.equal(plainHtml('a   b'), 'a &nbsp;&nbsp;b')
+  // Output keeps its columns: spaces at a line's start, and tabs, don't collapse.
+  assert.equal(plainHtml('  ✓ a\n\tb'), '&nbsp;&nbsp;✓ a<br>&nbsp;&nbsp;&nbsp;&nbsp;b')
+  assert.equal(plainHtml('"q" \'s\''), '&quot;q&quot; &#39;s&#39;')
+  assert.equal(plainHtml(''), '')
 })

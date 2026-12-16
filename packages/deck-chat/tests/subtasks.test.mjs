@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   SUBTASK_TOOLS, subtaskCard, subtaskDone, subtaskReport, subtaskStep, subtaskSteps, findSubtask,
-  subtaskItems, subtaskLogArgs,
+  subtaskItems, subtaskLogArgs, reportOnly, subtaskStats,
 } from '../mods/deck-chat/lib/subtasks.js'
 
 // A real subagent's log (`claude -p` 2.1.346, haiku): its prompt, one harness line of each kind it
@@ -28,12 +28,12 @@ test('a Subtask card is titled with what it was asked to do, and says when it ru
   assert.deepEqual(subtaskCard({ prompt: 'Find every caller\nof clock.now()' }), { title: 'Find every caller' })
 })
 
-test('a Subtask that finished reports what its agent wrote and how many tools it used', () => {
+test('a Subtask that finished reports what its agent wrote, how many tools it used and how long it took', () => {
   const block = { type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: '  <tools-used-before-summary>Bash</tools-used-before-summary>\n  \n[Subagent hand-back] The text below is the final report. The report follows:\n  a.txt\n  b.txt\nagentId: afbcab4d48e2f5f64 (use SendMessage …)\n<usage>subagent_tokens: 21634\ntool_uses: 1\nduration_ms: 3336</usage>' }] }
-  const extra = { status: 'completed', agentId: 'afbcab4d48e2f5f64', content: [{ type: 'text', text: 'a.txt\nb.txt' }], totalToolUseCount: 1 }
-  assert.deepEqual(subtaskDone(block, extra), { status: 'ok', result: 'a.txt\nb.txt', steps: 1, agent: 'afbcab4d48e2f5f64' })
-  // A log line without the tool's own result: the report comes out of the frame around it.
-  assert.deepEqual(subtaskDone(block, undefined), { status: 'ok', result: 'a.txt\nb.txt', steps: 1, agent: 'afbcab4d48e2f5f64' })
+  const extra = { status: 'completed', agentId: 'afbcab4d48e2f5f64', content: [{ type: 'text', text: 'a.txt\nb.txt' }], totalToolUseCount: 1, totalDurationMs: 64_400 }
+  assert.deepEqual(subtaskDone(block, extra), { status: 'ok', result: 'a.txt\nb.txt', steps: 1, secs: 64, agent: 'afbcab4d48e2f5f64' })
+  // A log line without the tool's own result: the report, count and time come out of the frame around it.
+  assert.deepEqual(subtaskDone(block, undefined), { status: 'ok', result: 'a.txt\nb.txt', steps: 1, secs: 3, agent: 'afbcab4d48e2f5f64' })
 })
 
 test('a Subtask started in the background has not finished when its call returns', () => {
@@ -68,6 +68,29 @@ test('a Subtask counts its steps as it goes, and takes the count its agent repor
   const tool = (id) => ({ t: 'tool', id, status: 'ok', body: { kind: 'read', path: 'a' } })
   assert.equal(subtaskSteps({ items: [{ t: 'user', id: 'u', text: 'x' }, tool('a'), tool('b'), { t: 'text', id: 'x', md: 'done' }] }), 2)
   assert.equal(subtaskSteps({ items: [tool('a')], steps: 4 }), 4)
+})
+
+test('a Subtask whose agent tells nothing of its conversation has its report as the only message', () => {
+  const opaque = { t: 'subtask', id: 'g', status: 'ok', title: 'Scan', items: [], opaque: true, result: 'Button and Tabs.' }
+  assert.deepEqual(reportOnly(opaque), [{ t: 'text', id: 'g:report', md: 'Button and Tabs.', streaming: false }])
+  // Not before it reports, nor when its conversation came or its log can be read.
+  assert.deepEqual(reportOnly({ ...opaque, result: undefined, status: 'running' }), [])
+  assert.deepEqual(reportOnly({ ...opaque, items: [{ t: 'text', id: 'x', md: 'hi' }] }), [])
+  assert.deepEqual(reportOnly({ ...opaque, opaque: false, agent: 'ag1' }), [])
+  // A Subtask whose log couldn't be read still has its report.
+  assert.deepEqual(reportOnly({ ...opaque, opaque: false, agent: 'ag1' }, { unreadable: true }), [{ t: 'text', id: 'g:report', md: 'Button and Tabs.', streaming: false }])
+})
+
+test('a Subtask line says as much as its agent reports: steps and time, steps counted, or nothing', () => {
+  const tool = (id) => ({ t: 'tool', id, status: 'ok', body: { kind: 'read', path: 'a' } })
+  // Claude's: the count and time it reported.
+  assert.deepEqual(subtaskStats({ steps: 4, secs: 64, items: [] }, []), { steps: 4, secs: 64 })
+  // Codex's: its tool calls counted, no time.
+  assert.deepEqual(subtaskStats({ items: [tool('a'), tool('b')] }, [tool('a'), tool('b')]), { steps: 2, secs: null })
+  // From history, its log not read yet: no count to give.
+  assert.deepEqual(subtaskStats({ items: [] }, []), { steps: null, secs: null })
+  // Antigravity's: nothing.
+  assert.deepEqual(subtaskStats({ opaque: true, items: [] }, [{ t: 'text', id: 'r', md: 'done' }]), { steps: null, secs: null })
 })
 
 test('a path of Subtask ids finds the Subtask inside Subtasks', () => {

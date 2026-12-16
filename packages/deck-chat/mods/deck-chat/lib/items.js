@@ -18,7 +18,7 @@
 //                                             Packet shows as this line and the person's own words)
 //   { t: 'meta', model, effort }              the model (by name) and effort a turn runs on
 //   { t: 'approval' | 'question', … }         a card the agent waits on (lib/asks.js)
-//   { t: 'subtask', status, title, items, background?, agent?, result?, steps?, opaque? }
+//   { t: 'subtask', status, title, items, background?, agent?, result?, steps?, secs?, opaque? }
 //                                             work handed to a subagent (lib/subtasks.js): items are
 //                                             its own conversation, made of these same items; opaque:
 //                                             the agent tells nothing of that conversation

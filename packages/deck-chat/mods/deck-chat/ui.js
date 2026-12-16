@@ -8,3 +8,4 @@ export const icon = (name, size = 15) => svg(`mods/deck-chat/icons/${name}.svg`)
 
 /** A small ring that turns: work in progress. */
 export const spinner = (t, size = 12) => icon('spinner', size).text_color(t.accent).spin(800)
+
