@@ -46,6 +46,10 @@ test('a chat that starts with a message tells the bridge the file it is in', () 
   assert.deepEqual(bridgeArgs({ kind: 'codex', hand: '/h.json', first: '/tmp/herdr-handoffs/x.first.json' }), ['--kind', 'codex', '--hand', '/h.json', '--first', '/tmp/herdr-handoffs/x.first.json'])
 })
 
+test('a chat handed to another family tells the bridge the permission mode its agent starts in', () => {
+  assert.deepEqual(bridgeArgs({ kind: 'claude', hand: '/h.json', mode: 'bypassPermissions' }), ['--kind', 'claude', '--hand', '/h.json', '--mode', 'bypassPermissions'])
+})
+
 // A chat starts its agent's CLI the way Deck's menu starts it in CLI Mode: with the person's own
 // command on that machine, if Deck's settings give one; otherwise the bridge runs the CLI itself.
 test('a chat starts its CLIs with the person’s own commands, which the bridge is told with their shell', () => {

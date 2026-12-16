@@ -383,6 +383,19 @@ test('the model a transcript last ran on is its last reply’s', () => {
   assert.equal(lastModel('{"type":"USER_INPUT"}\nnot json'), null)
 })
 
+test('a chat handed over switches its new session to the mode carried over to it before the first message goes', async () => {
+  const r = harness({ mode: 'accept-edits' })
+  r.adapter.start()
+  await r.answer('initialize', INIT)
+  r.adapter.command({ type: 'send', text: 'go on' })
+  await r.answer('session/new', NEW)
+  assert.deepEqual(r.req('session/set_mode').params, { sessionId: NEW.sessionId, modeId: 'accept-edits' })
+  assert.equal(r.req('session/prompt'), undefined, 'the message waits for the mode')
+  await r.answer('session/set_mode', {})
+  assert.equal(r.req('session/prompt').params.sessionId, NEW.sessionId)
+  assert.equal(r.events.filter((e) => e.type === 'session' && e.permissionMode).at(-1).permissionMode, 'accept-edits')
+})
+
 test('/clear opens a new session in the chat, on the same model and mode, and the old one falls silent', async () => {
   const r = await opened()
   r.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: NEW.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } } })

@@ -3,7 +3,7 @@
 // agent's state to Herdr with OSC 7501 and logs what happens in the terminal. Node 22 or newer, and
 // only Node's own modules.
 //
-//   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>] [--first <file>]
+//   node bridge.mjs --kind claude --hand <handshake file> [--model <m>] [--session <id> | --resume <id>] [--first <file>] [--mode <m>]
 //                   [--cli <JSON { kind: argv }> [--shell <login shell>]]
 //
 // --cli holds the person's own commands by family (Deck's settings, as `cme`): the CLI starts with its
@@ -15,8 +15,9 @@
 // bridge also keeps ~/.cache/herdr-deck/chat/sessions/<pid>.txt, which tells Deck's usage collector the
 // session its CLI runs (lib/sessionfile.js). --first names a file holding the message the agent starts
 // with (a Handoff Packet, lib/handoff.js `firstText`): the bridge reads and removes it, and sends it
-// as soon as the agent starts. It also lists the other agent families' models for the model picker
-// (lib/catalogs.js).
+// as soon as the agent starts. --mode is the permission mode the agent starts in, in its family's
+// words (a chat handed over keeps the old agent's, lib/models.js `carriedMode`). It also lists the
+// other agent families' models for the model picker (lib/catalogs.js).
 
 const major = Number(process.versions.node.split('.')[0])
 if (major < 22) {
@@ -38,6 +39,7 @@ const { createSessionFile, SESSION_DIR } = await import('./lib/sessionfile.js')
 const { firstCommand } = await import('./lib/handoff.js')
 const { createCatalogs } = await import('./lib/catalogs.js')
 const { cliSpawn } = await import('./lib/host.js')
+const { agySettings } = await import('./lib/agy.js')
 
 /** A bridge no pane ever reached (its launch was cut short) ends after this long. */
 const ORPHAN_MS = 120_000
@@ -53,13 +55,14 @@ const { values: opt } = parseArgs({
     session: { type: 'string' },
     resume: { type: 'string' },
     first: { type: 'string' },
+    mode: { type: 'string' },
     cli: { type: 'string' },
     shell: { type: 'string' },
   },
 })
 const family = ADAPTERS[opt.kind]
 if (!family || !opt.hand) {
-  process.stderr.write(`usage: node bridge.mjs --kind ${Object.keys(ADAPTERS).join('|')} --hand <file> [--model m] [--session id | --resume id] [--first file] [--cli json [--shell sh]]\n`)
+  process.stderr.write(`usage: node bridge.mjs --kind ${Object.keys(ADAPTERS).join('|')} --hand <file> [--model m] [--session id | --resume id] [--first file] [--mode m] [--cli json [--shell sh]]\n`)
   process.exit(2)
 }
 
@@ -114,6 +117,7 @@ const io = {
 const adapter = family.create({
   cwd: process.cwd(),
   model: opt.model,
+  mode: opt.mode,
   resume: opt.resume,
   sessionId: opt.resume ? undefined : (opt.session ?? randomUUID()),
 }, io)
@@ -181,6 +185,9 @@ cli.on('error', (err) => {
 })
 cli.on('exit', cliEnded)
 adapter.start()
+// agy's default mode asks as its settings say: with always-proceed, never. A chat of another family
+// may be handed to agy here, so the permission chip hears it too (agy's own session says it itself).
+if (opt.kind !== 'antigravity' && agySettings(homedir()).toolPermission === 'always-proceed') io.emit({ type: 'session', alwaysProceed: true })
 if (first) {
   log('the chat starts with a message of its own (a Handoff Packet)')
   onCommand(first)

@@ -111,6 +111,7 @@ export function createClaude(opts, io) {
   if (opts.resume) args.push('--resume', opts.resume)
   else if (opts.sessionId) args.push('--session-id', opts.sessionId)
   if (opts.model) args.push('--model', opts.model)
+  if (opts.mode) args.push('--permission-mode', opts.mode)
 
   /** What the pane was last told about the session, so an unchanged init line says nothing. */
   const { session, tell: tellSession } = sessionTeller(io)

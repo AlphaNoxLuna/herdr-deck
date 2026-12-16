@@ -284,6 +284,8 @@ export function createAgy(opts, io) {
         opened(await request(how, { ...params, sessionId: opts.resume }), opts.resume)
       } else {
         opened(await request('session/new', params))
+        // A chat handed over starts in the mode carried over to it, before its first message goes.
+        if (opts.mode && opts.mode !== session.permissionMode) await setMode(opts.mode)
       }
       const want = opts.resume
         ? lastModel(readTail(transcriptOf(opts.home ?? homedir(), opts.resume)))

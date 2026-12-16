@@ -32,11 +32,12 @@ export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
 
 /** resume: the id of a session the chat takes over, which the CLI then goes on writing. first: a
  * file on the bridge's machine holding the message the chat sends first (lib/handoff.js `firstText`:
- * a Handoff Packet). cli: the person's own commands by family (ownCommands), which the bridge starts
+ * a Handoff Packet). mode: the permission mode the agent starts in (a chat handed over). cli: the person's own commands by family (ownCommands), which the bridge starts
  * its CLI and asks the others for their models with, in `shell`, their login shell. */
-export function bridgeArgs({ kind, hand, model, resume, first, cli, shell }) {
+export function bridgeArgs({ kind, hand, model, resume, first, mode, cli, shell }) {
   return [
     '--kind', kind, '--hand', hand, ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...(first ? ['--first', first] : []),
+    ...(mode ? ['--mode', mode] : []),
     ...(cli && Object.keys(cli).length ? ['--cli', JSON.stringify(cli), ...(shell ? ['--shell', shell] : [])] : []),
   ]
 }
