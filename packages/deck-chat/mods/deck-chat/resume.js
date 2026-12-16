@@ -1,7 +1,7 @@
 // Taking a session over in a chat: `claude --resume <id>` (Codex: thread/resume) in a new chat, which
 // then shows the session's history and goes on writing the same session file. A session some other
 // process has open (a terminal running `claude --resume`, another chat) is refused, naming the
-// terminal that has it (lib/takeover.js). Deck switching an agent to Chat Mode (convert.js) is the way in.
+// terminal that has it (lib/takeover.js).
 import { exec, hc, focused, spaces, terminals } from 'herdr'
 import { tr } from './ui.js'
 import { newChat } from './launch.js'
@@ -33,7 +33,7 @@ async function machineTerminals(on) {
 }
 
 /** Why a session in use can't be taken over, in words: { error, terminal? }. */
-export async function refusal(busy, on) {
+async function refusal(busy, on) {
   if (busy.by === 'recent') return { error: tr('This session was written {n} s ago, perhaps by a program Deck can’t see. Try again in a moment.', { n: busy.age }) }
   const terms = await machineTerminals(on)
   for (const h of busy.holders) {
@@ -55,19 +55,16 @@ export async function refusal(busy, on) {
 }
 
 /**
- * Takes session `session` of family `kind` over in a new chat in the shown tab, or in tab `tab` of
- * space `space` (no kind: the first family that has a session by that id here). Resolves
- * { ok: true } once the chat pane is split, else { ok: false, error?, terminal? } (terminal: the one
- * that has the session). cfg: Claude's config folder ("" = ~/.claude). recent: false when the caller
- * just ended the process that wrote the session itself, so a file written moments ago doesn't count
- * as in use. quiet: the chat doesn't take the keyboard. cwd: the folder to work in when the
- * session's file doesn't say. replace: a pane of that tab the chat takes the place of (launch.js).
+ * Takes session `session` over in a new chat in the shown tab. Without a kind, use the first family
+ * with that session ID. Returns { ok, error?, terminal? } with the terminal holding the session if
+ * known. cfg: Claude's config folder ("" = ~/.claude). Set recent to false if the caller just ended
+ * the process that wrote the session.
  */
-export async function continueChat(cx, { kind = null, session, cfg = '', recent = true, space: at = null, tab = null, quiet = false, cwd = null, replace = null }) {
+export async function continueChat(cx, { kind = null, session, cfg = '', recent = true }) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
   const f = focused()
-  const space = at ? spaces().find((s) => s.id === at) : spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active)
+  const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active)
   const on = space?.machine ?? null
   let t = null
   let found = null
@@ -90,5 +87,5 @@ export async function continueChat(cx, { kind = null, session, cfg = '', recent 
   }
   const busy = occupied(t, recent ? {} : { recent: 0 })
   if (busy) return { ok: false, ...(await refusal(busy, on)) }
-  return { ok: await newChat(cx, { kind: found, resume: session, until: t.lines, cwd: t.cwd || cwd, ...(at ? { space: at, tab } : {}), quiet, replace }) }
+  return { ok: await newChat(cx, { kind: found, resume: session, until: t.lines, cwd: t.cwd }) }
 }

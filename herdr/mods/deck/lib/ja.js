@@ -413,9 +413,6 @@ export const JA = {
   Chat: 'チャット',
   CLI: 'CLI',
   'Interaction mode': '操作モード',
-  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': 'この種類のエージェント（新規と実行中）の表示方法：自身のターミナル UI か、チャットペインか。',
-  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': '待機中のエージェントはすぐに切り替わります。作業中のエージェントやあなたの応答を待っているエージェントは、現在のターンが終わってから切り替わります。チャットにはエージェントのマシンに Node 22 以降が必要で、ない場合は CLI のままです。カスタムエントリは常に CLI で動きます。',
-  'Deck settings changed: this agent switches when its current turn ends': 'Deck の設定が変わりました：このエージェントは現在のターンが終わると切り替わります',
-  'switch pending → Chat': '切り替え待ち → チャット',
-  'switch pending → CLI': '切り替え待ち → CLI',
+  'Open new agents in a terminal or a chat pane.': '新しいエージェントをターミナルまたはチャットペインで開きます。',
+  'Open agents keep their current mode. Terminal commands and custom entries always use CLI. Chat requires Node 22 or newer on the agent’s machine. Otherwise Deck opens the CLI.': '開いているエージェントのモードは変わりません。ターミナルのコマンドとカスタム項目は常に CLI で起動します。チャットにはエージェント側のマシンに Node 22 以降が必要です。ない場合は CLI で開きます。',
 }

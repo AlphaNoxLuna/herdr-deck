@@ -283,9 +283,6 @@ export function resolveEntryProtocol(machine, argv, allConfig) {
   return p === 'claude' || p === 'codex' || p === 'antigravity' ? p : null
 }
 
-/** Whether argv starts a custom entry on that machine (they always run in CLI Mode). */
-export const isCustomEntry = (machine, argv, allConfig) => Boolean(findMatchingCustomEntry(machine, argv, allConfig))
-
 /** Applies a machine's matching custom entry or built-in override onto a live agent's program object. */
 export function resolveRunningProgram(machine, program, app, allConfig, argv = null) {
   if (!program) return program

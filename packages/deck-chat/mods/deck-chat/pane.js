@@ -1,8 +1,7 @@
 // The chat pane: split beside its agent's host terminal and zoomed over it. It finds its own pane
 // (props don't name it), keeps the line to the bridge (conn.js), draws the messages and the input box,
 // and when the person closes it, ends the agent by killing the host terminal. A chat that took a
-// session over also shows what the session said before (history.js). When Deck settings move its
-// kind to CLI Mode, the chat goes on in the agent's terminal UI once the agent is at rest (convert.js).
+// session over also shows what the session said before (history.js).
 //
 // A model of another family staged in the picker hands the chat over with the next message, once the
 // agent is done with its turn (the queue waits for that, approvals included): the message goes in a
@@ -22,10 +21,9 @@ import { Asks } from './asks.js'
 import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING, startHost } from './launch.js'
-import { toCli } from './convert.js'
 import { handoffMessage } from './switch.js'
 import { newChatPane, settling } from './lib/host.js'
-import { MODES_KEY, PANES_KEY, STAY_KEY, readModes, stayKey, keptChat, withoutChats } from './lib/modes.js'
+import { PANES_KEY } from './lib/modes.js'
 import { pickerFor, catalogsOf, FAMILIES, NAMES, productOf, handoffState } from './lib/models.js'
 import { followHandoffs, handOn, forgetChain, withoutPacketLine } from './lib/switch.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
@@ -80,20 +78,14 @@ export class ChatPane {
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
-    /** It is going on in the agent's terminal UI (convert.js). */
-    this.switching = false
     if (checking()) return
     this.findPane(cx)
     const top = this.history ?? this.past[0]?.history
     if (top && !top.pages().length) cx.timer.after(0, (cx) => top.load(cx))
     this.conn.start(cx, this.listen(this.conn))
-    // The clock of a running turn, catching up after the window was hidden, and following Deck
-    // settings. `visible` is the whole window's, not this tab's: a chat in a tab nobody looks at
-    // switches too, and like Deck's switches the other way (its modes.js), none starts while the
-    // window is hidden.
+    // Update the turn clock and catch up after the window was hidden.
     cx.timer.every(1000, (cx) => {
       if (window()?.visible === false) return
-      this.followMode(cx)
       if (this.dirty || this.conn.chat.turn) {
         this.dirty = false
         cx.notify()
@@ -159,28 +151,6 @@ export class ChatPane {
       cx.notify()
     }
     look(cx)
-  }
-
-  /**
-   * Deck settings put this chat's kind in CLI Mode: once the agent is at rest (no turn, nobody waits
-   * on the person, nothing queued to go out), it goes on in its terminal UI with the same session.
-   * Until then Deck shows the switch as pending. A chat handed over from another family stays a chat
-   * (handOver) until that setting is picked again.
-   */
-  followMode(cx) {
-    const s = this.conn.chat.session
-    const kind = s.kind ?? this.p.kind
-    if (this.switching || !this.pane || readModes(shared(MODES_KEY))[kind] !== 'cli') return
-    if (keptChat(shared(STAY_KEY), kind, this.p.id)) return
-    if (!this.ready() || route(this.queue, { ready: true }) !== 'send') return
-    this.switching = true
-    const focus = Boolean(panes().find((x) => x.pane === this.pane)?.focused)
-    cx.spawn(async (cx) => {
-      await toCli(cx, {
-        kind, session: s.sessionId ?? null, cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null,
-        terminal: this.p.terminal, pane: this.pane, focus, end: () => this.conn.send({ type: 'end' }),
-      })
-    })
   }
 
   /** The agent can take a message now. */
@@ -288,9 +258,6 @@ export class ChatPane {
     if (started.cli) {
       throw new Error(tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: this.p.on ?? tr('this computer') }))
     }
-    // The chat goes on in this pane whatever the new family's setting: switched to its terminal UI,
-    // the pane would close and the conversation above with it. Picking that setting anew lets it go.
-    setShared(STAY_KEY, { ...(shared(STAY_KEY) ?? {}), [stayKey(to.kind, { chat: started.props.id })]: { at: Date.now(), why: 'handoff' } })
     const conn = new Connection(started.props)
     conn.start(cx, this.listen(conn))
     // The destination knows its machine's current settings. Never give it the packet on a mismatch.
@@ -303,7 +270,6 @@ export class ChatPane {
     if (state !== 'ready' || !conn.send({ type: 'send', ...first })) {
       run('terminal.kill', { terminal: started.props.terminal })
       conn.forget()
-      setShared(STAY_KEY, withoutChats(shared(STAY_KEY), [started.props.id]))
       if (state === 'mismatch') {
         if (to.kind === 'antigravity') old.chat.session = { ...old.chat.session, alwaysProceed: Boolean(conn.chat.session.alwaysProceed) }
         throw new Error(tr('Permissions changed. Check the permission level before sending again.'))
@@ -438,14 +404,10 @@ export class ChatPane {
     const map = { ...(shared(PANES_KEY) ?? {}) }
     if (this.pane) delete map[this.pane]
     setShared(PANES_KEY, map)
-    if (this.past.length) {
-      setShared(HANDED, forgetChain(shared(HANDED), [...this.ids]))
-      setShared(STAY_KEY, withoutChats(shared(STAY_KEY), [...this.ids]))
-    }
+    if (this.past.length) setShared(HANDED, forgetChain(shared(HANDED), [...this.ids]))
     // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
     // carries on with the agent.
     if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
-    // A chat switched to CLI Mode (convert.js), or whose agent ended, has no host terminal left to end.
     if (this.conn.hostAlive()) run('terminal.kill', { terminal: this.p.terminal })
     this.conn.forget()
     this.history?.forget()

@@ -138,14 +138,6 @@ export function windowButtons(t) {
     .child(iconButton(t, 'win-close', 'x', tr('Close window'), () => run('window.close')))
 }
 
-/** "switch pending → Chat": Deck settings put the agent's kind in the other Interaction Mode, and it switches once its current turn ends. */
-export function switchTag(t, id, to) {
-  return div().id(id).flex_none().px(6).py(3).rounded(4).border_1().border_dashed().border_color(t.warn + '8c')
-    .font_family(MONO).text_size(10.5).font_medium().text_color(t.warn).truncate()
-    .tooltip(tr('Deck settings changed: this agent switches when its current turn ends'))
-    .child(to === 'chat' ? tr('switch pending → Chat') : tr('switch pending → CLI'))
-}
-
 /** The tag of an agent shown as a chat (Chat Mode). */
 export const chatTag = (t) => div().flex_none().px(5).py(2).rounded(4).border_1().border_color(t.accent + '66')
   .font_family(MONO).text_size(9.5).font_semibold().text_color(t.accent).child(tr('Chat').toUpperCase())

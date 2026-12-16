@@ -413,9 +413,6 @@ export const FR = {
   Chat: 'Chat',
   CLI: 'CLI',
   'Interaction mode': 'Mode d’interaction',
-  'How new and running agents of this kind are shown: their own terminal UI, or a chat pane.': 'Comment s’affichent les agents de ce type, nouveaux et en cours : leur propre interface de terminal, ou un volet de chat.',
-  'Agents at rest switch at once. Working agents, and agents waiting on you, switch when their current turn ends. Chat needs Node 22 or newer on the agent’s machine; without it the agent stays in CLI. Custom entries always run as CLI.': 'Les agents au repos basculent aussitôt. Ceux qui travaillent, ou qui vous attendent, basculent à la fin de leur tour en cours. Le chat demande Node 22 ou plus récent sur la machine de l’agent ; sans lui, l’agent reste en CLI. Les entrées personnalisées tournent toujours en CLI.',
-  'Deck settings changed: this agent switches when its current turn ends': 'Les réglages de Deck ont changé : cet agent bascule à la fin de son tour en cours',
-  'switch pending → Chat': 'bascule en attente → Chat',
-  'switch pending → CLI': 'bascule en attente → CLI',
+  'Open new agents in a terminal or a chat pane.': 'Ouvrir les nouveaux agents dans un terminal ou un volet de discussion.',
+  'Open agents keep their current mode. Terminal commands and custom entries always use CLI. Chat requires Node 22 or newer on the agent’s machine. Otherwise Deck opens the CLI.': 'Les agents déjà ouverts gardent leur mode. Les commandes du terminal et les entrées personnalisées utilisent toujours la CLI. La discussion nécessite Node 22 ou plus récent sur la machine de l’agent. Sinon, Deck ouvre la CLI.',
 }
