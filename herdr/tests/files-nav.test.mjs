@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
-// Intercept Herdr/GPUI runtime imports so the real Files view and nav.js run under Node.
+// Intercept Herdr/GPUI runtime imports so the real Files and New menu views run under Node.
 const RUNTIME_KEY = '__herdrFilesNavTestRuntime'
 const ls = new Map()
 globalThis.localStorage = {
@@ -84,6 +84,9 @@ globalThis[RUNTIME_KEY] = {
     setShared: (k, v) => { herdrState.shared[k] = v; return null },
     spaces: () => herdrState.spaces,
     panes: () => herdrState.panes,
+    terminals: () => herdrState.terminals ?? [],
+    keys: () => [],
+    knownAgents: async () => [],
     focused: () => herdrState.focused,
     agents: () => herdrState.agents,
     machines: () => herdrState.machines,
@@ -95,7 +98,7 @@ globalThis[RUNTIME_KEY] = {
     window: () => herdrState.window,
     checking: () => herdrState.checking,
     props: () => ({ part: 'files' }),
-    run: () => null,
+    run: (name, args) => { if (name === 'tab.new') herdrState.newTab = args },
     openOverlay: () => 'ov-1',
     closeOverlay: () => null,
     notify: () => 'n-1',
@@ -129,7 +132,7 @@ globalThis[RUNTIME_KEY] = {
 
 const herdrStubUrl = 'data:text/javascript,' + encodeURIComponent(
   `const h = globalThis[${JSON.stringify(RUNTIME_KEY)}].herdr;
-   export const { shared, setShared, spaces, panes, focused, agents, machines, layout, settings, theme, home, appHome, window, checking, props, run, openOverlay, closeOverlay, notify, exec, hc, readTextFile, watchFolder } = h;`
+   export const { shared, setShared, spaces, panes, focused, agents, machines, layout, settings, theme, home, appHome, window, checking, props, run, openOverlay, closeOverlay, notify, exec, hc, readTextFile, watchFolder, terminals, keys, knownAgents, pickFiles, writeTextFile } = h;`
 )
 const gpuiStubUrl = 'data:text/javascript,' + encodeURIComponent(
   `const g = globalThis[${JSON.stringify(RUNTIME_KEY)}].gpui;
@@ -146,6 +149,7 @@ const loaderUrl = 'data:text/javascript,' + encodeURIComponent(
 register(loaderUrl)
 
 const { Files } = await import('../mods/deck/files.js')
+const { NewMenu } = await import('../mods/deck/newmenu.js')
 
 function makeCx() {
   const timers = []
@@ -272,4 +276,39 @@ test('parent navigation works when initial render has no active space yet or fal
   view.render(cx)
   assert.equal(view.root, '/Users/me')
   assert.equal(herdrState.shared['deck.files.roots']['sp-1'], '/Users/me')
+})
+
+test('the New menu starts agents in the focused chat’s folder, even with two hosts in the tab', () => {
+  const chat = { pane: 'chat', tab: 'tb', mod: 'deck-chat', focused: true, terminal: null }
+  resetState({
+    spaces: [{ id: 'sp', active: true, folder: '/old', machine: null }],
+    panes: [{ tab: 'tb', terminal: 't1', cwd: '/other' }, { tab: 'tb', terminal: 't2', cwd: '/current' }, chat],
+    focused: { space: 'sp', tab: 'tb', pane: chat.pane, cwd: null },
+  })
+  herdrState.terminals = ['t1', 't2'].map((address) => ({
+    address, argv: ['node', '/deck-chat/bridge.mjs', '--hand', `/tmp/${address}.json`],
+  }))
+  herdrState.shared['deck.chat.panes'] = { chat: 't2' }
+  herdrState.shared['deck.chat.modes'] = { antigravity: 'chat' }
+  herdrState.shared['new-menu.agents'] = { '': [{ key: 'antigravity', installed: true }, { key: 'codex', installed: true }] }
+  const cx = makeCx()
+  const start = (kind) => {
+    herdrState.newTab = null
+    click(new NewMenu(cx).render(), `nm-agent-${kind}`, cx)
+    return herdrState.newTab
+  }
+  assert.equal(start('antigravity').props.cwd, '/current')
+  assert.equal(start('codex').folder, '/current')
+
+  herdrState.terminals[1].foreground = { cwd: '/current/subdir' }
+  assert.equal(start('antigravity').props.cwd, '/current/subdir')
+
+  herdrState.shared['deck.chat.panes'] = {}
+  assert.equal(start('antigravity').props.cwd, '/old')
+  assert.equal(start('codex').folder, undefined)
+
+  chat.focused = false
+  herdrState.panes[0].focused = true
+  assert.equal(start('antigravity').props.cwd, '/other')
+  assert.equal(start('codex').folder, undefined)
 })
