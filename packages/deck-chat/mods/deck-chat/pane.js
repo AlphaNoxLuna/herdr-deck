@@ -75,6 +75,7 @@ export class ChatPane {
       },
     })
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
+    this.models.permission = this.permission
     this.pane = null
     this.dirty = false
     /** It is going on in the agent's terminal UI (convert.js). */
@@ -211,7 +212,7 @@ export class ChatPane {
     const { text, images = [] } = msg
     const pictures = images.map(({ mediaType, data, ref }) => ({ mediaType, data, ref }))
     const to = this.models.handoff(this.conn.chat.session)
-    if (to) return this.handoff(msg, { text, images: pictures }, to, cx)
+    if (to) return this.handoff(msg, { text, images: pictures }, { ...to, mode: this.permission.startMode(this.conn.chat.session, to.kind) }, cx)
     return this.conn.send({ type: 'send', text, ...(pictures.length ? { images: pictures } : {}), ...this.models.staged(this.conn.chat.session) })
   }
 
@@ -237,9 +238,10 @@ export class ChatPane {
   }
 
   /**
-   * Hands the chat to family `to.kind` (`to`: { kind, model, effort? }) with message `msg` (as the input
-   * box sent it; `out`: as it goes to the agent). The agent is done with its turn: the queue only sends
-   * when it is. If the handoff fails, the old agent stays and the message waits at the head of the queue.
+   * Hands the chat to family `to.kind` (`to`: { kind, model, effort?, mode }, mode: the permission mode
+   * its agent starts in) with message `msg` (as the input box sent it; `out`: as it goes to the agent).
+   * The agent is done with its turn: the queue only sends when it is. If the handoff fails, the old
+   * agent stays and the message waits at the head of the queue.
    */
   handoff(msg, out, to, cx) {
     if (this.handing) return false
@@ -276,7 +278,7 @@ export class ChatPane {
       terminal: this.p.terminal, program: productOf(kind), model: s.model ?? '',
     }, msg, to)
     const file = await writeFirst(first, this.p.on ?? null)
-    const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, first: file })
+    const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, first: file, mode: to.mode })
     if (started.cli) {
       exec('rm', ['-f', file], { on: this.p.on ?? null }).catch(() => {})
       throw new Error(tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: this.p.on ?? tr('this computer') }))
@@ -325,6 +327,7 @@ export class ChatPane {
     // The new agent's first turn starts after the queue's last wait began: the queue waits for it.
     this.setQueue({ ...this.queue, waiting: 0 })
     this.models.next = {}
+    this.permission.next = null
     this.composer.retarget(next.kind)
     if (this.pane) run('pane.rename', { pane: this.pane, name: tr('{agent} chat', { agent: NAMES[next.kind] ?? next.kind }) })
     run('terminal.kill', { terminal: host })
@@ -341,7 +344,7 @@ export class ChatPane {
   /** `/model` and `/effort` open their picker, `/clear` starts a new session here; none goes to the agent as text. */
   command(text, cx) {
     const which = pickerFor(text)
-    if (which) this.models.show(which)
+    if (which) this.models.show(cx)
     else if (text.trim() === '/clear') this.submit({ text: '/clear', images: [], clear: true }, cx)
     else return false
     return true
@@ -355,7 +358,8 @@ export class ChatPane {
     const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
     const s = chat.session
     const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
-    const tools = [...this.models.render(t, chat.session, this.programs(program), this.p.on ?? null), ...this.permission.render(t, chat.session)]
+    this.models.sync(cx)
+    const tools = [...this.models.render(t, chat.session, this.programs(program), this.p.on ?? null), ...this.permission.render(t, chat.session, this.models.handoff(chat.session)?.kind ?? null)]
     this.asks.sync(chat.items)
     const ctx = {
       cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history, agent: agent.name,

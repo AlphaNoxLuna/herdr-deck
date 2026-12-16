@@ -1,88 +1,132 @@
-// The model and effort pickers beside the input box, as in the prototype. Each is a chip that opens a
-// panel above it. The model panel lists the agent families on the left and the pointed-at family's
-// models on the right; the effort panel lists the levels the next model takes. A pick is only staged
-// (lib/models.js): the next message takes it to the bridge, which switches before handing that message
-// to the CLI. The chip shows it, as it shows a value in use, until the bridge reports the agent uses it.
-// A model of another family is a handoff instead (pane.js).
+// The model chip beside the input box and the panel it opens, as in the prototype: a rail of the agent
+// families (favorites first, "+" to add an agent at the bottom), the shown family's models under a
+// search over every family's, and the thinking levels of the model under the pointer; the footer holds
+// the permission control (permission.js). A pick is only staged (lib/models.js): the next message takes
+// it to the bridge, which switches before handing that message to the CLI. The chip shows it as it shows
+// a value in use. A model of another family is a handoff instead (pane.js), which carries the effort in
+// use over, or the new model's nearest level.
 import { div, svg, image } from 'gpui-kit'
-import { h_flex, v_flex, Popover } from 'gpui-base'
-import { tr, MONO, icon } from './ui.js'
-import { FAMILIES, stage, effortsOf, catalogsOf, handoffTo } from './lib/models.js'
+import { h_flex, v_flex, Popover, Input } from 'gpui-base'
+import { openOverlay } from 'herdr'
+import { tr, MONO, icon, Field, load, save } from './ui.js'
+import { FAMILIES, NAMES, stage, effortsOf, catalogsOf, handoffTo, carriedEffort, shortName, searchModels, favoriteModels, favoriteKey, toggleFavorite } from './lib/models.js'
 
-/** Row heights in the panels. They are fixed so the model panel's height can be worked out. */
+/** The families on the rail, in its order. */
+const RAIL = ['codex', 'claude', 'antigravity']
+/** The person's starred models, `kind:id`, kept for every chat. */
+const FAVORITES = 'deck-chat.favorites'
+const BODY = 240
 const ROW = 26
-const HEAD = 24
-/** The tallest the model list grows before it scrolls. */
-const LIST_MAX = 320
-const PAD = 5
+/** The panel's key context: ⌘1…⌘9 pick its rows there, over Herdr's own ⌘1…⌘9 (a tab each elsewhere). */
+const KEYS = 'DeckChatModels'
+const rowAction = (n) => `deck-chat.model-row-${n}`
+
+/** Binds ⌘1…⌘9 to the panel's row actions, once while the app runs (the keymap is the app's). */
+function bindRowKeys(cx) {
+  const done = Symbol.for('herdr.deck-chat.model-keys')
+  if (globalThis[done]) return
+  globalThis[done] = true
+  cx.bind_keys(Array.from({ length: 9 }, (_, i) => ({ keystroke: `cmd-${i + 1}`, action: rowAction(i + 1), context: KEYS })))
+}
 
 /** What the agent uses now, as the bridge reports it in the session. */
 const current = (session) => ({ kind: session.kind, model: session.model, effort: session.effort })
 
-/** How tall a family's model list is: its title, its main models, and the older ones under their own title. */
-function listHeight(models) {
-  const more = models.filter((m) => m.more).length
-  const rows = Math.max(1, models.length) + (more && more < models.length ? 1 : 0)
-  return PAD * 2 + HEAD + rows * ROW
+/** A thinking level as the panel and the chip name it. */
+function levelName(level) {
+  if (level === 'none') return tr('None')
+  if (level === 'minimal') return tr('Minimal')
+  if (level === 'low') return tr('Low')
+  if (level === 'medium') return tr('Medium')
+  if (level === 'high') return tr('High')
+  if (level === 'xhigh') return tr('Extra')
+  if (level === 'max') return tr('Max')
+  if (level === 'ultra') return tr('Ultra')
+  return level
 }
 
 export class ModelPicker {
-  /** onClose(): a panel closed after a pick, so the input box can take the keyboard back. */
+  /** onClose(): the panel closed after a pick, so the input box can take the keyboard back. */
   constructor({ onClose } = {}) {
     this.onClose = onClose
+    /** The permission control (permission.js), whose chip and panel the footer holds; pane.js sets it. */
+    this.permission = null
     /** What is staged for the next message: { kind?, model?, effort? }. */
     this.next = {}
-    /** The open panel: 'model' | 'effort' | null. */
-    this.open = null
-    /** The family whose models the model panel shows; null: the next model's. */
-    this.family = null
+    this.open = false
+    /** What the list shows: a family's kind, 'fav', or null for the next model's family. */
+    this.view = null
+    /** The row under the pointer, `kind:id`, whose levels the right column shows. */
+    this.hover = null
+    /** Whether the footer's permission control is open. */
+    this.permOpen = false
+    this.favorites = load(FAVORITES, [])
+    this.search = new Field('Search models…').on('change', (_e, cx) => {
+      this.hover = null
+      cx.notify()
+    })
   }
 
-  /** Opens a picker ('model' | 'effort'), as `/model` and `/effort` do. */
-  show(which) {
-    this.open = which
-    this.family = null
+  /** Opens the panel, as `/model` and `/effort` do: the next model's family, an empty search. */
+  show(cx) {
+    if (cx) bindRowKeys(cx)
+    this.open = true
+    this.view = null
+    this.hover = null
+    this.permOpen = false
+    this.search.set_value('')
+    this.search.focus()
+  }
+
+  close() {
+    this.open = false
+    this.permOpen = false
+    this.onClose?.()
+  }
+
+  /** The effort the next message runs at on `model` of `kind`: the one picked, else the one in use (on
+   * another model, carried over: it, or the model's nearest level). */
+  effortFor(session, kind, model) {
+    if (this.next.effort) return this.next.effort
+    if (kind === session.kind && model === session.model) return session.effort ?? null
+    return carriedEffort(session.effort, effortsOf(catalogsOf(session), kind, model))
+  }
+
+  /** Keeps the search field's placeholder in the deck's language; the pane calls it as it renders. */
+  sync(cx) {
+    this.search.sync(cx)
   }
 
   /**
-   * What goes with the next message to the bridge: the staged { model?, effort? } of this family. It
-   * stays staged until the session says the agent uses it, so the chip doesn't fall back to the old
-   * model while the bridge switches.
+   * What goes with the next message to the bridge: the staged { model?, effort? } of this family; a new
+   * model takes the effort in use, or its nearest level. It stays staged until the session says the agent
+   * uses it, so the chip doesn't fall back to the old model while the bridge switches.
    */
   staged(session) {
     const { kind, model, effort } = stage(current(session), this.next, {}, catalogsOf(session))
     if (kind) return {}
-    return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+    const carried = model ? this.effortFor(session, session.kind, model) : null
+    const e = effort ?? (carried && carried !== session.effort ? carried : null)
+    return { ...(model ? { model } : {}), ...(e ? { effort: e } : {}) }
   }
 
   /** The family the next message hands the chat to, with its model and effort ({ kind, model, effort? }),
    * or null when it stays in this one. */
   handoff(session) {
     if (!session.kind) return null
-    return handoffTo(current(session), stage(current(session), this.next, {}, catalogsOf(session)))
+    const cats = catalogsOf(session)
+    return handoffTo(current(session), stage(current(session), this.next, {}, cats), cats)
   }
 
   pick(session, p, cx) {
-    this.next = stage(current(session), this.next, p, catalogsOf(session))
-    this.open = null
-    this.onClose?.()
+    this.next = stage(current(session), { ...this.next, effort: undefined }, p, catalogsOf(session))
+    if (!this.next.effort) delete this.next.effort
+    this.close()
     cx.notify()
   }
 
-  /** A controlled popover that opens above its chip. */
-  panel(id, which, trigger, content) {
-    return Popover.new(id).anchor('bottom_left').open(this.open === which)
-      .on_open_change((open, cx) => {
-        if (open) this.show(which)
-        else if (this.open === which) this.open = null
-        cx.notify()
-      })
-      .trigger(trigger)
-      .content(content)
-  }
-
   /**
-   * The chips for the input box's bar. session: the chat's session (kind, model, effort, models,
+   * The chip for the input box's bar. session: the chat's session (kind, model, effort, models,
    * catalogs); programs: how Herdr shows each family's program (its tile), by kind; machine: the
    * agent's (null: this computer).
    */
@@ -92,114 +136,188 @@ export class ModelPicker {
     const cur = current(session)
     this.next = stage(cur, this.next, {}, cats)
     const kind = this.next.kind ?? cur.kind
-    const away = kind !== cur.kind
     const model = this.next.model ?? cur.model
-    // Another family starts on its own effort unless one is picked for it.
-    const effort = this.next.effort ?? (away ? null : cur.effort)
-    const family = FAMILIES.find((f) => f.kind === kind)
-    const name = cats[kind]?.find((m) => m.id === model)?.name ?? model ?? family?.name ?? kind
-    const levels = effortsOf(cats, kind, model)
-    const tip = away ? tr('Switches to {agent} when you send.', { agent: family?.name ?? kind }) : tr('Model')
-    const out = [this.panel('chat-model-pop', 'model',
-      chip(t, 'chat-model', tip, [
-        tile(t, family ?? { kind, name: kind }, programs[kind], 13),
-        div().min_w(0).truncate().child(name),
-      ]),
-      this.models(t, session, cats, programs, { kind, model }, machine))]
-    if (levels.length) {
-      out.push(this.panel('chat-effort-pop', 'effort',
-        chip(t, 'chat-effort', tr('Reasoning effort'), [
-          div().child(tr('effort {level}', { level: effort ?? '–' })),
-        ]),
-        this.efforts(t, session, family?.name ?? kind, levels, effort)))
-    }
-    return out
+    const effort = this.effortFor(session, kind, model)
+    const family = FAMILIES.find((f) => f.kind === kind) ?? { kind, name: NAMES[kind] ?? kind }
+    const name = cats[kind]?.find((m) => m.id === model)?.name ?? model ?? family.name
+    const tip = kind !== cur.kind ? tr('Switches to {agent} when you send.', { agent: family.name }) : tr('Model and thinking level')
+    const chip = h_flex().id('chat-model').h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6)
+      .text_size(11.5).text_color(t.fg2)
+      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(tip)
+      .child(tile(t, family, programs[kind], 13))
+      .child(div().min_w(0).truncate().child(effort ? `${name} · ${levelName(effort)}` : name))
+      .child(icon('chevron-down', 10).text_color(t.dim))
+    return [Popover.new('chat-model-pop').anchor('bottom_left').open(this.open)
+      .on_open_change((open, cx) => {
+        if (open) this.show(cx)
+        else if (this.open) this.close()
+        cx.notify()
+      })
+      .trigger(chip)
+      .content(this.panel(t, session, cats, programs, machine, { kind, model, effort }))]
   }
 
-  /** The model panel: families on the left, a family's models on the right. */
-  models(t, session, cats, programs, shown, machine) {
-    const open = FAMILIES.some((f) => f.kind === this.family) ? this.family : shown.kind
-    // Every family's list is as tall as the tallest, so the panel, which grows upward from the chip,
-    // keeps its height and the family rows stay under the pointer while it moves between them.
-    const height = Math.min(LIST_MAX, Math.max(listHeight([]), ...FAMILIES.map((f) => listHeight(cats[f.kind] ?? []))))
+  /** The rows the list shows: the search's over every family, the favorites, or the shown family's. */
+  rows(cats, view) {
+    const q = this.search.value().trim()
+    if (q) return searchModels(cats, q)
+    if (view === 'fav') return favoriteModels(cats, this.favorites)
+    return (cats[view] ?? []).map((model) => ({ kind: view, model }))
+  }
+
+  panel(t, session, cats, programs, machine, shown) {
     const cur = current(session)
-    const row = (f, m) => {
-      const isNext = f.kind === shown.kind && m.id === shown.model
-      const isCur = f.kind === cur.kind && m.id === cur.model
-      return option(t, `chat-model-${f.kind}-${m.id}`, isNext, (cx) => this.pick(session, { kind: f.kind, model: m.id }, cx))
-        .child(div().flex_1().min_w(0).truncate().child(m.name))
-        .when(isCur, (el) => el.child(div().flex_none().text_color(t.dim).child(tr('current'))))
-        .when(isNext, (el) => el.child(icon('check', 12).text_color(t.accent)))
+    const view = this.view ?? shown.kind
+    const query = this.search.value().trim()
+    const rows = this.rows(cats, view)
+    const keyOf = (r) => favoriteKey(r.kind, r.model.id)
+    const isShown = (r) => r.kind === shown.kind && r.model.id === shown.model
+    const focus = rows.find((r) => keyOf(r) === this.hover) ?? rows.find(isShown) ?? rows[0] ?? null
+    // The level the focused model would run at: the one staged for it, else the one in use carried over.
+    const focusLevel = focus ? (isShown(focus) ? shown.effort : carriedEffort(cur.effort, focus.model.efforts)) : null
+    const mixed = Boolean(query) || view === 'fav'
+    const main = rows.filter((r) => mixed || !r.model.more)
+    const more = mixed ? [] : rows.filter((r) => r.model.more)
+
+    const railButton = (id, on, tip, content, click) => h_flex().w(38).h(28).flex_none().items_center()
+      .child(div().w(5))
+      .child(h_flex().id(id).size(28).items_center().justify_center().rounded(6)
+        .text_color(on ? t.foreground : t.fg2).bg(on ? t.selected : '#00000000')
+        .cursor_pointer().hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
+        .tooltip(tip)
+        .on_click((_e, cx) => click(cx))
+        .child(content))
+      .child(div().w(2).h(16).rounded(1).bg(on ? t.accent : '#00000000'))
+    const showView = (v) => (cx) => {
+      this.view = v
+      this.hover = null
+      this.search.set_value('')
+      cx.notify()
     }
-    const list = (f) => {
-      const all = cats[f.kind] ?? []
-      const main = all.filter((m) => !m.more)
-      const more = all.filter((m) => m.more)
-      // undefined: the bridge is still asking that family's CLI; null: it isn't on the machine.
-      const why = cats[f.kind] === undefined ? tr('Looking for its models…')
-        : cats[f.kind] === null ? tr('Not installed on {machine}.', { machine: machine ?? tr('this computer') })
-          : tr('No models listed yet.')
-      return v_flex().w_full().p(PAD)
-        .child(heading(t, f.name))
-        .when(!all.length, (el) => el.child(h_flex().h(ROW).px(8).items_center().text_size(12).text_color(t.dim).truncate().child(why)))
-        .children(main.map((m) => row(f, m)))
-        .when(Boolean(main.length && more.length), (el) => el.child(heading(t, tr('More models'))))
-        .children(more.map((m) => row(f, m)))
-    }
-    return h_flex().w(400).items_start().bg(t.popover).border_1().border_color(t.line2).rounded(9).shadow_lg().mb(6).overflow_hidden()
-      .child(v_flex().w(150).flex_none().self_stretch().p(PAD).gap(1).border_r_1().border_color(t.border)
-        .children(FAMILIES.map((f) => h_flex().id(`chat-family-${f.kind}`).w_full().h(30).px(8).gap(8).items_center().rounded(6)
-          .text_size(12.5).text_color(f.kind === open ? t.foreground : t.fg2).bg(f.kind === open ? t.selected : '#00000000')
-          .cursor_pointer().hover((s) => s.bg(f.kind === open ? t.selected : t.hover).text_color(t.foreground))
-          .on_hover((on, cx) => {
-            if (on && this.family !== f.kind) {
-              this.family = f.kind
-              cx.notify()
-            }
+    const rail = v_flex().w(38).h_full().flex_none().py(5).gap(3).border_r_1().border_color(t.border)
+      .child(railButton('chat-rail-fav', view === 'fav' && !query, tr('Favorites'), icon('star', 15), showView('fav')))
+      .child(h_flex().w(38).justify_center().child(div().w(20).h(1).my(2).bg(t.border)))
+      .children(RAIL.map((k) => {
+        const f = FAMILIES.find((x) => x.kind === k) ?? { kind: k, name: k }
+        return railButton(`chat-rail-${k}`, view === k && !query, f.name, tile(t, f, programs[k], 16), showView(k))
+      }))
+      .child(div().flex_1())
+      .child(railButton('chat-rail-add', false, tr('Add an agent'), icon('plus', 14).text_color(t.dim), (cx) => {
+        // Deck's settings dialog, on its Agents section (herdr/mods/deck/settings.js deckSettingsSpec).
+        this.close()
+        openOverlay({ mod: 'deck', kind: 'dialog', width: 820, height: 580, props: { part: 'settings', section: 'agents', machine } })
+        cx.notify()
+      }))
+
+    const row = (r, i) => {
+      const k = keyOf(r)
+      const on = isShown(r)
+      const pointed = focus && keyOf(focus) === k
+      const starred = this.favorites.includes(k)
+      const f = FAMILIES.find((x) => x.kind === r.kind) ?? { kind: r.kind, name: r.kind }
+      return h_flex().id(`chat-model-${r.kind}-${r.model.id}`).w_full().h(ROW).flex_none().px(6).gap(7).items_center().rounded(6)
+        .text_size(12.5).text_color(on || pointed ? t.foreground : t.fg2).bg(pointed ? t.hover : '#00000000')
+        .cursor_pointer()
+        .on_hover((over, cx) => {
+          if (over && this.hover !== k) {
+            this.hover = k
+            cx.notify()
+          }
+        })
+        .on_click((_e, cx) => this.pick(session, { kind: r.kind, model: r.model.id }, cx))
+        .child(tile(t, f, programs[r.kind], 13))
+        .child(div().min_w(0).truncate().child(r.model.name))
+        .when(on, (el) => el.child(icon('check', 12).text_color(t.fg2)))
+        .when(!on && r.kind === cur.kind && r.model.id === cur.model, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(tr('current'))))
+        .child(div().flex_1())
+        .when(starred || pointed, (el) => el.child(h_flex().id(`chat-star-${r.kind}-${r.model.id}`).size(18).flex_none().items_center().justify_center().rounded(4)
+          .text_color(starred ? t.warn : t.dim).hover((s) => s.bg(t.raised).text_color(starred ? t.warn : t.foreground))
+          .tooltip(starred ? tr('Remove from favorites') : tr('Add to favorites'))
+          .on_mouse_down('left', (_e, cx) => {
+            cx.stop_propagation()
+            this.favorites = toggleFavorite(this.favorites, k)
+            save(FAVORITES, this.favorites)
+            cx.notify()
           })
-          .child(tile(t, f, programs[f.kind], 14))
-          .child(div().flex_1().min_w(0).truncate().child(f.name))
-          .when(f.kind === shown.kind, (el) => el.child(div().size(6).flex_none().rounded_full().bg(t.accent))))))
-      .child(v_flex().flex_1().min_w(0)
-        .child(v_flex().id('chat-model-list').w_full().h(height).overflow_y_scroll()
-          .child(list(FAMILIES.find((f) => f.kind === open) ?? { kind: open, name: open })))
-        .child(div().mx(PAD).px(8).pt(8).pb(4 + PAD).border_t_1().border_color(t.border).text_size(11).text_color(t.dim)
-          .child(tr('Takes effect from your next message.'))))
+          .child(icon(starred ? 'star-fill' : 'star', 11))))
+        .when(i < 9, (el) => el.child(div().flex_none().px(5).py(2).rounded(4).bg(t.raised).font_family(MONO).text_size(10).text_color(t.dim).child(`⌘${i + 1}`)))
+    }
+    // An empty list says why: nothing found, no favorites yet, or the family's CLI still answering or not there.
+    const why = query ? tr('No models match your search.')
+      : view === 'fav' ? tr('Star a model to keep it here.')
+        : cats[view] === undefined ? tr('Looking for its models…')
+          : cats[view] === null ? tr('Not installed on {machine}.', { machine: machine ?? tr('this computer') })
+            : tr('No models listed yet.')
+    const list = v_flex().flex_1().min_w(0).h_full().border_r_1().border_color(t.border)
+      .child(h_flex().h(32).flex_none().px(10).gap(7).items_center().border_b_1().border_color(t.border)
+        .child(icon('search', 13).text_color(t.dim))
+        .child(div().flex_1().min_w(0).h_full().child(Input.new(this.search.state()).h_full().text_size(12.5).text_color(t.foreground)))
+        .when(Boolean(query), (el) => el.child(h_flex().id('chat-search-clear').size(18).flex_none().items_center().justify_center().rounded(4)
+          .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(tr('Clear'))
+          .on_click((_e, cx) => {
+            this.search.set_value('')
+            this.hover = null
+            cx.notify()
+          })
+          .child(icon('x', 11)))))
+      .child(v_flex().id('chat-model-rows').w_full().flex_1().min_h(0).overflow_y_scroll().p(4)
+        .on_hover((over, cx) => {
+          if (!over && this.hover) {
+            this.hover = null
+            cx.notify()
+          }
+        })
+        .children(main.map(row))
+        .when(more.length > 0, (el) => el.child(h_flex().h(22).flex_none().px(6).items_end().pb(3).font_family(MONO).text_size(9.5).font_semibold().text_color(t.muted)
+          .child(tr('More models').toUpperCase())))
+        .children(more.map((r, i) => row(r, main.length + i)))
+        .when(!rows.length, (el) => el.child(div().p(8).text_size(11.5).text_color(t.dim).child(why))))
+
+    const levels = v_flex().w(156).h_full().flex_none()
+      .child(h_flex().h(32).flex_none().px(10).gap(6).items_center().justify_between().border_b_1().border_color(t.border).text_size(11.5).text_color(t.dim)
+        .child(div().flex_none().child(tr('Thinking Level')))
+        .child(div().min_w(0).truncate().child(focus ? shortName(focus.model.name) : '')))
+      .child(v_flex().w_full().pt(4).px(4)
+        .when(Boolean(focus && !focus.model.efforts.length), (el) => el.child(div().p(6).text_size(11.5).text_color(t.dim).child(tr('This model takes no thinking level.'))))
+        .children((focus?.model.efforts ?? []).map((e) => h_flex().id(`chat-level-${e}`).w_full().h(ROW).flex_none().px(6).items_center().rounded(6)
+          .text_size(12.5).text_color(e === focusLevel ? t.foreground : t.fg2)
+          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => this.pick(session, { kind: focus.kind, model: focus.model.id, effort: e }, cx))
+          .child(div().flex_1().child(levelName(e)))
+          .when(e === focusLevel, (el) => el.child(icon('check', 12))))))
+
+    // The footer's permission control, drawn inside the panel: a press anywhere else in it closes it.
+    const to = shown.kind !== cur.kind ? shown.kind : null
+    const pv = this.permission?.view(session, to) ?? null
+    const footer = h_flex().h(30).flex_none().px(4).items_center().border_t_1().border_color(t.border)
+      .child(div().flex_1())
+      .when(Boolean(pv), (el) => el.child(div().on_mouse_down('left', (_e, cx) => {
+        cx.stop_propagation()
+        this.permOpen = !this.permOpen
+        cx.notify()
+      }).child(this.permission.chip(t, pv, { id: 'chat-perm-panel', up: true }))))
+
+    let root = v_flex().w(440).mb(6).bg(t.popover).border_1().border_color(t.line2).rounded(10).shadow_lg().overflow_hidden()
+      .on_mouse_down('left', (_e, cx) => {
+        if (!this.permOpen) return
+        this.permOpen = false
+        cx.notify()
+      })
+      // ⌘1…⌘9 pick the list's rows while the panel has the keyboard (the search field has it when it opens).
+      .key_context(KEYS)
+      .child(h_flex().w_full().h(BODY).flex_none().child(rail).child(list).child(levels))
+      .child(footer)
+      .when(this.permOpen && Boolean(pv), (el) => el.child(div().absolute().right(4).bottom(34)
+        .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+        .child(this.permission.panel(t, pv, { id: 'chat-perm-panel' }))))
+    for (let n = 1; n <= 9; n++) {
+      const r = rows[n - 1]
+      if (r) root = root.on_action(rowAction(n), (_e, cx) => this.pick(session, { kind: r.kind, model: r.model.id }, cx))
+    }
+    return root
   }
-
-  /** The effort panel: the levels the next model takes. */
-  efforts(t, session, familyName, levels, shown) {
-    const cur = current(session)
-    const same = (this.next.kind ?? cur.kind) === cur.kind
-    return v_flex().min_w(200).p(PAD).bg(t.popover).border_1().border_color(t.line2).rounded(9).shadow_lg().mb(6)
-      .child(heading(t, tr('{name} · effort', { name: familyName })))
-      .children(levels.map((level) => option(t, `chat-effort-${level}`, level === shown, (cx) => this.pick(session, { effort: level }, cx))
-        .child(div().flex_1().child(level))
-        .when(same && level === cur.effort, (el) => el.child(div().flex_none().text_color(t.dim).child(tr('current'))))
-        .when(level === shown, (el) => el.child(icon('check', 12).text_color(t.accent)))))
-  }
-}
-
-/** A picker's chip in the input box's bar: what it shows, then a chevron. A staged value looks like one in use. */
-function chip(t, id, tip, children) {
-  return h_flex().id(id).h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6)
-    .font_family(MONO).text_size(11).text_color(t.fg2)
-    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .tooltip(tip)
-    .children(children)
-    .child(icon('chevron-down', 10).text_color(t.dim))
-}
-
-function heading(t, text) {
-  return h_flex().h(HEAD).flex_none().px(8).items_center().font_family(MONO).text_size(10).font_semibold()
-    .text_color(t.muted).child(String(text).toUpperCase())
-}
-
-function option(t, id, on, click) {
-  return h_flex().id(id).w_full().h(ROW).flex_none().px(8).gap(8).items_center().rounded(6)
-    .font_family(MONO).text_size(12).text_color(on ? t.foreground : t.fg2)
-    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .on_click((_e, cx) => click(cx))
 }
 
 /** A family's tile: its program's icon when Herdr shows one, else its initial. */
