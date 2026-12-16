@@ -182,4 +182,6 @@ export const RU = {
   'Allow safe commands and edits; ask before risky ones.': 'Безопасные команды и правки — сразу; рискованные — с вопросом.',
   'Allow commands and edits without prompts.': 'Команды и правки без вопросов.',
   'Permissions': 'Разрешения',
+  'Choose permissions': 'Выбрать разрешения',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': 'Для {agent} недоступен режим «Сначала спрашивать». Выберите уровень перед отправкой.',
 }

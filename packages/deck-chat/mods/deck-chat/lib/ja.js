@@ -182,4 +182,6 @@ export const JA = {
   'Allow safe commands and edits; ask before risky ones.': '安全なコマンドと編集は許可し、危険なものは確認します。',
   'Allow commands and edits without prompts.': 'コマンドも編集も確認なしで許可します。',
   'Permissions': '権限',
+  'Choose permissions': '権限を選択',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '{agent} では「先に確認」を使えません。送信前に権限を選んでください。',
 }

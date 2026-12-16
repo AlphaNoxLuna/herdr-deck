@@ -182,4 +182,6 @@ export const ES = {
   'Allow safe commands and edits; ask before risky ones.': 'Permite comandos y ediciones seguros; pregunta por los arriesgados.',
   'Allow commands and edits without prompts.': 'Permite comandos y ediciones sin preguntar.',
   'Permissions': 'Permisos',
+  'Choose permissions': 'Elegir permisos',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '«Preguntar primero» no está disponible para {agent}. Elige un nivel antes de enviar.',
 }

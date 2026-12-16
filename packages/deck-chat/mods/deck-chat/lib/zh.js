@@ -182,4 +182,6 @@ export const ZH = {
   'Allow safe commands and edits; ask before risky ones.': '安全的命令和修改直接做，有风险的先问。',
   'Allow commands and edits without prompts.': '命令和修改都不问，直接做。',
   'Permissions': '权限',
+  'Choose permissions': '选择权限',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '{agent} 不支持“先问我”。请先选择权限再发送。',
 }

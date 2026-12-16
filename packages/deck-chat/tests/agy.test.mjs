@@ -396,6 +396,23 @@ test('a chat handed over switches its new session to the mode carried over to it
   assert.equal(r.events.filter((e) => e.type === 'session' && e.permissionMode).at(-1).permissionMode, 'accept-edits')
 })
 
+test('a refused handoff mode never sends the first message with agy’s full access default', async () => {
+  const r = harness({ home: homeWith({ toolPermission: 'always-proceed' }), mode: 'auto' })
+  r.adapter.start()
+  await r.answer('initialize', INIT)
+  r.adapter.command({ type: 'send', text: 'go on' })
+  await r.answer('session/new', NEW)
+  await r.fail('session/set_mode', { code: -32602, message: 'Auto unavailable' })
+  assert.equal(r.req('session/prompt'), undefined)
+  assert.match(r.events.at(-1).error, /Auto unavailable/)
+  r.adapter.command({ type: 'mode', mode: 'accept-edits' })
+  r.adapter.command({ type: 'send', text: 'try again' })
+  await flush()
+  assert.equal(r.req('session/prompt'), undefined, 'retry waits for the new choice')
+  await r.answer('session/set_mode', {})
+  assert.equal(r.req('session/prompt').params.prompt[0].text, 'try again')
+})
+
 test('/clear opens a new session in the chat, on the same model and mode, and the old one falls silent', async () => {
   const r = await opened()
   r.feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: NEW.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } } })

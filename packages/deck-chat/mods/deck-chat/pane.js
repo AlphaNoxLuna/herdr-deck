@@ -75,7 +75,6 @@ export class ChatPane {
       },
     })
     this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
-    this.models.permission = this.permission
     this.pane = null
     this.dirty = false
     /** It is going on in the agent's terminal UI (convert.js). */
@@ -212,7 +211,15 @@ export class ChatPane {
     const { text, images = [] } = msg
     const pictures = images.map(({ mediaType, data, ref }) => ({ mediaType, data, ref }))
     const to = this.models.handoff(this.conn.chat.session)
-    if (to) return this.handoff(msg, { text, images: pictures }, { ...to, mode: this.permission.startMode(this.conn.chat.session, to.kind) }, cx)
+    if (to) {
+      const permission = this.permission.startMode(this.conn.chat.session, to.kind)
+      if (!permission.mode) {
+        this.permission.open = true
+        cx.notify()
+        return false
+      }
+      return this.handoff(msg, { text, images: pictures }, { ...to, permission }, cx)
+    }
     return this.conn.send({ type: 'send', text, ...(pictures.length ? { images: pictures } : {}), ...this.models.staged(this.conn.chat.session) })
   }
 
@@ -238,8 +245,8 @@ export class ChatPane {
   }
 
   /**
-   * Hands the chat to family `to.kind` (`to`: { kind, model, effort?, mode }, mode: the permission mode
-   * its agent starts in) with message `msg` (as the input box sent it; `out`: as it goes to the agent).
+   * Hands the chat to family `to.kind` (`to`: { kind, model, effort?, permission }) with message `msg`
+   * (as the input box sent it; `out`: as it goes to the agent).
    * The agent is done with its turn: the queue only sends when it is. If the handoff fails, the old
    * agent stays and the message waits at the head of the queue.
    */
@@ -278,7 +285,7 @@ export class ChatPane {
       terminal: this.p.terminal, program: productOf(kind), model: s.model ?? '',
     }, msg, to)
     const file = await writeFirst(first, this.p.on ?? null)
-    const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, first: file, mode: to.mode })
+    const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, first: file, mode: to.permission.mode })
     if (started.cli) {
       exec('rm', ['-f', file], { on: this.p.on ?? null }).catch(() => {})
       throw new Error(tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: this.p.on ?? tr('this computer') }))
@@ -296,6 +303,8 @@ export class ChatPane {
       throw new Error(tr('The chat bridge didn’t start.'))
     }
     this.swap(old, conn, started.props, { agent: this.handing.agent, model: this.handing.model })
+    this.permission.carried = to.permission
+    this.permission.next = null
     // A tab named after the agent, as the palette's chats are, takes the new one's name.
     const named = space.tabs.find((x) => x.id === tab)?.name
     if (named && named === NAMES[kind]) run('tab.rename', { id: tab, name: NAMES[to.kind] ?? to.kind })
@@ -327,7 +336,6 @@ export class ChatPane {
     // The new agent's first turn starts after the queue's last wait began: the queue waits for it.
     this.setQueue({ ...this.queue, waiting: 0 })
     this.models.next = {}
-    this.permission.next = null
     this.composer.retarget(next.kind)
     if (this.pane) run('pane.rename', { pane: this.pane, name: tr('{agent} chat', { agent: NAMES[next.kind] ?? next.kind }) })
     run('terminal.kill', { terminal: host })

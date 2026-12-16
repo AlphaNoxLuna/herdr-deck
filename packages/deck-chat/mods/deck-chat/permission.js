@@ -3,8 +3,7 @@
 // the picked one's name and what it allows. A pick goes to the bridge at once (`mode`, the family's own
 // mode of that level, lib/models.js `permModes`), and the chip follows the mode the bridge then reports.
 // While a model of another family is staged, the control shows that family's levels and the one its agent
-// will start in (lib/models.js `switchMode`); a pick there waits for the handoff. The model panel's footer
-// holds the same chip and panel (`chip`, `panel`), drawn inside the model panel.
+// will start in (lib/models.js `switchMode`). A pick there waits for the handoff.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Popover } from 'gpui-base'
 import { tr, icon } from './ui.js'
@@ -25,21 +24,20 @@ export class PermissionPicker {
   constructor({ send, onClose }) {
     this.send = send
     this.onClose = onClose
-    /** The open control: the id of the chip that opened it, or null. */
-    this.open = null
-    /** A mode picked for the family a staged model switch hands the chat to: { kind, mode }, or null. */
+    this.open = false
+    /** The last successful handoff's { preferred, mode }, and a level picked for the next one. */
+    this.carried = null
     this.next = null
   }
 
-  /** The mode the agent of family `to` starts in when the chat is handed to it. */
+  /** Preview and send use the same mapping, including a missing mode that needs a choice. */
   startMode(session, to) {
-    return switchMode(session.kind, session.permissionMode, to, this.next, { alwaysProceed: Boolean(session.alwaysProceed) })
+    return switchMode(session, to, this.carried, this.next)
   }
 
-  /** to: the family a staged switch hands the chat to, whose agent the pick is kept for; null: this agent's. */
-  pick(mode, to, cx) {
-    if (to) this.next = { kind: to, mode }
-    else this.send({ type: 'mode', mode })
+  pick({ level, mode }, away, cx) {
+    if (away) this.next = level
+    else if (this.send({ type: 'mode', mode })) this.carried = null
     cx.notify()
   }
 
@@ -48,40 +46,43 @@ export class PermissionPicker {
   view(session, to) {
     const away = Boolean(to && to !== session.kind)
     const kind = away ? to : session.kind
-    const opts = { alwaysProceed: Boolean(session.alwaysProceed) }
-    const modes = permModes(kind, opts)
+    const modes = permModes(kind, session)
     if (!modes.length) return null
-    const mode = away ? this.startMode(session, to) : session.permissionMode
-    const level = levelOf(kind, mode, opts)
+    const mode = away ? this.startMode(session, to).mode : session.permissionMode
+    const level = levelOf(kind, mode, session)
+    if (away && !mode) return {
+      away, kind, modes, level, name: tr('Choose permissions'),
+      about: tr('Ask first is unavailable for {agent}. Choose a level before sending.', { agent: NAMES[kind] }),
+    }
     // Plan mode is none of the levels, and a Codex config may be none of its presets: the chip names it.
     const [name, about] = level ? levelWords(level) : mode === 'plan' ? [tr('Plan only'), tr('Reads and plans, changes nothing')] : [mode ?? '–', '']
-    return { away, kind, modes, level, name, about, to: away ? to : null }
+    return { away, kind, modes, level, name, about }
   }
 
-  /** The chip: the level's icon and name (full access in `warn`), a chevron (up when it opens upward). */
-  chip(t, v, { id, up = false }) {
-    return h_flex().id(id).h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6)
-      .text_size(11.5).text_color(v.level === 'full' ? t.warn : t.fg2)
-      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(v.level === 'full' ? t.warn : t.foreground))
+  chip(t, v) {
+    const warn = v.level === 'full' || (v.away && !v.level)
+    return h_flex().id('chat-perm').h(22).min_w(0).px(6).gap(5).flex_none().items_center().rounded(6)
+      .text_size(11.5).text_color(warn ? t.warn : t.fg2)
+      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(warn ? t.warn : t.foreground))
       .tooltip(v.away ? tr('Switches to {agent} when you send.', { agent: NAMES[v.kind] ?? v.kind }) : tr('Permissions'))
       .when(Boolean(v.level), (el) => el.child(icon(LEVEL_ICON[v.level], 12)))
       .child(div().min_w(0).truncate().child(v.name))
-      .child(icon(up ? 'chevron-up' : 'chevron-down', up ? 9 : 10).text_color(t.dim))
+      .child(icon('chevron-down', 10).text_color(t.dim))
   }
 
   /** "Permissions": the family's levels as a row of icons, then the picked one's name and what it allows. */
-  panel(t, v, { id }) {
+  panel(t, v) {
     return v_flex().w(236).p(9).bg(t.popover).border_1().border_color(t.line2).rounded(10).shadow_lg()
       .child(div().mb(7).text_size(11.5).text_color(t.dim).child(tr('Permissions')))
       .child(h_flex().w_full().p(2).gap(2).rounded(7).bg(t.raised)
         .children(v.modes.map((m) => {
           const on = m.level === v.level
-          return h_flex().id(`${id}-${m.level}`).flex_1().h(24).items_center().justify_center().rounded(5)
+          return h_flex().id(`chat-perm-${m.level}`).flex_1().h(24).items_center().justify_center().rounded(5)
             .bg(on ? t.selected : '#00000000').text_color(on ? t.foreground : t.fg2)
             .when(on, (el) => el.border_1().border_color(t.line2))
             .cursor_pointer().hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
             .tooltip(levelWords(m.level)[0])
-            .on_click((_e, cx) => this.pick(m.mode, v.to, cx))
+            .on_click((_e, cx) => this.pick(m, v.away, cx))
             .child(icon(LEVEL_ICON[m.level], 14))
         })))
       .child(div().mt(8).text_size(13).text_color(t.foreground).child(v.name))
@@ -91,19 +92,17 @@ export class PermissionPicker {
   /** The composer's chip and its control (none until the agent's family is known). to: the family a
    * staged model switch hands the chat to (ModelPicker.handoff), or null. */
   render(t, session, to = null) {
+    // Returning to the running family cancels any choice staged for a handoff.
+    if (!to) this.next = null
     const v = this.view(session, to)
     if (!v) return []
-    const id = 'chat-perm'
-    return [Popover.new('chat-perm-pop').anchor('bottom_left').open(this.open === id)
+    return [Popover.new('chat-perm-pop').anchor('bottom_left').open(this.open)
       .on_open_change((open, cx) => {
-        if (open) this.open = id
-        else if (this.open === id) {
-          this.open = null
-          this.onClose?.()
-        }
+        this.open = open
+        if (!open) this.onClose?.()
         cx.notify()
       })
-      .trigger(this.chip(t, v, { id }))
-      .content(this.panel(t, v, { id }).mb(6))]
+      .trigger(this.chip(t, v))
+      .content(this.panel(t, v).mb(6))]
   }
 }

@@ -182,4 +182,6 @@ export const KO = {
   'Allow safe commands and edits; ask before risky ones.': '안전한 명령과 편집은 허용하고, 위험한 것은 묻습니다.',
   'Allow commands and edits without prompts.': '명령과 편집을 묻지 않고 허용합니다.',
   'Permissions': '권한',
+  'Choose permissions': '권한 선택',
+  'Ask first is unavailable for {agent}. Choose a level before sending.': '{agent}에서는 ‘먼저 묻기’를 사용할 수 없습니다. 보내기 전에 권한을 선택하세요.',
 }

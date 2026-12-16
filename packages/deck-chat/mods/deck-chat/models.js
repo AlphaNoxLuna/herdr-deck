@@ -1,7 +1,7 @@
 // The model chip beside the input box and the panel it opens, as in the prototype: a rail of the agent
 // families (favorites first, "+" to add an agent at the bottom), the shown family's models under a
-// search over every family's, and the thinking levels of the model under the pointer; the footer holds
-// the permission control (permission.js). A pick is only staged (lib/models.js): the next message takes
+// search over every family's, and the thinking levels of the model under the pointer.
+// A pick is only staged (lib/models.js): the next message takes
 // it to the bridge, which switches before handing that message to the CLI. The chip shows it as it shows
 // a value in use. A model of another family is a handoff instead (pane.js), which carries the effort in
 // use over, or the new model's nearest level.
@@ -49,8 +49,6 @@ export class ModelPicker {
   /** onClose(): the panel closed after a pick, so the input box can take the keyboard back. */
   constructor({ onClose } = {}) {
     this.onClose = onClose
-    /** The permission control (permission.js), whose chip and panel the footer holds; pane.js sets it. */
-    this.permission = null
     /** What is staged for the next message: { kind?, model?, effort? }. */
     this.next = {}
     this.open = false
@@ -58,8 +56,6 @@ export class ModelPicker {
     this.view = null
     /** The row under the pointer, `kind:id`, whose levels the right column shows. */
     this.hover = null
-    /** Whether the footer's permission control is open. */
-    this.permOpen = false
     this.favorites = load(FAVORITES, [])
     this.search = new Field('Search models…').on('change', (_e, cx) => {
       this.hover = null
@@ -73,14 +69,12 @@ export class ModelPicker {
     this.open = true
     this.view = null
     this.hover = null
-    this.permOpen = false
     this.search.set_value('')
     this.search.focus()
   }
 
   close() {
     this.open = false
-    this.permOpen = false
     this.onClose?.()
   }
 
@@ -288,30 +282,10 @@ export class ModelPicker {
           .child(div().flex_1().child(levelName(e)))
           .when(e === focusLevel, (el) => el.child(icon('check', 12))))))
 
-    // The footer's permission control, drawn inside the panel: a press anywhere else in it closes it.
-    const to = shown.kind !== cur.kind ? shown.kind : null
-    const pv = this.permission?.view(session, to) ?? null
-    const footer = h_flex().h(30).flex_none().px(4).items_center().border_t_1().border_color(t.border)
-      .child(div().flex_1())
-      .when(Boolean(pv), (el) => el.child(div().on_mouse_down('left', (_e, cx) => {
-        cx.stop_propagation()
-        this.permOpen = !this.permOpen
-        cx.notify()
-      }).child(this.permission.chip(t, pv, { id: 'chat-perm-panel', up: true }))))
-
     let root = v_flex().w(440).mb(6).bg(t.popover).border_1().border_color(t.line2).rounded(10).shadow_lg().overflow_hidden()
-      .on_mouse_down('left', (_e, cx) => {
-        if (!this.permOpen) return
-        this.permOpen = false
-        cx.notify()
-      })
       // ⌘1…⌘9 pick the list's rows while the panel has the keyboard (the search field has it when it opens).
       .key_context(KEYS)
       .child(h_flex().w_full().h(BODY).flex_none().child(rail).child(list).child(levels))
-      .child(footer)
-      .when(this.permOpen && Boolean(pv), (el) => el.child(div().absolute().right(4).bottom(34)
-        .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-        .child(this.permission.panel(t, pv, { id: 'chat-perm-panel' }))))
     for (let n = 1; n <= 9; n++) {
       const r = rows[n - 1]
       if (r) root = root.on_action(rowAction(n), (_e, cx) => this.pick(session, { kind: r.kind, model: r.model.id }, cx))
