@@ -79,12 +79,24 @@ export function subtaskStep(sub) {
 export const subtaskSteps = (sub) => sub?.steps ?? (sub?.items ?? []).filter((x) => x.t === 'tool' || x.t === 'subtask').length
 
 /**
- * The conversation of a Subtask whose agent tells nothing of it (Antigravity's), once it reported:
- * the report as its only message. [] when it has a conversation of its own, or a log to read one from.
+ * The conversation of a Subtask whose agent tells nothing of it (Antigravity's), or whose log couldn't
+ * be read (unreadable), once it reported: the report as its only message. [] when it has a
+ * conversation of its own, or a log still to read one from.
  */
-export function reportOnly(sub) {
-  if (sub?.items?.length || sub?.agent || !sub?.result) return []
+export function reportOnly(sub, { unreadable = false } = {}) {
+  if (sub?.items?.length || (sub?.agent && !unreadable) || !sub?.result) return []
   return [{ t: 'text', id: `${sub.id}:report`, md: sub.result, streaming: false }]
+}
+
+/**
+ * What a Subtask's line says once it is done, as far as its agent reports: { steps, secs }, each null
+ * when unknown. own: its conversation as shown (lib/items.js items). Steps are the count its agent gave,
+ * else its tool calls counted, but not when there is nothing to count yet (a Subtask from history whose
+ * log hasn't been read) or nothing ever will be (`opaque`).
+ */
+export function subtaskStats(sub, own) {
+  const steps = sub?.opaque || (sub?.steps === undefined && !own?.length) ? null : subtaskSteps({ ...sub, items: own })
+  return { steps, secs: sub?.secs ?? null }
 }
 
 /** The Subtask a path of Subtask ids leads to (each one inside the one before), or null. */

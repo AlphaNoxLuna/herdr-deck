@@ -198,4 +198,6 @@ export const KO = {
   '{n} failed': '{n}개 실패',
   '1 file': '파일 1개',
   '{n} files': '파일 {n}개',
+  '{n}s': '{n}초',
+  '{m}m {s}s': '{m}분 {s}초',
 }

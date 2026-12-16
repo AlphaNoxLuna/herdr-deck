@@ -14,9 +14,13 @@ import { h_flex, v_flex } from 'gpui-base'
 import { exec, checking } from 'herdr'
 import { tr, MONO, mono, icon, spinner } from './ui.js'
 import { Messages } from './messages.js'
-import { findSubtask, subtaskStep, subtaskSteps, subtaskItems, subtaskLogArgs, reportOnly } from './lib/subtasks.js'
+import { stepText } from './cards.js'
+import { findSubtask, subtaskStep, subtaskStats, subtaskItems, subtaskLogArgs, reportOnly } from './lib/subtasks.js'
 import { HISTORY_SH, FIRST_LINES, subtaskHistory } from './lib/history.js'
-import { duration } from './lib/format.js'
+
+/** How long a Subtask took, in the deck's language: 42s, 1m 04s. */
+const took = (secs) => (secs < 60 ? tr('{n}s', { n: secs })
+  : tr('{m}m {s}s', { m: Math.floor(secs / 60), s: String(secs % 60).padStart(2, '0') }))
 
 export class Subtasks {
   /** onBack(): the person went back to the main conversation. */
@@ -36,7 +40,8 @@ export class Subtasks {
   /** Its conversation: as it came, as its log reads, or its report alone when its agent tells nothing more. */
   itemsOf(x) {
     if (x.items?.length) return x.items
-    return this.logs.get(x.id)?.items ?? reportOnly(x)
+    const log = this.logs.get(x.id)
+    return log?.items ?? reportOnly(x, { unreadable: Boolean(log?.error) })
   }
 
   /** Whether there's a conversation to open: one came, its log can be read, or there is a report. */
@@ -105,10 +110,10 @@ export class Subtasks {
       .child((status === 'running' ? tr('running') : status === 'err' ? tr('failed') : tr('done')).toUpperCase())
   }
 
-  /** What a running Subtask is doing now, in a line. cards: the list's cards.js; ctx: { cwd } to show paths by. */
-  step(x, cards, ctx) {
+  /** What a running Subtask is doing now, in a line. ctx: { cwd } to show paths by. */
+  step(x, ctx) {
     const s = subtaskStep({ ...x, items: this.itemsOf(x) })
-    if (s.kind === 'tool') return cards.stepText({ t: 'tool', body: s.body }, ctx)
+    if (s.kind === 'tool') return stepText({ t: 'tool', body: s.body }, ctx)
     if (s.kind === 'subtask') return `${tr('Subtask')} · ${s.title}`
     if (s.kind === 'thinking') return tr('Thinking…')
     if (s.kind === 'text') return s.text
@@ -118,17 +123,14 @@ export class Subtasks {
   /**
    * The line in a conversation: "Subtask", what it was asked, and what it is doing now or (once done)
    * its steps and how long it took, as far as its agent says; clicking it opens its conversation.
-   * cards: the list's cards.js. ctx: the chat's.
+   * ctx: the chat's.
    */
-  card(t, x, cards, ctx) {
+  line(t, x, ctx) {
     const running = x.status === 'running'
-    // A count only when its agent gave one or its conversation is here to count: a Subtask from history
-    // whose log hasn't been read has none yet.
-    const own = this.itemsOf(x)
-    const steps = x.opaque || (x.steps === undefined && !own.length) ? null : subtaskSteps({ ...x, items: own })
+    const { steps, secs } = subtaskStats(x, this.itemsOf(x))
     const meta = running
-      ? (x.opaque ? '' : this.step(x, cards, ctx))
-      : [steps === null ? '' : steps === 1 ? tr('1 step') : tr('{n} steps', { n: steps }), x.secs ? duration(x.secs * 1000) : ''].filter(Boolean).join(' · ')
+      ? (x.opaque ? '' : this.step(x, ctx))
+      : [steps === null ? '' : steps === 1 ? tr('1 step') : tr('{n} steps', { n: steps }), secs ? took(secs) : ''].filter(Boolean).join(' · ')
     const mark = running ? spinner(t, 11) : x.status === 'err' ? icon('x', 12).text_color(t.del) : icon('check', 12).text_color(t.add)
     const go = this.openable(x)
     return h_flex().id(`sub-open-${x.id}`).w_full().min_h(26).gap(8).items_center().py(3).pl(4).pr(8).rounded(6)

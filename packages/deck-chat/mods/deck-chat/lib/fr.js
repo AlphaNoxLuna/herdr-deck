@@ -198,4 +198,6 @@ export const FR = {
   '{n} failed': '{n} en échec',
   '1 file': '1 fichier',
   '{n} files': '{n} fichiers',
+  '{n}s': '{n} s',
+  '{m}m {s}s': '{m} min {s} s',
 }

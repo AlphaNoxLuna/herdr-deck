@@ -55,7 +55,9 @@ test('a fence’s language names the editor’s', () => {
 test('plain text shows as written in a TextView: markup escaped, lines and runs of spaces kept', () => {
   assert.equal(plainHtml('a < b && <i>x</i>'), 'a &lt; b &amp;&amp; &lt;i&gt;x&lt;/i&gt;')
   assert.equal(plainHtml('one\ntwo\n\nthree'), 'one<br>two<br><br>three')
-  assert.equal(plainHtml('a   b'), 'a &nbsp; b')
+  assert.equal(plainHtml('a   b'), 'a &nbsp;&nbsp;b')
+  // Output keeps its columns: spaces at a line's start, and tabs, don't collapse.
+  assert.equal(plainHtml('  ✓ a\n\tb'), '&nbsp;&nbsp;✓ a<br>&nbsp;&nbsp;&nbsp;&nbsp;b')
   assert.equal(plainHtml('"q" \'s\''), '&quot;q&quot; &#39;s&#39;')
   assert.equal(plainHtml(''), '')
 })

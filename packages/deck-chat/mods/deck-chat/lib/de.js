@@ -198,4 +198,6 @@ export const DE = {
   '{n} failed': '{n} fehlgeschlagen',
   '1 file': '1 Datei',
   '{n} files': '{n} Dateien',
+  '{n}s': '{n} s',
+  '{m}m {s}s': '{m} min {s} s',
 }

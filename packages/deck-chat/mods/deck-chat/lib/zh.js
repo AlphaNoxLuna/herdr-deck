@@ -198,4 +198,6 @@ export const ZH = {
   '{n} failed': '{n} 项失败',
   '1 file': '1 个文件',
   '{n} files': '{n} 个文件',
+  '{n}s': '{n} 秒',
+  '{m}m {s}s': '{m} 分 {s} 秒',
 }

@@ -198,4 +198,6 @@ export const ES = {
   '{n} failed': '{n} con error',
   '1 file': '1 archivo',
   '{n} files': '{n} archivos',
+  '{n}s': '{n} s',
+  '{m}m {s}s': '{m} min {s} s',
 }

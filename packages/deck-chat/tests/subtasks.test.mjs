@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   SUBTASK_TOOLS, subtaskCard, subtaskDone, subtaskReport, subtaskStep, subtaskSteps, findSubtask,
-  subtaskItems, subtaskLogArgs, reportOnly,
+  subtaskItems, subtaskLogArgs, reportOnly, subtaskStats,
 } from '../mods/deck-chat/lib/subtasks.js'
 
 // A real subagent's log (`claude -p` 2.1.346, haiku): its prompt, one harness line of each kind it
@@ -77,6 +77,20 @@ test('a Subtask whose agent tells nothing of its conversation has its report as 
   assert.deepEqual(reportOnly({ ...opaque, result: undefined, status: 'running' }), [])
   assert.deepEqual(reportOnly({ ...opaque, items: [{ t: 'text', id: 'x', md: 'hi' }] }), [])
   assert.deepEqual(reportOnly({ ...opaque, opaque: false, agent: 'ag1' }), [])
+  // A Subtask whose log couldn't be read still has its report.
+  assert.deepEqual(reportOnly({ ...opaque, opaque: false, agent: 'ag1' }, { unreadable: true }), [{ t: 'text', id: 'g:report', md: 'Button and Tabs.', streaming: false }])
+})
+
+test('a Subtask line says as much as its agent reports: steps and time, steps counted, or nothing', () => {
+  const tool = (id) => ({ t: 'tool', id, status: 'ok', body: { kind: 'read', path: 'a' } })
+  // Claude's: the count and time it reported.
+  assert.deepEqual(subtaskStats({ steps: 4, secs: 64, items: [] }, []), { steps: 4, secs: 64 })
+  // Codex's: its tool calls counted, no time.
+  assert.deepEqual(subtaskStats({ items: [tool('a'), tool('b')] }, [tool('a'), tool('b')]), { steps: 2, secs: null })
+  // From history, its log not read yet: no count to give.
+  assert.deepEqual(subtaskStats({ items: [] }, []), { steps: null, secs: null })
+  // Antigravity's: nothing.
+  assert.deepEqual(subtaskStats({ opaque: true, items: [] }, [{ t: 'text', id: 'r', md: 'done' }]), { steps: null, secs: null })
 })
 
 test('a path of Subtask ids finds the Subtask inside Subtasks', () => {

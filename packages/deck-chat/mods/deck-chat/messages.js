@@ -11,7 +11,7 @@
 import { div, image, svg } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle, TextView } from 'gpui-base'
 import { terminals, home } from 'herdr'
-import { tr, MONO, mono, spinner, herdrMark } from './ui.js'
+import { tr, MONO, mono, icon, spinner, herdrMark } from './ui.js'
 import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
 import { withLive } from './lib/history.js'
@@ -190,7 +190,7 @@ export class Messages {
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     if (x.t === 'divider') return this.divider(t, x)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
-    if (x.t === 'subtask' && this.subtasks) return this.subtasks.card(t, x, this.cards, ctx)
+    if (x.t === 'subtask' && this.subtasks) return this.subtasks.line(t, x, ctx)
     return div()
   }
 
@@ -240,7 +240,7 @@ export class Messages {
     if (chat.status.state === 'blocked' && this.asks) return this.asks.waiting(t, chat.items)
     if (chat.turn || chat.status.state === 'working') {
       const since = chat.turn?.since
-      return line(herdrMark(t, 16), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
+      return line(herdrMark(t, 16, (px) => icon('mark-prompt', px)), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
         .child(div().text_color(t.dim).child(tr('· esc to stop')))
     }
     return null

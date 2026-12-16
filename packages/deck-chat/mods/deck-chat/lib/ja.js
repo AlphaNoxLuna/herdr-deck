@@ -198,4 +198,6 @@ export const JA = {
   '{n} failed': '{n} 件失敗',
   '1 file': '1 ファイル',
   '{n} files': '{n} ファイル',
+  '{n}s': '{n} 秒',
+  '{m}m {s}s': '{m} 分 {s} 秒',
 }

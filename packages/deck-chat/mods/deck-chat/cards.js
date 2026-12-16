@@ -9,7 +9,7 @@ import { div } from 'gpui-kit'
 import { h_flex, v_flex, TextView, Editor, EditorState } from 'gpui-base'
 import { settings, checking, home } from 'herdr'
 import { palette, tr, MONO, mono, label, icon, spinner } from './ui.js'
-import { splitMarkdown, fenceLang } from './lib/markdown.js'
+import { splitMarkdown, fenceLang, plainHtml } from './lib/markdown.js'
 import { diffRows, hitCount } from './lib/tools.js'
 import { processParts, liveStep, failedCount, editTotals } from './lib/rows.js'
 import { relative, tildify } from './lib/format.js'
@@ -43,6 +43,9 @@ const outBox = (t, id) => v_flex().id(id).w_full().max_h(260).overflow_y_scroll(
 /** How long a copy button shows its check after copying. */
 const COPIED_MS = 1500
 
+/** Text as written that can be selected and copied: thinking, a command's output, a search's hits. */
+const selectable = (id, text) => TextView.html(id, plainHtml(text)).selectable(true)
+
 /** One part of a Process Group's summary (lib/rows.js processParts), in words. */
 function partText(p) {
   if (p.k === 'skill') return tr('used skill {name}', { name: p.name })
@@ -52,6 +55,23 @@ function partText(p) {
   if (p.k === 'reads') return p.n === 1 ? tr('read 1 file') : tr('read {n} files', { n: p.n })
   if (p.k === 'searches') return p.n === 1 ? tr('searched 1 time') : tr('searched {n} times', { n: p.n })
   return p.n === 1 ? tr('used 1 tool') : tr('used {n} tools', { n: p.n })
+}
+
+/** A path as the chat shows it: from the agent's folder when inside it, else from home. ctx: { cwd }. */
+function shownPath(p, ctx) {
+  const r = ctx.cwd ? relative(ctx.cwd, p ?? '') : (p ?? '')
+  return r === p ? tildify(p, home()) : r
+}
+
+/** What a step is doing, in a line: a Process Group's live step, a running Subtask's. ctx: { cwd } for paths. */
+export function stepText(x, ctx) {
+  if (x?.t === 'thinking') return tr('Thinking…')
+  const b = x?.body ?? {}
+  if (b.kind === 'command') return `$ ${b.cmd}`
+  if (b.kind === 'search') return tr('Searching {pattern}', { pattern: b.pattern })
+  if (b.kind === 'read') return tr('Reading {path}', { path: shownPath(b.path, ctx) })
+  if (b.kind === 'edit') return tr('Editing {path}', { path: shownPath(b.path, ctx) })
+  return [b.name, b.summary].filter(Boolean).join(' ')
 }
 
 /** "Used skill forge:diagnose, thought for 12s, ran 3 commands". */
@@ -64,9 +84,11 @@ export class Cards {
   constructor() {
     /** What the person folded open or shut, by item id; the rest show as their kind starts. */
     this.open = new Map()
-    /** The message, answer or code block under the pointer, whose copy button shows; and the one just
-     * copied, whose button shows a check for a moment. Both by the key their copy button has. */
-    this.hovered = null
+    /** What is under the pointer, by the key of the copy button it shows: the parts of it there (the
+     * message, answer or code block, and the button, which may hang outside it). An answer holding a
+     * code block keeps its own while the pointer is on the block. And the button that just copied,
+     * which shows a check for a moment. */
+    this.over = new Map()
     this.copied = null
     /** Code editors by `<item id>:<part>`: { state, code, theme }. Made outside render, on a task. */
     this.editors = new Map()
@@ -109,13 +131,22 @@ export class Cards {
 
   // ---- copying
 
-  /** Notes the pointer entering or leaving what copy button `key` copies; its button shows meanwhile. */
-  hoverable(el, key) {
+  /** Notes the pointer entering or leaving `part` of what copy button `key` copies; the button shows
+   * while any part is under it, whichever order entering one and leaving another come in. */
+  hoverable(el, key, part = 'box') {
     return el.on_hover((over, cx) => {
-      if (over) this.hovered = key
-      else if (this.hovered === key) this.hovered = null
+      const parts = this.over.get(key) ?? new Set()
+      if (over) parts.add(part)
+      else parts.delete(part)
+      if (parts.size) this.over.set(key, parts)
+      else this.over.delete(key)
       cx.notify()
     })
+  }
+
+  /** Whether copy button `key` shows: what it copies is under the pointer, or it just copied. */
+  showsCopy(key) {
+    return this.copied === key || this.over.has(key)
   }
 
   /**
@@ -124,15 +155,11 @@ export class Cards {
    */
   copyButton(t, key, text) {
     const done = this.copied === key
-    return div().id(`copy-${key}`).size(22).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
-      .opacity(done || this.hovered === key ? 1 : 0)
+    return this.hoverable(div().id(`copy-${key}`), key, 'button').size(22).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
+      .opacity(this.showsCopy(key) ? 1 : 0)
       .text_color(done ? t.add : t.dim)
       .hover((s) => s.bg(t.hover).text_color(done ? t.add : t.foreground))
       .tooltip(done ? tr('Copied') : tr('Copy'))
-      .on_hover((over, cx) => {
-        if (over) this.hovered = key
-        cx.notify()
-      })
       .on_click((_e, cx) => {
         cx.stop_propagation()
         cx.write_to_clipboard(text)
@@ -169,7 +196,7 @@ export class Cards {
     const copy = `code-${key}`
     const box = (el) => this.hoverable(el.id(`code-box-${key}`), copy).relative().w_full().rounded(7).border_1().border_color(t.border).bg(t.well).overflow_hidden()
       .when(Boolean(part.closed), (el) => el.child(div().absolute().top(5).right(5).rounded(6).border_1().border_color(t.line2).bg(t.panel2)
-        .opacity(this.copied === copy || this.hovered === copy ? 1 : 0)
+        .opacity(this.showsCopy(copy) ? 1 : 0)
         .child(this.copyButton(t, copy, part.code))))
     const e = this.editors.get(key)
     const ready = e && e.code === part.code && e.theme === themeKey(t)
@@ -242,7 +269,7 @@ export class Cards {
       // A subagent's thinking, or one read from a log that doesn't say, has no duration.
       : [div().child(x.secs ? tr('Thought for {n}s', { n: x.secs }) : tr('Thought'))]
     return this.fold(t, x.id, head, x.text.trim() ? () => div().w_full().border_l(2).border_color(t.line2).px(12).py(2)
-      .text_size(12.5).line_height('20px').italic().text_color(t.muted).child(x.text.trim()) : null, { ui: true })
+      .text_size(12.5).line_height('20px').italic().text_color(t.muted).child(selectable(`think-${x.id}`, x.text.trim())) : null, { ui: true })
   }
 
   // ---- tool calls
@@ -261,10 +288,6 @@ export class Cards {
     const grow = div().flex_1()
     const dim = (text) => div().flex_none().text_color(t.dim).child(text)
     const error = () => (b.error ? mono(t, b.error, 11.5, t.del).whitespace_normal() : null)
-    const shown = (p) => {
-      const r = ctx.cwd ? relative(ctx.cwd, p) : p
-      return r === p ? tildify(p, home()) : r
-    }
     if (b.kind === 'command') {
       // A command that succeeded says nothing of its exit code; one that failed shows it in red.
       const badge = x.status !== 'running' && b.exit ? this.badge(t, tr('exit {code}', { code: b.exit })) : null
@@ -272,7 +295,7 @@ export class Cards {
         () => outBox(t, `out-${x.id}`)
           .when(Boolean(b.earlier), (el) => el.child(div().text_color(t.dim).child(tr('… {n} earlier lines', { n: b.earlier }))))
           .child(h_flex().w_full().items_start().child(div().flex_none().text_color(t.dim).child('$ ')).child(div().flex_1().min_w(0).child(b.cmd)))
-          .child(div().whitespace_normal().child(x.status === 'running' ? '…' : b.output || ' ')))
+          .child(x.status === 'running' ? div().child('…') : selectable(`out-text-${x.id}`, b.output || ' ')))
     }
     const link = (path) => h_flex().id(`open-${x.id}`).min_w(0).cursor_pointer().text_color(t.fg2)
       .hover((s) => s.text_color(t.accent))
@@ -281,7 +304,7 @@ export class Cards {
         cx.stop_propagation()
         if (path) openFileTab(path, ctx.on ?? null, ctx.cwd)
       })
-      .child(div().min_w(0).truncate().child(shown(path) || ' '))
+      .child(div().min_w(0).truncate().child(shownPath(path, ctx) || ' '))
     if (b.kind === 'edit') {
       return this.fold(t, x.id, [
         k(tr('Edited')), link(b.path),
@@ -301,7 +324,7 @@ export class Cards {
       const hits = x.status === 'ok' ? dim(n === 1 ? tr('1 hit') : tr('{n} hits', { n })) : null
       return this.fold(t, x.id, [k(tr('Searched')), code(b.pattern), hits, grow, this.mark(t, x.status)].filter(Boolean),
         b.hits || b.error ? () => (b.hits
-          ? outBox(t, `out-${x.id}`).child(div().whitespace_normal().child(b.hits))
+          ? outBox(t, `out-${x.id}`).child(selectable(`hits-${x.id}`, b.hits))
             .when(Boolean(b.more), (el) => el.child(div().text_color(t.dim).child(tr('… {n} more', { n: b.more }))))
           : error()) : null)
     }
@@ -313,21 +336,6 @@ export class Cards {
   /** A small red label on a line: a failed command's exit code, how many steps of a group failed. */
   badge(t, text) {
     return div().flex_none().px(5).py(1).rounded(4).text_size(10.5).text_color(t.del).bg(`${t.del}1f`).child(text)
-  }
-
-  /** What a step is doing, in a line: a group's live step, a running Subtask's. ctx: { cwd } for paths. */
-  stepText(x, ctx) {
-    if (x?.t === 'thinking') return tr('Thinking…')
-    const b = x?.body ?? {}
-    const shown = (p) => {
-      const r = ctx.cwd ? relative(ctx.cwd, p ?? '') : (p ?? '')
-      return r === p ? tildify(p, home()) : r
-    }
-    if (b.kind === 'command') return `$ ${b.cmd}`
-    if (b.kind === 'search') return tr('Searching {pattern}', { pattern: b.pattern })
-    if (b.kind === 'read') return tr('Reading {path}', { path: shown(b.path) })
-    if (b.kind === 'edit') return tr('Editing {path}', { path: shown(b.path) })
-    return [b.name, b.summary].filter(Boolean).join(' ')
   }
 
   /** The steps a group folds away, one under the other along a rule; each still opens on its own. */
@@ -345,7 +353,7 @@ export class Cards {
     const id = `group-${items[0].id}`
     return this.fold(t, id, [
       div().flex_initial().min_w(0).truncate().text_color(t.fg2).child(summaryText(items)),
-      live ? div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${this.stepText(live, ctx)}`) : div().flex_1(),
+      live ? div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${stepText(live, ctx)}`) : div().flex_1(),
       failed ? this.badge(t, tr('{n} failed', { n: failed })) : null,
       live ? spinner(t, 11) : null,
     ].filter(Boolean), () => this.steps(t, items, (x) => (x.t === 'thinking' ? this.thinking(t, x) : this.tool(t, x, ctx))), { inset: 10 })
@@ -353,14 +361,14 @@ export class Cards {
 
   /** A run of edits as one line: the files and lines they changed, shut until opened; each edit opens its diff. */
   editGroup(t, items, ctx) {
-    const n = editTotals(items)
+    const totals = editTotals(items)
     return this.fold(t, `edits-${items[0].id}`, [
       div().flex_none().font_medium().text_color(t.foreground).child(tr('Edited')),
-      div().flex_none().text_color(t.fg2).child(n.files === 1 ? tr('1 file') : tr('{n} files', { n: n.files })),
-      div().flex_none().text_color(t.add).child(`+${n.add}`), div().flex_none().text_color(t.del).child(`−${n.del}`),
+      div().flex_none().text_color(t.fg2).child(totals.files === 1 ? tr('1 file') : tr('{n} files', { n: totals.files })),
+      div().flex_none().text_color(t.add).child(`+${totals.add}`), div().flex_none().text_color(t.del).child(`−${totals.del}`),
       div().flex_1(),
-      n.failed ? this.badge(t, tr('{n} failed', { n: n.failed })) : null,
-      n.running ? spinner(t, 11) : n.failed ? null : icon('check', 12).text_color(t.add),
+      totals.failed ? this.badge(t, tr('{n} failed', { n: totals.failed })) : null,
+      totals.running ? spinner(t, 11) : totals.failed ? null : icon('check', 12).text_color(t.add),
     ].filter(Boolean), () => this.steps(t, items, (x) => this.tool(t, x, ctx)), { inset: 10 })
   }
 
