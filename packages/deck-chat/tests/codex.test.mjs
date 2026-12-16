@@ -110,6 +110,16 @@ test('on start the pane learns what this agent is and that it is idle; Codex is 
   assert.deepEqual(r.writes.at(-1).params, { cwd: '/work' })
 })
 
+test('a chat handed over opens its thread in the preset carried over to it, which its turns then carry', async () => {
+  const r = harness({ mode: 'full-access' })
+  r.adapter.start()
+  await reply(r, 'initialize', {})
+  await reply(r, 'model/list', MODELS)
+  const ask = await reply(r, 'thread/start', { ...STARTED(), approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } })
+  assert.deepEqual(ask.params, { cwd: '/work', approvalPolicy: 'never', sandbox: 'danger-full-access' })
+  assert.equal(fold(r.events).session.permissionMode, 'full-access')
+})
+
 test('once the thread is open the session has its id, model and effort, the models Codex lists, and the preset in use', async () => {
   const r = harness({ model: 'gpt-5.6-luna' })
   r.adapter.start()

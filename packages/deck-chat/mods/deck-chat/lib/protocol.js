@@ -43,8 +43,9 @@
 //               models: what the CLI offers, as lib/models.js describes them. commands: the agent's
 //               own / commands, [{ name, about, hint }]; images: it takes pictures. modes: the
 //               permission modes the agent itself lists, [{ id, name, about }] (Antigravity's session).
-//               alwaysProceed: the agent's own settings let it go on without asking in its default
-//               mode (Antigravity's toolPermission 'always-proceed').
+//               alwaysProceed: Antigravity's settings on the bridge's machine let it go on without
+//               asking in its default mode (toolPermission 'always-proceed'); every family's bridge
+//               says it, for a switch to Antigravity.
 //               catalogs: the other families' models on the bridge's machine, { [kind]: models | null }
 //               (null: that CLI isn't there), for a switch to another family (lib/catalogs.js).
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too

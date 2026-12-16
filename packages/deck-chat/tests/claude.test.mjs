@@ -54,6 +54,12 @@ test('a new chat starts claude -p in stream-json both ways, with partial message
   ])
 })
 
+test('a chat handed over starts claude in the permission mode carried over to it', () => {
+  const { adapter } = harness({ mode: 'acceptEdits' })
+  assert.deepEqual(adapter.spawn.args.slice(-2), ['--permission-mode', 'acceptEdits'])
+  assert.ok(!harness().adapter.spawn.args.includes('--permission-mode'))
+})
+
 test('resuming a session names it instead of a new id', () => {
   const { adapter } = harness({ sessionId: undefined, resume: 'R9' })
   assert.deepEqual(adapter.spawn.args.slice(-2), ['--resume', 'R9'])

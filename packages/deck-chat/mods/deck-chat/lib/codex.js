@@ -454,6 +454,13 @@ export function createCodex(opts, io) {
     }
   }
 
+  /** What thread/start carries for preset `mode` (a chat handed over starts in it); {} for none. */
+  function startPolicy(mode) {
+    const p = mode ? codexPolicy(mode, null) : null
+    if (mode && !p) io.log(`no permission preset ${mode}`)
+    return p ? { approvalPolicy: p.approvalPolicy, sandbox: SANDBOX_MODE[p.sandboxPolicy.type] } : {}
+  }
+
   /** Opens the chat's thread: a new one, or the session taken over. */
   async function open() {
     try {
@@ -465,7 +472,7 @@ export function createCodex(opts, io) {
       listModels()
       const r = opts.resume
         ? await request('thread/resume', { threadId: opts.resume, excludeTurns: true, cwd: opts.cwd, ...(opts.model ? { model: opts.model } : {}) })
-        : await request('thread/start', { cwd: opts.cwd, ...(opts.model ? { model: opts.model } : {}) })
+        : await request('thread/start', { cwd: opts.cwd, ...(opts.model ? { model: opts.model } : {}), ...startPolicy(opts.mode) })
       adopt(r)
     } catch (err) {
       // "thread … already has an active writer": another Codex has the session open.

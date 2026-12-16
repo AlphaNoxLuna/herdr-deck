@@ -64,11 +64,12 @@ export function stayOnCli(kind, machine) {
  * Starts a chat agent's host terminal, which runs the bridge, in tab `tab` of `space`, and waits for it
  * to join the tab. It splits no chat pane: newChat splits one, and a switch to another family keeps its
  * own (pane.js). first: a file on the agent's machine holding the message the agent starts with
- * (lib/handoff.js `firstText`), which the bridge sends as soon as the agent starts. Resolves
+ * (lib/handoff.js `firstText`), which the bridge sends as soon as the agent starts; mode: the
+ * permission mode the agent starts in. Resolves
  * { props, host }: the chat pane's props and the terminal's pane; or { cli, cwd } where no Node can
  * run the bridge (cli: what lib/remote.js parseProbe found). Throws with what went wrong.
  */
-export async function startHost(cx, { space, tab, kind, model, resume, until, cwd: folder, first }) {
+export async function startHost(cx, { space, tab, kind, model, resume, until, cwd: folder, first, mode }) {
   const machine = space.machine ?? null
   const id = `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   let where
@@ -83,7 +84,7 @@ export async function startHost(cx, { space, tab, kind, model, resume, until, cw
   const hand = machine ? handAt(where.found.home, id) : handPath(appHome(), id)
   // The CLIs start with the person's own commands, as Deck's menu starts them in CLI Mode.
   const cli = ownCommands(machine, shared('deck.agentEntries'), shared('new-menu.agents')?.[machine ?? ''])
-  const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume, first, cli, shell: where.found.shell }))
+  const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume, first, mode, cli, shell: where.found.shell }))
   const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv, machine }))
   let terminal = null
   try {

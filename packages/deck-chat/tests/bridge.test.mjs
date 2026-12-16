@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { once } from 'node:events'
-import { mkdtempSync, copyFileSync, chmodSync, readFileSync, writeFileSync, existsSync, statSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, copyFileSync, chmodSync, readFileSync, writeFileSync, existsSync, statSync, realpathSync } from 'node:fs'
 import { firstText } from '../mods/deck-chat/lib/handoff.js'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -22,14 +22,20 @@ const until = async (fn, what) => {
 
 /** Starts the real bridge with a fake `claude` first on PATH (none: `claude` isn't there), in a fresh
  * folder. cli: the person's own command, which the bridge runs in /bin/sh; `wrap` is one there that
- * starts the fake `claude` with an argument of its own. */
-function start(t, { claude = true, first = null, cli = null } = {}) {
+ * starts the fake `claude` with an argument of its own. mode: the permission mode it starts in. agy:
+ * agy's settings.json on the machine. */
+function start(t, { claude = true, first = null, cli = null, mode = null, agy = null } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
   const extra = []
+  if (agy) {
+    mkdirSync(join(dir, '.gemini', 'antigravity-cli'), { recursive: true })
+    writeFileSync(join(dir, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify(agy))
+  }
   if (first !== null) {
     writeFileSync(join(dir, 'first.json'), first)
     extra.push('--first', join(dir, 'first.json'))
   }
+  if (mode) extra.push('--mode', mode)
   if (claude) {
     copyFileSync(FAKE, join(dir, 'claude'))
     chmodSync(join(dir, 'claude'), 0o755)
@@ -230,6 +236,39 @@ test('a first message file that can’t be read starts the agent without one', a
   await until(() => p.lines.some((e) => e.type === 'status'), 'the agent to be up')
   await new Promise((r) => setTimeout(r, 200))
   assert.equal(p.lines.some((e) => e.type === 'turn_start'), false)
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
+})
+
+test('a chat handed over starts claude in the permission mode the pane passed on', async (t) => {
+  const b = start(t, { mode: 'bypassPermissions' })
+  await until(() => existsSync(join(b.dir, 'args.json')), 'claude to start')
+  const args = JSON.parse(readFileSync(join(b.dir, 'args.json'), 'utf8'))
+  assert.deepEqual(args.slice(args.indexOf('--permission-mode'), args.indexOf('--permission-mode') + 2), ['--permission-mode', 'bypassPermissions'])
+})
+
+// agy's default mode asks as its settings say: with always-proceed, never. A chat of another family
+// may be handed to agy on this machine, so its bridge says so too, for the permission chip.
+test('a chat of another family hears that agy on its machine always proceeds', async (t) => {
+  const b = start(t, { agy: { toolPermission: 'always-proceed' } })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  await until(() => p.lines.some((e) => e.type === 'session' && e.alwaysProceed), 'alwaysProceed')
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
+})
+
+test('without agy’s always-proceed, a chat hears nothing of it', async (t) => {
+  const b = start(t, { agy: { toolPermission: 'request-review' } })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  p.send({ type: 'send', text: 'Say hi' })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
+  assert.ok(!p.lines.some((e) => e.type === 'session' && 'alwaysProceed' in e))
   p.send({ type: 'end' })
   await until(() => b.exited, 'the bridge to exit')
 })
