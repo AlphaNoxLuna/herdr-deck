@@ -143,7 +143,7 @@ export const JA = {
   'There is no session {id} here.': 'ここにはセッション {id} がありません。',
   'Message Codex…  / for commands, @ for files': 'Codex にメッセージ…  / でコマンド、@ でファイル',
   'Full access': 'フルアクセス',
-  'Couldn’t write the first message on {machine}.': '{machine} に最初のメッセージを書き込めませんでした。',
+  'Permissions changed. Check the permission level before sending again.': '権限が変更されました。権限を確認してから再送信してください。',
   'Handed off to {to} · {model}': '{to} · {model} に引き継ぎ済み',
   'Handed off to {to}': '{to} に引き継ぎ済み',
   'Handing off to {agent}…': '{agent} に引き継いでいます…',

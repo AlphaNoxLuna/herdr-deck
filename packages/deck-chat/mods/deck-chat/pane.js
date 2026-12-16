@@ -23,10 +23,10 @@ import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING, startHost } from './launch.js'
 import { toCli } from './convert.js'
-import { handoffMessage, writeFirst } from './switch.js'
+import { handoffMessage } from './switch.js'
 import { newChatPane, settling } from './lib/host.js'
 import { MODES_KEY, PANES_KEY, STAY_KEY, readModes, stayKey, keptChat, withoutChats } from './lib/modes.js'
-import { pickerFor, catalogsOf, FAMILIES, NAMES, productOf } from './lib/models.js'
+import { pickerFor, catalogsOf, FAMILIES, NAMES, productOf, handoffState } from './lib/models.js'
 import { followHandoffs, handOn, forgetChain, withoutPacketLine } from './lib/switch.js'
 import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
 
@@ -59,7 +59,10 @@ export class ChatPane {
     this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
     this.subtasks = new Subtasks({ onBack: () => this.composer.focus() })
     this.messages = new Messages({ asks: this.asks, subtasks: this.subtasks })
-    this.models = new ModelPicker({ onClose: () => this.composer.focus() })
+    this.models = new ModelPicker({ onClose: () => {
+      if (!this.models.handoff(this.conn.chat.session)) this.permission.choice.cancel()
+      this.composer.focus()
+    } })
     this.queue = queues().get(this.p.id) ?? emptyQueue()
     this.queued = 0
     this.composer = new Composer({
@@ -108,6 +111,7 @@ export class ChatPane {
   listen(conn) {
     return (cx) => {
       if (conn !== this.conn) return
+      this.permission.choice.observe(conn.chat.session)
       this.drain(cx)
       // A window nobody can see is drawn once it shows again (the clock below), not on every event.
       if (window()?.visible === false) this.dirty = true
@@ -212,12 +216,8 @@ export class ChatPane {
     const pictures = images.map(({ mediaType, data, ref }) => ({ mediaType, data, ref }))
     const to = this.models.handoff(this.conn.chat.session)
     if (to) {
-      const permission = this.permission.startMode(this.conn.chat.session, to.kind)
-      if (!permission.mode) {
-        this.permission.open = true
-        cx.notify()
-        return false
-      }
+      const permission = this.permission.forSend(this.conn.chat.session, to.kind, cx)
+      if (!permission) return false
       return this.handoff(msg, { text, images: pictures }, { ...to, permission }, cx)
     }
     return this.conn.send({ type: 'send', text, ...(pictures.length ? { images: pictures } : {}), ...this.models.staged(this.conn.chat.session) })
@@ -284,10 +284,8 @@ export class ChatPane {
       kind, session: s.sessionId ?? null, cfg: this.p.cfg ?? '', on: this.p.on ?? null, cwd,
       terminal: this.p.terminal, program: productOf(kind), model: s.model ?? '',
     }, msg, to)
-    const file = await writeFirst(first, this.p.on ?? null)
-    const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, first: file, mode: to.permission.mode })
+    const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, mode: to.permission.mode })
     if (started.cli) {
-      exec('rm', ['-f', file], { on: this.p.on ?? null }).catch(() => {})
       throw new Error(tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: this.p.on ?? tr('this computer') }))
     }
     // The chat goes on in this pane whatever the new family's setting: switched to its terminal UI,
@@ -295,16 +293,27 @@ export class ChatPane {
     setShared(STAY_KEY, { ...(shared(STAY_KEY) ?? {}), [stayKey(to.kind, { chat: started.props.id })]: { at: Date.now(), why: 'handoff' } })
     const conn = new Connection(started.props)
     conn.start(cx, this.listen(conn))
-    for (let waited = 0; conn.state !== 'live' && conn.state !== 'failed' && conn.state !== 'ended' && waited < HANDOFF_MS; waited += 100) await cx.sleep(100)
-    if (conn.state !== 'live') {
+    // The destination knows its machine's current settings. Never give it the packet on a mismatch.
+    for (let waited = 0; waited < HANDOFF_MS; waited += 100) {
+      if (conn.state === 'failed' || conn.state === 'ended') break
+      if (conn.state === 'live' && handoffState(conn.chat, to.permission) !== 'waiting') break
+      await cx.sleep(100)
+    }
+    const state = handoffState(conn.chat, to.permission)
+    if (state !== 'ready' || !conn.send({ type: 'send', ...first })) {
       run('terminal.kill', { terminal: started.props.terminal })
       conn.forget()
       setShared(STAY_KEY, withoutChats(shared(STAY_KEY), [started.props.id]))
+      if (state === 'mismatch') {
+        if (to.kind === 'antigravity') old.chat.session = { ...old.chat.session, alwaysProceed: Boolean(conn.chat.session.alwaysProceed) }
+        throw new Error(tr('Permissions changed. Check the permission level before sending again.'))
+      }
+      const error = conn.chat.items.find((item) => item.t === 'status')?.text
+      if (error) throw new Error(error)
       throw new Error(tr('The chat bridge didn’t start.'))
     }
     this.swap(old, conn, started.props, { agent: this.handing.agent, model: this.handing.model })
-    this.permission.carried = to.permission
-    this.permission.next = null
+    this.permission.choice.commit(to.permission)
     // A tab named after the agent, as the palette's chats are, takes the new one's name.
     const named = space.tabs.find((x) => x.id === tab)?.name
     if (named && named === NAMES[kind]) run('tab.rename', { id: tab, name: NAMES[to.kind] ?? to.kind })

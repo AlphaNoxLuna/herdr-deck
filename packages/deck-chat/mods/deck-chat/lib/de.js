@@ -143,7 +143,7 @@ export const DE = {
   'There is no session {id} here.': 'Hier gibt es keine Sitzung {id}.',
   'Message Codex…  / for commands, @ for files': 'Nachricht an Codex…  / für Befehle, @ für Dateien',
   'Full access': 'Vollzugriff',
-  'Couldn’t write the first message on {machine}.': 'Die erste Nachricht konnte auf {machine} nicht geschrieben werden.',
+  'Permissions changed. Check the permission level before sending again.': 'Die Berechtigungen haben sich geändert. Prüfe die Stufe vor dem erneuten Senden.',
   'Handed off to {to} · {model}': 'Übergeben an {to} · {model}',
   'Handed off to {to}': 'Übergeben an {to}',
   'Handing off to {agent}…': 'Wird an {agent} übergeben…',

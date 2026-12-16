@@ -143,7 +143,7 @@ export const ZH = {
   'There is no session {id} here.': '这里没有会话 {id}。',
   'Message Codex…  / for commands, @ for files': '给 Codex 发消息…  / 查命令，@ 选文件',
   'Full access': '完全访问',
-  'Couldn’t write the first message on {machine}.': '无法在 {machine} 上写入首条消息。',
+  'Permissions changed. Check the permission level before sending again.': '权限已变化。请核对权限后重新发送。',
   'Handed off to {to} · {model}': '已转交给 {to} · {model}',
   'Handed off to {to}': '已转交给 {to}',
   'Handing off to {agent}…': '正在转交给 {agent}…',

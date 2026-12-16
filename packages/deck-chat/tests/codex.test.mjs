@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createCodex } from '../mods/deck-chat/lib/codex.js'
-import { switchMode } from '../mods/deck-chat/lib/models.js'
+import { ChatPermissions, handoffState } from '../mods/deck-chat/lib/models.js'
 import { emptyChat, reduce } from '../mods/deck-chat/lib/items.js'
 
 // Real turns from `codex app-server` 0.177.4 (gpt-5.6-luna, low effort) on a test thread, recorded
@@ -122,16 +122,21 @@ test('a chat handed over opens its thread in the preset carried over to it, whic
 })
 
 test('Edit freely starts Codex in Auto and the first turn uses the same approval and sandbox', async () => {
-  const { mode } = switchMode({ kind: 'claude', permissionMode: 'acceptEdits' }, 'codex')
-  const r = harness({ mode })
+  const choice = new ChatPermissions()
+  const target = choice.forSwitch({ kind: 'claude', permissionMode: 'acceptEdits' }, 'codex')
+  const r = harness({ mode: target.mode })
   r.adapter.start()
   await reply(r, 'initialize', {})
-  send(r, { text: 'continue' })
   const ask = await reply(r, 'thread/start', { ...STARTED(), approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } })
   assert.deepEqual(ask.params, { cwd: '/work', approvalPolicy: 'on-request', sandbox: 'workspace-write' })
+  assert.equal(handoffState(fold(r.events), target), 'ready')
+  send(r, { text: 'continue' })
+  await tick()
+  choice.commit(target)
   assert.equal(fold(r.events).session.permissionMode, 'auto')
   assert.equal(turnStart(r).params.approvalPolicy, 'on-request')
   assert.equal(turnStart(r).params.sandboxPolicy.type, 'workspaceWrite')
+  assert.equal(choice.forSwitch(fold(r.events).session, 'claude').mode, 'acceptEdits')
 })
 
 test('once the thread is open the session has its id, model and effort, the models Codex lists, and the preset in use', async () => {

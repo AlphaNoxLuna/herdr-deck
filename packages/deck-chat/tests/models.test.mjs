@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stage, pickerFor, catalogsOf, handoffTo, NAMES, productOf, PERM_LEVELS, permModes, levelOf, switchMode, carriedEffort, shortName, searchModels, favoriteModels, toggleFavorite } from '../mods/deck-chat/lib/models.js'
+import { stage, pickerFor, catalogsOf, handoffTo, NAMES, productOf, PERM_LEVELS, permModes, levelOf, switchMode, ChatPermissions, carriedEffort, shortName, searchModels, favoriteModels, toggleFavorite } from '../mods/deck-chat/lib/models.js'
 
 // Models as the pickers know them, by family: Claude's as its CLI lists them (2.1.346), trimmed.
 const ALL = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -137,6 +137,19 @@ test('a mode of no level (plan, or a Codex config) goes over as ask', () => {
   assert.equal(carriedMode('claude', 'plan', 'antigravity'), 'default')
   assert.equal(carriedMode('codex', 'untrusted · read-only', 'claude'), 'default')
   assert.equal(carriedMode('codex', undefined, 'claude'), 'default')
+})
+
+test('a new choice wins before the old agent replies and cancelling the switch discards only the staged choice', () => {
+  const permissions = new ChatPermissions()
+  const s = { kind: 'claude', permissionMode: 'bypassPermissions' }
+  permissions.pick({ level: 'ask', mode: 'default' }, false)
+  assert.equal(permissions.forSwitch(s, 'codex').mode, 'read-only')
+  permissions.pick({ level: 'auto', mode: 'auto' }, true)
+  assert.equal(permissions.forSwitch(s, 'antigravity').mode, 'auto')
+  permissions.cancel()
+  assert.equal(permissions.forSwitch(s, 'codex').mode, 'read-only')
+  permissions.observe({ ...s, permissionMode: 'default' })
+  assert.equal(permissions.forSwitch({ ...s, permissionMode: 'acceptEdits' }, 'codex').mode, 'auto')
 })
 
 test('the same chat recovers Edit freely after running Codex on Auto', () => {

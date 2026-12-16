@@ -143,7 +143,7 @@ export const KO = {
   'There is no session {id} here.': '여기에는 세션 {id}이(가) 없습니다.',
   'Message Codex…  / for commands, @ for files': 'Codex에게 메시지…  / 명령, @ 파일',
   'Full access': '전체 접근',
-  'Couldn’t write the first message on {machine}.': '{machine}에 첫 메시지를 쓰지 못했습니다.',
+  'Permissions changed. Check the permission level before sending again.': '권한이 변경되었습니다. 권한을 확인한 후 다시 보내세요.',
   'Handed off to {to} · {model}': '{to} · {model}(으)로 넘김',
   'Handed off to {to}': '{to}(으)로 넘김',
   'Handing off to {agent}…': '{agent}(으)로 넘기는 중…',

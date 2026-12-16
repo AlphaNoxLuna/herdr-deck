@@ -7,7 +7,7 @@
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Popover } from 'gpui-base'
 import { tr, icon } from './ui.js'
-import { NAMES, permModes, levelOf, switchMode } from './lib/models.js'
+import { NAMES, permModes, levelOf, ChatPermissions } from './lib/models.js'
 
 const LEVEL_ICON = { ask: 'lock', edit: 'pencil', auto: 'shield-check', full: 'shield-off' }
 
@@ -25,19 +25,20 @@ export class PermissionPicker {
     this.send = send
     this.onClose = onClose
     this.open = false
-    /** The last successful handoff's { preferred, mode }, and a level picked for the next one. */
-    this.carried = null
-    this.next = null
+    this.choice = new ChatPermissions()
   }
 
   /** Preview and send use the same mapping, including a missing mode that needs a choice. */
-  startMode(session, to) {
-    return switchMode(session, to, this.carried, this.next)
+  forSend(session, to, cx) {
+    const permission = this.choice.forSwitch(session, to)
+    if (permission.mode) return permission
+    this.open = true
+    cx.notify()
+    return null
   }
 
-  pick({ level, mode }, away, cx) {
-    if (away) this.next = level
-    else if (this.send({ type: 'mode', mode })) this.carried = null
+  pick(choice, away, cx) {
+    if (away || this.send({ type: 'mode', mode: choice.mode })) this.choice.pick(choice, away)
     cx.notify()
   }
 
@@ -48,7 +49,7 @@ export class PermissionPicker {
     const kind = away ? to : session.kind
     const modes = permModes(kind, session)
     if (!modes.length) return null
-    const mode = away ? this.startMode(session, to).mode : session.permissionMode
+    const mode = away ? this.choice.forSwitch(session, to).mode : session.permissionMode
     const level = levelOf(kind, mode, session)
     if (away && !mode) return {
       away, kind, modes, level, name: tr('Choose permissions'),
@@ -92,8 +93,6 @@ export class PermissionPicker {
   /** The composer's chip and its control (none until the agent's family is known). to: the family a
    * staged model switch hands the chat to (ModelPicker.handoff), or null. */
   render(t, session, to = null) {
-    // Returning to the running family cancels any choice staged for a handoff.
-    if (!to) this.next = null
     const v = this.view(session, to)
     if (!v) return []
     return [Popover.new('chat-perm-pop').anchor('bottom_left').open(this.open)

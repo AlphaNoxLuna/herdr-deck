@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgy, agyModels, lastModel, agySettings, formQuestions, formContent } from '../mods/deck-chat/lib/agy.js'
 import { emptyChat, reduce } from '../mods/deck-chat/lib/items.js'
+import { ChatPermissions, handoffState } from '../mods/deck-chat/lib/models.js'
 import { agyLive, agyCard, agyTodos } from '../mods/deck-chat/lib/agytools.js'
 
 // Real `agy acp` 1.5.30 sessions (mac-mini, notes/samples/agy-*.ndjson, paths shortened to /work),
@@ -396,21 +397,31 @@ test('a chat handed over switches its new session to the mode carried over to it
   assert.equal(r.events.filter((e) => e.type === 'session' && e.permissionMode).at(-1).permissionMode, 'accept-edits')
 })
 
+test('the same default id cannot turn Ask first into Full access when settings change mid-chat', async () => {
+  const permissions = new ChatPermissions()
+  const from = { kind: 'codex', permissionMode: 'read-only' }
+  const expected = permissions.forSwitch(from, 'antigravity')
+  const r = await opened({ home: homeWith({ toolPermission: 'always-proceed' }), mode: expected.mode })
+  const target = fold(r.events)
+  assert.equal(target.session.permissionMode, 'default')
+  assert.equal(handoffState(target, expected), 'mismatch')
+  assert.equal(permissions.forSwitch(from, 'claude').mode, 'default')
+})
+
 test('a refused handoff mode never sends the first message with agy’s full access default', async () => {
   const r = harness({ home: homeWith({ toolPermission: 'always-proceed' }), mode: 'auto' })
   r.adapter.start()
   await r.answer('initialize', INIT)
-  r.adapter.command({ type: 'send', text: 'go on' })
+  const permissions = new ChatPermissions()
+  const from = { kind: 'claude', permissionMode: 'auto', alwaysProceed: true }
+  const expected = permissions.forSwitch(from, 'antigravity')
   await r.answer('session/new', NEW)
+  assert.equal(handoffState(fold(r.events), expected), 'waiting')
   await r.fail('session/set_mode', { code: -32602, message: 'Auto unavailable' })
+  assert.equal(handoffState(fold(r.events), expected), 'failed')
+  assert.equal(permissions.forSwitch(from, 'codex').mode, 'auto')
   assert.equal(r.req('session/prompt'), undefined)
-  assert.match(r.events.at(-1).error, /Auto unavailable/)
-  r.adapter.command({ type: 'mode', mode: 'accept-edits' })
-  r.adapter.command({ type: 'send', text: 'try again' })
-  await flush()
-  assert.equal(r.req('session/prompt'), undefined, 'retry waits for the new choice')
-  await r.answer('session/set_mode', {})
-  assert.equal(r.req('session/prompt').params.prompt[0].text, 'try again')
+  assert.equal(r.events.at(-1).error, 'Auto unavailable')
 })
 
 test('/clear opens a new session in the chat, on the same model and mode, and the old one falls silent', async () => {

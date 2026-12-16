@@ -143,7 +143,7 @@ export const RU = {
   'There is no session {id} here.': 'Здесь нет сеанса {id}.',
   'Message Codex…  / for commands, @ for files': 'Сообщение для Codex…  / — команды, @ — файлы',
   'Full access': 'Полный доступ',
-  'Couldn’t write the first message on {machine}.': 'Не удалось записать первое сообщение на {machine}.',
+  'Permissions changed. Check the permission level before sending again.': 'Разрешения изменились. Проверьте уровень доступа перед повторной отправкой.',
   'Handed off to {to} · {model}': 'Передано {to} · {model}',
   'Handed off to {to}': 'Передано {to}',
   'Handing off to {agent}…': 'Передача {agent}…',

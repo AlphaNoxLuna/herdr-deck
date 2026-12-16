@@ -5,6 +5,8 @@ import { connect } from 'node:net'
 import { once } from 'node:events'
 import { mkdtempSync, mkdirSync, copyFileSync, chmodSync, readFileSync, writeFileSync, existsSync, statSync, realpathSync } from 'node:fs'
 import { firstText } from '../mods/deck-chat/lib/handoff.js'
+import { emptyChat, reduce } from '../mods/deck-chat/lib/items.js'
+import { ChatPermissions, handoffState } from '../mods/deck-chat/lib/models.js'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -240,11 +242,25 @@ test('a first message file that can’t be read starts the agent without one', a
   await until(() => b.exited, 'the bridge to exit')
 })
 
-test('a chat handed over starts claude in the permission mode the pane passed on', async (t) => {
-  const b = start(t, { mode: 'bypassPermissions' })
+test('a cross-family switch checks Claude’s reported level before sending the packet over the bridge', async (t) => {
+  const choice = new ChatPermissions()
+  const target = choice.forSwitch({ kind: 'codex', permissionMode: 'full-access' }, 'claude')
+  const b = start(t, target)
   await until(() => existsSync(join(b.dir, 'args.json')), 'claude to start')
   const args = JSON.parse(readFileSync(join(b.dir, 'args.json'), 'utf8'))
   assert.deepEqual(args.slice(args.indexOf('--permission-mode'), args.indexOf('--permission-mode') + 2), ['--permission-mode', 'bypassPermissions'])
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  const chat = () => p.lines.filter((e) => e.seq).reduce(reduce, emptyChat())
+  await until(() => handoffState(chat(), target) === 'ready', 'Claude to confirm Full access')
+  assert.equal(chat().turns, 0)
+  p.send({ type: 'send', text: 'Continue here' })
+  await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the first turn to finish')
+  assert.equal(chat().session.permissionMode, 'bypassPermissions')
+  assert.equal(chat().turns, 1)
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
 })
 
 // agy's default mode asks as its settings say: with always-proceed, never. A chat of another family

@@ -120,7 +120,50 @@ export function switchMode(session, to, carried = null, picked = null) {
   const preferred = picked ?? (carried && carried.mode === session.permissionMode ? carried.preferred : current)
   const at = PERM_LEVELS.indexOf(to === 'codex' && preferred === 'edit' ? 'auto' : preferred)
   const match = permModes(to, session).reverse().find((m) => PERM_LEVELS.indexOf(m.level) <= at)
-  return { preferred, mode: match?.mode ?? null }
+  return { preferred, level: match?.level ?? null, mode: match?.mode ?? null }
+}
+
+/** Check the level as well as the native id: agy's "default" can mean Ask first or Full access. */
+export function handoffState({ session, items, ended }, permission) {
+  if (ended || items.some((item) => item.t === 'status')) return 'failed'
+  if (!session.permissionMode) return 'waiting'
+  const level = levelOf(session.kind, session.permissionMode, session)
+  return level && level === permission.level && session.permissionMode === permission.mode ? 'ready' : 'mismatch'
+}
+
+/** One chat's choice. A pick for the running agent applies even before its reply. A pick for a
+ * staged handoff stays separate until the new agent accepts it. */
+export class ChatPermissions {
+  carried = null
+  requested = null
+  staged = null
+
+  pick(choice, away) {
+    if (away) this.staged = choice.level
+    else {
+      this.requested = choice
+      this.carried = null
+    }
+  }
+
+  observe(session) {
+    if (this.requested?.mode === session.permissionMode) this.requested = null
+    if (this.carried && this.carried.mode !== session.permissionMode) this.carried = null
+  }
+
+  forSwitch(session, to) {
+    return switchMode(session, to, this.carried, this.staged ?? this.requested?.level)
+  }
+
+  cancel() {
+    this.staged = null
+  }
+
+  commit(permission) {
+    this.carried = permission
+    this.requested = null
+    this.staged = null
+  }
 }
 
 /** A model's name without its maker's, over its thinking levels: "4 Neon" for Gemini 4 Neon. */
