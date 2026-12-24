@@ -408,7 +408,8 @@ export class ChatPane {
     const s = chat.session
     const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
     this.models.sync(cx)
-    const tools = [...this.models.render(t, chat.session, this.programs(program), this.p.on ?? null), ...this.permission.render(t, chat.session, this.models.handoff(chat.session)?.kind ?? null)]
+    const retryCatalog = this.writable() ? (kind) => this.conn.send({ type: 'refresh_catalogs', kind }) : null
+    const tools = [...this.models.render(t, chat.session, this.programs(program), this.p.on ?? null, retryCatalog), ...this.permission.render(t, chat.session, this.models.handoff(chat.session)?.kind ?? null)]
     this.asks.sync(chat.items, this.writable())
     const ctx = {
       cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history, agent: agent.name,

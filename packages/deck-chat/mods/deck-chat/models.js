@@ -21,11 +21,8 @@ const ROW = 26
 const KEYS = 'DeckChatModels'
 const rowAction = (n) => `deck-chat.model-row-${n}`
 
-/** Binds ⌘1…⌘9 to the panel's row actions, once while the app runs (the keymap is the app's). */
+/** Binds ⌘1…⌘9 to the panel's row actions each time it opens: Herdr's keymap can lose them (composer.js). */
 function bindRowKeys(cx) {
-  const done = Symbol.for('herdr.deck-chat.model-keys')
-  if (globalThis[done]) return
-  globalThis[done] = true
   cx.bind_keys(Array.from({ length: 9 }, (_, i) => ({ keystroke: `cmd-${i + 1}`, action: rowAction(i + 1), context: KEYS })))
 }
 
@@ -152,10 +149,11 @@ export class ModelPicker {
 
   /**
    * The chip for the input box's bar. session: the chat's session (kind, model, effort, models,
-   * catalogs); programs: how Herdr shows each family's program (its tile), by kind; machine: the
-   * agent's (null: this computer).
+   * catalogs, catalogErrors); programs: how Herdr shows each family's program (its tile), by kind;
+   * machine: the agent's (null: this computer); onRetry(kind): ask the bridge to probe a failed
+   * family again.
    */
-  render(t, session, programs = {}, machine = null) {
+  render(t, session, programs = {}, machine = null, onRetry = null) {
     if (!session.kind) return []
     if (!session.unresolvedModel) this.confirmed = null
     else if (this.confirmed !== session.unresolvedModel) this.next = {}
@@ -182,7 +180,7 @@ export class ModelPicker {
         cx.notify()
       })
       .trigger(chip)
-      .content(this.panel(t, session, cats, programs, machine, { kind, model, effort }))]
+      .content(this.panel(t, session, cats, programs, machine, { kind, model, effort }, onRetry))]
   }
 
   /** The rows the list shows: the search's over every family, the favorites, or the shown family's. */
@@ -193,7 +191,7 @@ export class ModelPicker {
     return (cats[view] ?? []).map((model) => ({ kind: view, model }))
   }
 
-  panel(t, session, cats, programs, machine, shown) {
+  panel(t, session, cats, programs, machine, shown, onRetry = null) {
     const cur = current(session)
     const view = this.view ?? shown.kind
     const query = this.search.value().trim()
@@ -270,12 +268,13 @@ export class ModelPicker {
           .child(icon(starred ? 'star-fill' : 'star', 11))))
         .when(i < 9, (el) => el.child(div().flex_none().px(5).py(2).rounded(4).bg(t.raised).font_family(MONO).text_size(10).text_color(t.dim).child(`⌘${i + 1}`)))
     }
-    // An empty list says why: nothing found, no favorites yet, or the family's CLI still answering or not there.
+    const problem = !query && view !== 'fav' ? session.catalogErrors?.[view] ?? null : null
+    // An empty list says why: nothing found, no favorites yet, or the family's CLI still answering, missing, or failed.
     const why = query ? tr('No models match your search.')
       : view === 'fav' ? tr('Star a model to keep it here.')
         : cats[view] === undefined ? tr('Looking for its models…')
           : cats[view] === null ? tr('Not installed on {machine}.', { machine: machine ?? tr('this computer') })
-            : tr('No models listed yet.')
+            : problem ?? tr('No models listed yet.')
     const list = v_flex().flex_1().min_w(0).h_full().border_r_1().border_color(t.border)
       .child(h_flex().h(32).flex_none().px(10).gap(7).items_center().border_b_1().border_color(t.border)
         .child(icon('search', 13).text_color(t.dim))
@@ -300,7 +299,12 @@ export class ModelPicker {
         .when(more.length > 0, (el) => el.child(h_flex().h(22).flex_none().px(6).items_end().pb(3).font_family(MONO).text_size(9.5).font_semibold().text_color(t.muted)
           .child(tr('More models').toUpperCase())))
         .children(more.map((r, i) => row(r, main.length + i)))
-        .when(!rows.length, (el) => el.child(div().p(8).text_size(11.5).text_color(t.dim).child(why))))
+        .when(!rows.length, (el) => el.child(v_flex().w_full().p(8).gap(8).items_start()
+          .child(div().w_full().text_size(11.5).text_color(problem ? t.warn : t.dim).child(why))
+          .when(Boolean(problem && onRetry), (el) => el.child(h_flex().id('chat-catalog-retry').h(24).px(8).rounded(6).items_center()
+            .text_size(11.5).text_color(t.fg2).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { onRetry(view); cx.notify() })
+            .child(tr('Retry')))))))
 
     const levels = v_flex().w(156).h_full().flex_none()
       .child(h_flex().h(32).flex_none().px(10).gap(6).items_center().justify_between().border_b_1().border_color(t.border).text_size(11.5).text_color(t.dim)

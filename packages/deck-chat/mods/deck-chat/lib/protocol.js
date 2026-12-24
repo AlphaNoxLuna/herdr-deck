@@ -29,6 +29,8 @@
 //                             card has one question whose options are PLAN_OPTIONS.
 //   mode   { mode }           switch the agent's permission mode now (Claude: default, acceptEdits,
 //                             plan, bypassPermissions; Antigravity: the ids of the session's `modes`).
+//   refresh_catalogs { kind? }  ask again for the other families' models (one family, or every one
+//                             that failed or has none), or read a fresh list from the cache.
 //   end    {}                 end the agent: the bridge stops the CLI and exits.
 //
 // Bridge → pane control lines (not numbered, not buffered):
@@ -58,6 +60,8 @@
 //               says it, for a switch to Antigravity.
 //               catalogs: the other families' models on the bridge's machine, { [kind]: models | null }
 //               (null: that CLI isn't there), for a switch to another family (lib/catalogs.js).
+//               catalogErrors: why a family's latest model probe failed, { [kind]: message }, cleared
+//               when retried or once it lists models.
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
 //   turn_start  {}
 //   user        { id, text, images? }            the person's message as the agent got it; images:
@@ -115,6 +119,7 @@
  *   | { type: 'clear' }
  *   | { type: 'answer', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[] }
  *   | { type: 'mode', mode: string }
+ *   | { type: 'refresh_catalogs', kind?: string }
  *   | { type: 'end' }} Command
  *
  * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number, control?: boolean, receipts?: boolean }
@@ -123,7 +128,7 @@
  *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], modelPending?: boolean, unresolvedModel?: string | null, unsentModelMessage?: string | null, permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], alwaysProceed?: boolean, catalogs?: Record<string, object[] | null> }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], modelPending?: boolean, unresolvedModel?: string | null, unsentModelMessage?: string | null, permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], alwaysProceed?: boolean, catalogs?: Record<string, object[] | null>, catalogErrors?: Record<string, string> }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
  *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string, preview?: string }[] }
