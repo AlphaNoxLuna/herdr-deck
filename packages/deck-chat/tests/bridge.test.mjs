@@ -26,7 +26,7 @@ const until = async (fn, what) => {
  * folder. cli: the person's own command, which the bridge runs in /bin/sh; `wrap` is one there that
  * starts the fake `claude` with an argument of its own. mode: the permission mode it starts in. agy:
  * agy's settings.json on the machine. */
-function start(t, { claude = true, first = null, cli = null, mode = null, agy = null } = {}) {
+function start(t, { claude = true, first = null, cli = null, mode = null, agy = null, bins = null } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deck-chat-bridge-')))
   const extra = []
   if (agy) {
@@ -41,6 +41,10 @@ function start(t, { claude = true, first = null, cli = null, mode = null, agy = 
   if (claude) {
     copyFileSync(FAKE, join(dir, 'claude'))
     chmodSync(join(dir, 'claude'), 0o755)
+  }
+  for (const [binName, script] of Object.entries(bins ?? {})) {
+    writeFileSync(join(dir, binName), script)
+    chmodSync(join(dir, binName), 0o755)
   }
   if (cli) {
     writeFileSync(join(dir, 'wrap'), '#!/bin/sh\nexec "$(dirname "$0")/claude" --wrapped "$@"\n')
@@ -291,6 +295,43 @@ test('without agy’s always-proceed, a chat hears nothing of it', async (t) => 
   p.send({ type: 'send', text: 'Say hi' })
   await until(() => p.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
   assert.ok(!p.lines.some((e) => e.type === 'session' && 'alwaysProceed' in e))
+  p.send({ type: 'end' })
+  await until(() => b.exited, 'the bridge to exit')
+})
+
+test('a failing catalog probe surfaces stderr to the pane and refresh_catalogs recovers once fixed', async (t) => {
+  const b = start(t, {
+    bins: {
+      agy: `#!/usr/bin/env node
+process.stderr.write('Fetching available models...\\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.\\n')
+process.exit(1)
+`,
+    },
+  })
+  await until(() => existsSync(b.hand), 'the handshake file')
+  const hand = JSON.parse(readFileSync(b.hand, 'utf8'))
+  const p = await pane(hand.port, hand.token)
+  p.send({ type: 'hello', after: 0, bridge: null })
+  const chat = () => p.lines.filter((e) => e.seq).reduce(reduce, emptyChat())
+  await until(() => Boolean(chat().session.kind), 'initial session')
+
+  p.send({ type: 'refresh_catalogs', kind: 'antigravity' })
+  await until(() => Boolean(chat().session.catalogErrors?.antigravity), 'catalogErrors.antigravity')
+  assert.equal(chat().session.catalogErrors.antigravity, 'Please sign in to view available models. Launch the CLI without arguments to sign in.')
+  assert.deepEqual(chat().session.catalogs.antigravity, [])
+
+  writeFileSync(join(b.dir, 'agy'), `#!/usr/bin/env node
+if (process.argv[2] !== 'models') process.exit(2)
+process.stdout.write('Fetching available models...\\ngemini-4-neon-high\\tGemini 4 Neon (High)\\ngemini-4-neon-low\\tGemini 4 Neon (Low)\\n')
+`)
+  chmodSync(join(b.dir, 'agy'), 0o755)
+  p.send({ type: 'refresh_catalogs', kind: 'antigravity' })
+  await until(() => (chat().session.catalogs?.antigravity?.length ?? 0) > 0, 'recovered antigravity models')
+  assert.deepEqual(chat().session.catalogs.antigravity, [
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high'] },
+  ])
+  assert.equal(chat().session.catalogErrors?.antigravity, undefined)
+
   p.send({ type: 'end' })
   await until(() => b.exited, 'the bridge to exit')
 })
