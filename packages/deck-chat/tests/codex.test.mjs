@@ -58,11 +58,12 @@ async function reply(r, method, result, error) {
   return w
 }
 
-/** Started, initialized, models listed and thread `id` open; what that said is cleared. */
-async function boot(r, id = T1) {
+/** Started, initialized, models (and `skills`, if given) listed and thread `id` open; what that said is cleared. */
+async function boot(r, id = T1, { skills } = {}) {
   r.adapter.start()
   await reply(r, 'initialize', { userAgent: 'deck_chat/0.177.4', codexHome: '/home/.codex', platformFamily: 'unix', platformOs: 'macos' })
   await reply(r, 'model/list', MODELS)
+  if (skills) await reply(r, 'skills/list', skills)
   await reply(r, 'thread/start', STARTED(id))
   r.events.length = 0
   r.writes.length = 0
@@ -107,8 +108,60 @@ test('on start the pane learns what this agent is and that it is idle; Codex is 
   assert.equal(init.params.capabilities.experimentalApi, true)
   assert.ok(init.params.capabilities.optOutNotificationMethods.includes('hook/started'))
   await reply(r, 'initialize', {})
-  assert.deepEqual(r.writes.slice(1).map((w) => w.method), ['initialized', 'model/list', 'thread/start'])
+  assert.deepEqual(r.writes.slice(1).map((w) => w.method), ['initialized', 'model/list', 'skills/list', 'thread/start'])
   assert.deepEqual(r.writes.at(-1).params, { cwd: '/work' })
+})
+
+/** skills/list for /work (part of a real one from codex-cli 0.180.0), with one skill turned off. */
+const SKILLS = {
+  data: [{
+    cwd: '/work',
+    errors: [],
+    skills: [
+      { name: 'forge:bro', description: 'Restate the last message in plain human language, with no jargon. Use when…', shortDescription: null, interface: { shortDescription: 'Restate the last message in plain human language' }, enabled: true, scope: 'user', pluginId: 'forge@forge-dev', path: '/home/.codex/plugins/cache/forge-dev/forge/1.1.0/skills/bro/SKILL.md' },
+      { name: 'design-md', description: 'Analyze Stitch projects and synthesize a semantic design system', enabled: true, scope: 'user', pluginId: null, path: '/home/.codex/skills/design-md/SKILL.md' },
+      { name: 'off', description: 'Turned off', enabled: false, scope: 'user', path: '/home/.codex/skills/off/SKILL.md' },
+      // The same name found in another folder too (`.agents/skills` and `.codex/skills`): listed once.
+      { name: 'design-md', description: 'Another copy', enabled: true, scope: 'repo', path: '/work/.agents/skills/design-md/SKILL.md' },
+    ],
+  }],
+}
+
+test('the / menu lists the skills Codex finds for the chat’s folder; a message starting with one hands Codex that skill', async () => {
+  const r = harness()
+  r.adapter.start()
+  await reply(r, 'initialize', {})
+  const ask = await reply(r, 'skills/list', SKILLS)
+  assert.deepEqual(ask.params, { cwds: ['/work'] })
+  assert.deepEqual(fold(r.events).session.commands, [
+    { name: 'compact', about: '', hint: '' },
+    { name: 'forge:bro', about: 'Restate the last message in plain human language', hint: '' },
+    { name: 'design-md', about: 'Analyze Stitch projects and synthesize a semantic design system', hint: '' },
+  ])
+  await reply(r, 'thread/start', STARTED())
+  send(r, { text: '/forge:bro what changed?' })
+  await tick()
+  // Written `$name`, as Codex's own input box writes a skill it hands over.
+  assert.deepEqual(turnStart(r).params.input, [
+    { type: 'skill', name: 'forge:bro', path: '/home/.codex/plugins/cache/forge-dev/forge/1.1.0/skills/bro/SKILL.md' },
+    { type: 'text', text: '$forge:bro what changed?' },
+  ])
+})
+
+test('a skill Codex finds in two folders is the first one it lists', async () => {
+  const r = harness()
+  await boot(r, T1, { skills: SKILLS })
+  send(r, { text: '/design-md' })
+  await tick()
+  assert.deepEqual(turnStart(r).params.input[0], { type: 'skill', name: 'design-md', path: '/home/.codex/skills/design-md/SKILL.md' })
+})
+
+test('a / word that is no skill Codex listed goes as plain words', async () => {
+  const r = harness()
+  await boot(r, T1, { skills: SKILLS })
+  send(r, { text: '/off please' })
+  await tick()
+  assert.deepEqual(turnStart(r).params.input, [{ type: 'text', text: '/off please' }])
 })
 
 test('a chat handed over opens its thread in the preset carried over to it, which its turns then carry', async () => {
