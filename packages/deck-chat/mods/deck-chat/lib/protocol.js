@@ -10,15 +10,19 @@
 //      sends new events as they happen.
 //
 // Pane → bridge commands, { type, ... }:
-//   hello  { after, bridge }  after: the highest seq the pane has (0: none); bridge: the bridge id
+//   hello  { after, bridge, shared?, control?, clientId? }  after: the highest seq the pane has (0: none); bridge: the bridge id
 //                             those events came from (null: none). Another id replays from the start.
-//   send   { text, images?, model?, effort? }  a message from the person to the agent; model and
+//   takeover {}                explicitly claim input while continuing the same event stream.
+//   pending { count }          local unsent queue count. Draft contents stay on this device.
+//   send   { text, images?, model?, effort?, requestId? }  a message from the person to the agent; model and
 //                             effort: what they staged in the pickers, which the bridge switches to before
-//                             the message. images: [{ mediaType, data (base64), ref }], pictures sent
-//                             ahead of the text; ref is the pane's own copy, handed back in `user`.
+//                             the message. images: [{ mediaType, data (base64), preview? }], pictures sent
+//                             ahead of the text; only the thumbnail travels in the user echo.
 //   interrupt {}              stop the turn in progress (the stop button, Esc). Esc pressed in the host
 //                             terminal (what `hc interrupt` does) does the same.
-//   clear  {}                 /clear: a new session in the same chat, as a turn of its own.
+//   resolve_model { id, model, effort? } | { id, discard: true }  retry a held Antigravity message on
+//                             an explicit model, or discard it.
+//   clear  { requestId? }                 /clear: a new session in the same chat, as a turn of its own.
 //   answer { id, choice }     the person's answer to approval card `id`: 'once' | 'always' | 'deny'.
 //   answer { id, answers }    …or to question card `id`: one { picks, other? } per question, picks
 //                             being option indexes and other what the person wrote instead. A plan
@@ -28,8 +32,12 @@
 //   end    {}                 end the agent: the bridge stops the CLI and exits.
 //
 // Bridge → pane control lines (not numbered, not buffered):
-//   welcome  { bridge, reset, last }  bridge: this bridge's id; reset: the replay starts from the
+//   welcome  { bridge, reset, last, control?, receipts? }  bridge: this bridge's id; reset: the replay starts from the
 //                                     first event, so drop what came before; last: the newest seq now.
+//   control { control }             which pane may send commands.
+//   receipt { id, ok, duplicate? }  ok means accepted by this bridge. A repeated requestId
+//                                    returns the original acceptance without a second turn.
+//   pending { count }               unsent messages on other devices.
 //   replaced {}                       another copy of the pane connected; this connection closes and
 //                                     must not reconnect.
 //   ping     {}                       every 10 s: Herdr's net socket gives up on a read that waits
@@ -43,6 +51,8 @@
 //               models: what the CLI offers, as lib/models.js describes them. commands: the agent's
 //               own / commands, [{ name, about, hint }]; images: it takes pictures. modes: the
 //               permission modes the agent itself lists, [{ id, name, about }] (Antigravity's session).
+//               modelPending: Antigravity is applying its initial model. unresolvedModel: a setting
+//               it couldn't apply. unsentModelMessage: id of the message held for a new model choice.
 //               alwaysProceed: Antigravity's settings on the bridge's machine let it go on without
 //               asking in its default mode (toolPermission 'always-proceed'); every family's bridge
 //               says it, for a switch to Antigravity.
@@ -51,7 +61,7 @@
 //   status      { state: 'idle' | 'working' | 'blocked', kind? }        what OSC 7501 reports too
 //   turn_start  {}
 //   user        { id, text, images? }            the person's message as the agent got it; images:
-//                                                [{ mediaType, ref }], the pictures without their bytes
+//                                                [{ mediaType, preview? }], without the original image data
 //   boundary    { kind: 'clear' | 'compact' }    the context was cleared (a new session follows) or compacted
 //   meta        { model, effort }                the model and effort a turn runs on, once switched to
 //   text_start  { id }                           an answer block begins…
@@ -60,12 +70,13 @@
 //   thinking_start { id }                        thinking begins, grows and ends the same way
 //   thinking_delta { id, text }
 //   thinking_end   { id }
-//   tool        { id, status, body }             a tool call: status 'running' | 'ok' | 'err', body a card
+//   tool        { id, status, body }             'running' | 'ok' | 'err' | 'declined' | 'stopped' |
+//                                                'unknown' (no confirmed result), body a card
 //                                                of lib/tools.js; a later one with the same id replaces it
 //   todo        { todos }                        the agent's todo list now: [{ text, state: 'todo' | 'doing' | 'done' }]
 //   plan        { id, md }                       a plan the agent asks to carry out
 //   turn_end    { ok, interrupted?, error?, usage?, costUsd?, ms? }   error: the agent's own words;
-//                                                interrupted: the person stopped it
+//                                                interrupted: stopped or cancelled, including a denial
 //   approval    { id, tool, detail, about?, always? | alwaysEdits?, toolUseId? }
 //                                                the agent asks to use a tool and waits. detail: the
 //                                                command, file or address; about: what it's for;
@@ -96,23 +107,26 @@
 /**
  * @typedef {{ picks: number[], other?: string }} Answer
  *
- * @typedef {{ type: 'hello', after: number, bridge: string | null }
- *   | { type: 'send', text: string, images?: { mediaType: string, data: string, ref?: string }[], model?: string, effort?: string }
+ * @typedef {{ type: 'hello', after: number, bridge: string | null, shared?: boolean, control?: boolean }
+ *   | {type: 'takeover'} | {type: 'pending', count: number}
+ *   | { type: 'send', text: string, images?: { mediaType: string, data: string, ref?: string, preview?: string }[], model?: string, effort?: string }
  *   | { type: 'interrupt' }
+ *   | { type: 'resolve_model', id: string, model?: string, effort?: string, discard?: boolean }
  *   | { type: 'clear' }
  *   | { type: 'answer', id: string, choice?: 'once' | 'always' | 'deny', answers?: Answer[] }
  *   | { type: 'mode', mode: string }
  *   | { type: 'end' }} Command
  *
- * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number }
+ * @typedef {{ type: 'welcome', bridge: string, reset: boolean, last: number, control?: boolean, receipts?: boolean }
+ *   | { type: 'control', control: boolean } | { type: 'pending', count: number } | { type: 'receipt', id: string, ok: boolean }
  *   | { type: 'replaced' }
  *   | { type: 'ping' }} Control
  *
  * @typedef {{ seq: number, at: number } & (
- *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], alwaysProceed?: boolean, catalogs?: Record<string, object[] | null> }
+ *   { type: 'session', kind: string, app: string, cwd: string, sessionId?: string, model?: string, effort?: string | null, models?: object[], modelPending?: boolean, unresolvedModel?: string | null, unsentModelMessage?: string | null, permissionMode?: string, commands?: { name: string, about: string, hint: string }[], images?: boolean, modes?: { id: string, name: string, about: string }[], alwaysProceed?: boolean, catalogs?: Record<string, object[] | null> }
  *   | { type: 'status', state: 'idle' | 'working' | 'blocked', kind?: string }
  *   | { type: 'turn_start' }
- *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string }[] }
+ *   | { type: 'user', id: string, text: string, images?: { mediaType: string, ref?: string, preview?: string }[] }
  *   | { type: 'boundary', kind: 'clear' | 'compact' }
  *   | { type: 'meta', model: string, effort: string | null }
  *   | { type: 'text_start', id: string }
@@ -120,7 +134,7 @@
  *   | { type: 'text_end', id: string }
  *   | { type: 'thinking_start' | 'thinking_end', id: string }
  *   | { type: 'thinking_delta', id: string, text: string }
- *   | { type: 'tool', id: string, status: 'running' | 'ok' | 'err', body: object }
+ *   | { type: 'tool', id: string, status: 'running' | 'ok' | 'err' | 'declined' | 'stopped' | 'unknown', body: object }
  *   | { type: 'todo', todos: { text: string, state: 'todo' | 'doing' | 'done' }[] }
  *   | { type: 'plan', id: string, md: string }
  *   | { type: 'turn_end', ok: boolean, interrupted?: boolean, error?: string, usage?: object, costUsd?: number, ms?: number }
@@ -140,7 +154,7 @@
 export const PLAN_OPTIONS = ['edit', 'ask', 'keep']
 
 /** Control lines, which carry no seq and are never buffered. */
-export const CONTROL = new Set(['welcome', 'replaced', 'ping'])
+export const CONTROL = new Set(['welcome', 'replaced', 'ping', 'control', 'pending', 'receipt'])
 
 /**
  * Splits a byte stream into lines, cutting at newline bytes before decoding so a character split

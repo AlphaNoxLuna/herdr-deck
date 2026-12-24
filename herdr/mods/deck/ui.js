@@ -21,7 +21,10 @@ export const agentEntriesConfig = () => {
 export const programFor = (machine, program, app, argv = null) => resolveRunningProgram(machine, program, app, agentEntriesConfig(), argv)
 /** Shortcut for an agent object from agentList(). */
 export const programForAgent = (a) => programFor(a?.machine, a?.program, a?.app, a?.argv)
-export const statusLabel = (s) => ({ blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle') })[s] ?? s
+export const statusLabel = (s) => ({
+  blocked: tr('Needs you'), working: tr('Working'), done: tr('Done'), idle: tr('Idle'),
+  interrupted: tr('Interrupted'), failed: tr('Failed'),
+})[s] ?? s
 
 export const STATUS_ORDER = ['blocked', 'working', 'done', 'idle']
 
@@ -74,7 +77,7 @@ export function dot(t, status, size = 8) {
 }
 
 export function pill(t, status, text, h = 20) {
-  const c = status === 'working' ? t.working : status === 'blocked' ? t.blocked : status === 'done' ? t.done : null
+  const c = { working: t.working, blocked: t.blocked, done: t.done, interrupted: t.warn, failed: t.del }[status]
   return h_flex().h(h).px(8).gap(6).flex_none().items_center().rounded_full().border_1()
     .font_family(MONO).text_size(10.5).font_medium()
     .border_color(c ? c + '5c' : t.line2).bg(c ? c + '1c' : '#00000000').text_color(c ?? t.muted)

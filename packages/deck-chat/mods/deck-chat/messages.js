@@ -10,13 +10,16 @@
 // above a line naming the one it went to, faded and read-only.
 import { div, image, svg } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle, TextView } from 'gpui-base'
-import { terminals, home } from 'herdr'
+import { terminals, home, appHome, checking } from 'herdr'
+import * as fs from 'fs/promises'
+import { cachePreview } from './lib/previews.js'
 import { tr, MONO, mono, icon, spinner, herdrMark } from './ui.js'
 import { Cards } from './cards.js'
 import { duration, tildify } from './lib/format.js'
 import { withLive } from './lib/history.js'
 import { withoutPacketLine } from './lib/switch.js'
-import { chatRows } from './lib/rows.js'
+import { chatRows, listPosition } from './lib/rows.js'
+import { waitingCard } from './lib/asks.js'
 import { plainHtml } from './lib/markdown.js'
 
 /** The column the conversation reads in, as wide as the prototype's. */
@@ -39,16 +42,15 @@ export class Messages {
     this.id = id
     this.scroll = ScrollHandle.new()
     this.cards = new Cards()
-    /** What the list showed last time, to tell when new output arrived. */
-    this.shown = ''
-    /** The list's height and whether it was at its end, at the last render. */
-    this.view = 0
-    this.wasEnd = true
+    this.previews = new WeakMap()
+    this.position = null
+    this.measuring = false
   }
 
   release() {
     this.cards.release()
     this.scroll.release()
+    this.scroll = null
   }
 
   /** Whether the list was scrolled to its end at the last layout (true before the first). */
@@ -57,6 +59,30 @@ export class Messages {
     const v = this.scroll.viewport_size()
     const c = this.scroll.content_size()
     return o.y + v.height >= c.height - 1
+  }
+
+  /** The handle reports the last layout. Recheck after a scroll or a fold, even in an idle chat. */
+  afterLayout(cx) {
+    if (this.measuring) return
+    this.measuring = true
+    cx.timer.after(16, (cx) => {
+      this.measuring = false
+      if (this.scroll && this.atEnd() !== this.position?.end) cx.notify()
+    })
+  }
+
+  jump(t, key, label, index) {
+    const pending = key === 'pending'
+    return h_flex().id(`${this.id}-${key}`).h(26).px(10).gap(5).items_center().rounded_full().border_1()
+      .border_color(pending ? t.blocked : t.line2).bg(t.popover).text_color(pending ? t.blocked : t.fg2)
+      .text_size(12).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        this.scroll.scroll_to_item(index)
+        this.afterLayout(cx)
+        cx.notify()
+      })
+      .when(!pending, (el) => el.child(icon('chevron-down', 12)))
+      .child(label)
   }
 
   /**
@@ -82,10 +108,15 @@ export class Messages {
     const gap = (x) => (x.t === 'tool' || x.t === 'subtask' ? 2 : x.t === 'text' ? 4 : 10)
     const draw = (list) => chatRows(list).map((r) => (r.t === 'process' ? div().w_full().mb(2).child(this.cards.processGroup(t, r.items, ctx))
       : r.t === 'edits' ? div().w_full().mb(2).child(this.cards.editGroup(t, r.items, ctx))
-        : div().w_full().mb(gap(r.item)).child(this.item(t, r.item, ctx, cx))))
+        : div().w_full().mb(gap(r.item)).child(this.item(t, r.item, ctx, cx, conn.id))))
     const pages = history ? history.pages().map((p) => ({ from: p.from, rows: draw(withLive(p.items, before ? past[0].items : chat.items)) })) : []
     const earlier = past.map((p) => ({ rows: draw(p.items), to: p.to }))
-    const rows = draw(items)
+    const waiting = this.asks && waitingCard(items)
+    const split = waiting ? items.indexOf(waiting) : -1
+    // ScrollHandle can reveal only a direct child. A waiting card gets a column of its own.
+    const above = waiting ? draw(items.slice(0, split)) : []
+    const pending = waiting ? draw([waiting]) : []
+    const rows = draw(waiting ? items.slice(split + 1) : items)
     this.cards.end()
     const below = ctx.items ? null : this.below(t, conn, now, ctx.agent ?? 'Claude', ctx.handing)
     const column = () => v_flex().w_full().max_w(COLUMN).mx_auto()
@@ -103,7 +134,10 @@ export class Messages {
       children.push(column().child(this.divider(t, { kind: 'handoff', to: p.to.agent, model: p.to.model })))
     })
     const said = items.length || pages.some((p) => p.rows.length) || past.length
-    children.push(column()
+    if (above.length) children.push(column().children(above))
+    const pendingAt = children.length
+    if (waiting) children.push(column().children(pending))
+    children.push(column().id(`${this.id}-live`).on_size_change((_size, cx) => this.afterLayout(cx))
       .when(!said && !ctx.items, (el) => el.child(this.empty(t, conn, cwd, ctx.agent ?? 'Claude', ctx.product ?? 'Claude Code')))
       .children(rows)
       .when(Boolean(below), (el) => el.child(below)))
@@ -112,23 +146,25 @@ export class Messages {
     children.push(div().h(8).w_full().flex_none())
     // Any event, a page of history, or a code block's editor taking the place of its plain text, is new output.
     const shown = `${chat.seq}:${items.length}:${conn.state}:${this.cards.made}:${history?.items.length ?? 0}:${past.length}:${ctx.handing ? 1 : 0}`
-    // The input box growing (a queue, pictures, more lines) shrinks the list: one that was at its end stays there.
-    const view = this.scroll.viewport_size().height
-    const shrunk = this.wasEnd && view < this.view - 1
-    const end = this.atEnd()
-    if (shown !== this.shown || shrunk) {
-      // A page that just came in above keeps the reader's place instead.
-      if (!anchored && (end || shrunk)) this.scroll.scroll_to_item(children.length - 1)
-      this.shown = shown
-    }
-    this.view = view
-    this.wasEnd = end || shrunk
-    return v_flex().id(this.id).flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
+    const latest = children.length - 1
+    this.position = listPosition(this.position, {
+      shown, tail: items.at(-1), view: this.scroll.viewport_size().height, end: this.atEnd(), anchored,
+    })
+    const { follow, end, unread } = this.position
+    if (follow) this.scroll.scroll_to_item(latest)
+    const list = v_flex().id(this.id).flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
       .px(20).pt(TOP)
-      .when(Boolean(history), (el) => el.on_scroll_wheel((_e, cx) => {
-        if (history.more && !history.loading && !history.error && this.scroll.offset().y < NEAR_TOP) history.load(cx)
-      }))
+      .on_scroll_wheel((_e, cx) => {
+        this.afterLayout(cx)
+        if (history?.more && !history.loading && !history.error && this.scroll.offset().y < NEAR_TOP) history.load(cx)
+      })
+      .on_window_mouse_up('left', (_e, cx) => this.afterLayout(cx))
       .children(children)
+    const showPending = waiting && (!end || rows.length > 0)
+    return v_flex().relative().flex_1().min_h(0).w_full().child(list)
+      .when(Boolean(showPending || !end), (el) => el.child(h_flex().absolute().bottom(8).right(24).gap(6)
+        .when(Boolean(showPending), (el) => el.child(this.jump(t, 'pending', waiting.t === 'approval' ? tr('Pending approval') : tr('Pending question'), rows.length ? pendingAt : latest)))
+        .when(!end, (el) => el.child(this.jump(t, 'latest', unread ? tr('New messages') : tr('Jump to latest'), latest)))))
   }
 
   /**
@@ -161,14 +197,35 @@ export class Messages {
           : go(pill).child(tr('Show earlier')))
   }
 
-  item(t, x, ctx, cx) {
+  picture(t, p, key, chat, cx) {
+    if (!this.previews.has(p) && !checking()) {
+      this.previews.set(p, null)
+      cx.spawn(async (cx) => {
+        const ref = await cachePreview(p, chat, appHome(), fs).catch(() => null)
+        this.previews.set(p, ref || false)
+        cx.notify()
+      })
+    }
+    const tile = v_flex().id(key).size(72).items_center().justify_center().rounded(8).border_1().border_color(t.line2)
+      .bg(t.raised).overflow_hidden()
+    const ref = this.previews.get(p)
+    if (ref === null) return tile.child(spinner(t))
+    if (ref) return tile.child(image(ref).size(70))
+    const failed = tile.text_size(10.5).text_center().text_color(t.warn).child(tr('No preview'))
+    if (!p.preview && !p.ref) return failed.tooltip(tr('No preview was sent. Check the original device.'))
+    return failed.cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(tr('Couldn’t load the picture on this device.'))
+      .child(div().text_color(t.accent).child(tr('Retry')))
+      .on_click((_e, cx) => { this.previews.delete(p); cx.notify() })
+  }
+
+  item(t, x, ctx, cx, chat) {
     if (x.t === 'user') {
       // Its copy button hangs below the bubble's right edge, in the room above what follows.
       const key = `user-${x.id}`
       return this.cards.hoverable(v_flex().id(`chat-user-${x.id}`), key).relative().w_full().items_end().gap(6).mt(18)
         .when(Boolean(x.images?.length), (el) => el.child(h_flex().flex_wrap().justify_end().gap(6)
-          .children(x.images.map((p) => div().size(72).rounded(8).border_1().border_color(t.line2).bg(t.raised).overflow_hidden()
-            .child(p.ref ? image(p.ref).size(70) : div())))))
+          .children(x.images.map((p, i) => this.picture(t, p, `${key}-picture-${i}`, chat, cx)))))
         .when(Boolean(x.text), (el) => el
           .child(div().max_w('78%').px(12).py(8).bg(t.raised).border_1().border_color(t.line2)
             .rounded_tl(12).rounded_tr(12).rounded_bl(12).rounded_br(4)
@@ -186,7 +243,7 @@ export class Messages {
     if (x.t === 'tool') return this.cards.tool(t, x, ctx)
     if (x.t === 'todo') return this.cards.todo(t, x)
     if (x.t === 'plan') return this.cards.plan(t, x, cx)
-    if (x.t === 'status') return mono(t, x.interrupted ? tr('Interrupted') : x.failed ? tr('The turn failed.') : x.text, 12, t.warn).px(4)
+    if (x.t === 'status') return mono(t, x.interrupted ? tr('Turn interrupted') : x.failed ? tr('The turn failed.') : x.text, 12, t.warn).px(4)
     if (x.t === 'meta') return mono(t, [x.model, x.effort].filter(Boolean).join(' · '), 10.5, t.dim).px(4)
     if (x.t === 'divider') return this.divider(t, x)
     if ((x.t === 'approval' || x.t === 'question') && this.asks) return this.asks.render(t, x, cx)
@@ -231,17 +288,18 @@ export class Messages {
     }
     if (conn.state === 'failed') {
       return v_flex().gap(4).mt(6).p(4)
-        .child(mono(t, tr('The chat bridge didn’t start.'), 12, t.warn))
-        .child(mono(t, tr('It needs Node 22 or newer in your login shell. Its terminal shows why.'), 12, t.dim))
+        .child(mono(t, tr('Couldn’t connect to the chat.'), 12, t.warn))
+        .child(mono(t, conn.problem ?? tr('Check the host connection and the chat terminal.'), 12, t.dim))
     }
+    if (conn.state === 'legacy') return null
     if (conn.state === 'replaced') return line(div(), tr('This chat is open in another pane.'), t.muted)
     if (conn.state === 'lost') return this.trying(t, line(spinner(t), tr('Reconnecting…'), t.muted), conn)
-    if (conn.state !== 'live') return chat.items.length ? this.trying(t, line(spinner(t), tr('Connecting…'), t.muted), conn) : null
+    if (conn.state !== 'live' && conn.state !== 'watching') return chat.items.length ? this.trying(t, line(spinner(t), tr('Connecting…'), t.muted), conn) : null
     if (chat.status.state === 'blocked' && this.asks) return this.asks.waiting(t, chat.items)
     if (chat.turn || chat.status.state === 'working') {
       const since = chat.turn?.since
       return line(herdrMark(t, 16, (px) => icon('mark-prompt', px)), since ? tr('Working · {time}', { time: duration(now - since) }) : tr('Working'))
-        .child(div().text_color(t.dim).child(tr('· esc to stop')))
+        .when(conn.state === 'live', (el) => el.child(div().text_color(t.dim).child(tr('· esc to stop'))))
     }
     return null
   }

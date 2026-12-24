@@ -2,11 +2,13 @@
 // into one Process Group line that sums up what it did, a run of file edits into one line with the
 // files and lines it changed, and everything else is a row of its own. Pure: the pane draws the rows.
 
+const groupable = (x) => x?.t === 'tool' && !['declined', 'unknown', 'stopped'].includes(x.status)
+
 /** Whether an item belongs to a Process Group: thinking, or a tool call that isn't a file edit. */
-export const isProcess = (x) => x?.t === 'thinking' || (x?.t === 'tool' && x.body?.kind !== 'edit')
+export const isProcess = (x) => x?.t === 'thinking' || (groupable(x) && x.body?.kind !== 'edit')
 
 /** Whether an item is a file edit, which groups with the edits next to it. */
-export const isEdit = (x) => x?.t === 'tool' && x.body?.kind === 'edit'
+export const isEdit = (x) => groupable(x) && x.body?.kind === 'edit'
 
 /**
  * The items as rows: { t: 'process', items } for a run of two or more thinking and tool calls,
@@ -33,6 +35,17 @@ export function chatRows(items) {
   }
   close(run)
   return rows
+}
+
+/** Follow output only at the bottom. A new page or a fold changes layout, not the last message. */
+export function listPosition(previous, { shown, tail, view, end, anchored }) {
+  const shrunk = previous?.end && view < previous.view - 1
+  const pinned = Boolean(end || shrunk)
+  return {
+    shown, tail, view, end: pinned,
+    follow: !anchored && pinned && (shrunk || shown !== previous?.shown),
+    unread: !pinned && Boolean(previous?.unread || (previous?.tail && tail && tail !== previous.tail)),
+  }
 }
 
 const isSkill = (x) => x.t === 'tool' && x.body?.kind === 'other' && x.body.name === 'Skill'

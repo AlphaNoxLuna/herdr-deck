@@ -134,16 +134,22 @@ test('a pane that drops and comes back gets only what it missed', async (t) => {
   first.send({ type: 'hello', after: 0, bridge: null })
   await until(() => first.lines.some((e) => e.type === 'welcome'), 'welcome')
   const { bridge } = first.lines[0]
+  await until(() => first.lines.some((e) => e.type === 'session'), 'initial session')
+  const had = first.lines.at(-1).seq
+  first.send({ type: 'send', text: 'Say hi' })
+  await until(() => first.lines.some((e) => e.type === 'turn_end'), 'a known turn')
+  const missed = first.lines.filter((e) => e.seq > had)
   first.sock.destroy()
   await until(() => b.stdout.includes('disconnected'), 'the bridge to notice')
 
   const again = await pane(hand.port, hand.token)
-  const had = 2
   again.send({ type: 'hello', after: had, bridge })
-  again.send({ type: 'send', text: 'Say hi' })
-  await until(() => again.lines.some((e) => e.type === 'turn_end'), 'the end of the turn')
-  assert.deepEqual(again.lines[0], { type: 'welcome', bridge, reset: false, last: 2 })
-  assert.equal(again.lines[1].seq, 3)
+  await until(() => again.lines.length > missed.length, 'the missing events')
+  const { last } = again.lines[0]
+  assert.ok(last >= missed.at(-1).seq)
+  assert.deepEqual(again.lines[0], { type: 'welcome', bridge, reset: false, last })
+  assert.equal(again.lines[1].seq, had + 1)
+  assert.deepEqual(again.lines.slice(1, missed.length + 1), missed)
   b.proc.kill('SIGHUP')
   await until(() => b.exited, 'the bridge to exit on hangup')
 })

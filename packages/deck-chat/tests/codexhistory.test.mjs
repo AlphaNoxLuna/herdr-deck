@@ -53,7 +53,7 @@ test('Codex’s history shows what the chat showed: messages, commands, edits, a
   assert.deepEqual(looks.slice(0, 11), [
     ['user', '', 'Reply with just the word hi.'], ['text', '', 'hi'],
     ['user', '', 'Run the shell command `touch b.txt` (exactly that), then reply ok.'], ['tool', 'ok', 'touch b.txt'], ['text', '', 'ok'],
-    ['user', '', 'Run the shell command `rm a.txt` (exactly that). If it is denied, just reply denied, do not retry.'], ['tool', 'err', 'rm a.txt'], ['text', '', 'denied'],
+    ['user', '', 'Run the shell command `rm a.txt` (exactly that). If it is denied, just reply denied, do not retry.'], ['tool', 'declined', 'rm a.txt'], ['text', '', 'denied'],
     ['user', '', 'Use apply_patch to change the line \'world\' to \'there\' in a.txt. Do nothing else, then reply ok.'], ['tool', 'ok', '/work/a.txt'], ['text', '', 'ok'],
   ])
   const sub = items.find((x) => x.t === 'subtask')
@@ -62,8 +62,36 @@ test('Codex’s history shows what the chat showed: messages, commands, edits, a
     items: [], family: 'codex', agent: CHILD, result: 'pong', line: 171,
   })
   assert.deepEqual(looks.at(-1), ['divider', '', 'compact'])
+  assert.equal(items.filter((x) => x.interrupted).length, 1)
   // Tool cards go by the call's id, as live; the rest by line, apart from the live chat's.
   assert.ok(items.every((x) => ((x.t === 'tool' || x.t === 'subtask') ? x.id.startsWith('exec-') : x.id.startsWith('h:l')) && typeof x.line === 'number'))
+})
+
+test('a late exit stays in its interrupted turn and a declined command never acquires an exit code', () => {
+  const row = (turn_id, payload) => ({ timestamp: '2026-12-23T13:03:31Z', type: 'event_msg', payload: { ...payload, turn_id } })
+  const abort = { type: 'turn_aborted', reason: 'interrupted' }
+  const item = (id, status, exit_code) => ({ type: 'item_completed', item: { id, type: 'CommandExecution', status, exit_code, command: ['sleep', '90'] } })
+  const log = lines(row('t1', abort), row('t2', item('cmd2', 'declined', null)), row('t2', abort), row('t1', item('cmd1', 'completed', 0)))
+  const page = parseHistory(read(home({ [file('s')]: log }), 's'))
+  const items = historyItems('codex', historyEntries('codex', page.text, 0))
+  assert.deepEqual(items.map((x) => x.interrupted ? 'interrupted' : [x.id, x.status, x.body.exit]), [
+    ['cmd1', 'ok', 0], 'interrupted', ['cmd2', 'declined', undefined], 'interrupted',
+  ])
+  assert.equal(historyItems('codex', historyEntries('codex', lines(row('legacy', abort)), 0))[0].interrupted, true)
+})
+
+test('partial output from an unfinished command is preserved without inventing a zero exit', () => {
+  const old = lines(
+    { type: 'response_item', payload: { type: 'function_call', call_id: 'c', name: 'shell', arguments: '{"cmd":"wait"}' } },
+    { type: 'response_item', payload: { type: 'function_call_output', call_id: 'c', output: 'Process running with session ID 9\nOutput:\npending' } },
+  )
+  const paged = lines({ type: 'event_msg', payload: {
+    type: 'item_completed', item: { type: 'CommandExecution', id: 'c', status: 'completed', command: 'wait', aggregated_output: 'pending', exit_code: null },
+  } })
+  for (const text of [old, paged]) {
+    const [tool] = historyItems('codex', historyEntries('codex', text, 0))
+    assert.deepEqual([tool.status, tool.body.exit, tool.body.output], ['unknown', undefined, 'pending'])
+  }
 })
 
 test('history shows a turn as the live chat showed it', async () => {

@@ -8,27 +8,49 @@
 // `-` reads the clipboard: on macOS a picture file copied in Finder, else the clipboard's picture
 // as PNG (osascript); on Linux wl-paste, or xclip without Wayland. The copy is `<dest>.<kind>`;
 // a picture over `max` bytes, or in a kind the API doesn't take (HEIC, TIFF, BMP), is redrawn as
-// JPEG at most 2000 px a side with sips or ImageMagick when there is one. Prints the copy's path.
+// JPEG at most 2000 px a side with sips or ImageMagick when there is one. The same tools make
+// <dest>-thumb.jpg for other panes. Prints the copy's path.
 // Exit 3: no picture on the clipboard; 4: the file couldn't be copied.
 
 /** The API takes a picture up to 5 MB of base64, which this many bytes become. */
 export const IMAGE_MAX = 3_750_000
 
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i
+export const isImagePath = (path) => IMAGE_NAME.test(path)
+
+/** AppKit can ask which types are available without fetching the image. Prefer a Finder file
+ * over its icon. Fetch the chosen representation once and write PNG data directly to disk. */
+export const MAC_PASTE = `
+ObjC.import("AppKit")
+function picture(board, dest) {
+  const types = ["public.png", "public.tiff", "public.jpeg"]
+  let kind = ObjC.unwrap(board.availableTypeFromArray(["public.file-url", ...types]))
+  if (kind === "public.file-url") {
+    const url = $.NSURL.URLWithString(board.stringForType(kind))
+    const path = url.isFileURL && ObjC.unwrap(url.path)
+    if (path && ${IMAGE_NAME}.test(path) && $.NSFileManager.defaultManager.fileExistsAtPath(path)) return path
+    kind = ObjC.unwrap(board.availableTypeFromArray(types))
+  }
+  if (kind) {
+    const data = board.dataForType(kind)
+    const png = kind === "public.png" ? data
+      : $.NSBitmapImageRep.imageRepWithData(data).representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary)
+    png.writeToFileAtomically(dest, true)
+  }
+  return ""
+}
+`
+
 export const IMAGE_SH = `
 src=$1 dest=$2 max=$3
+umask 077
 mkdir -p "$(dirname "$dest")" || exit 4
-pick() { case "$1" in *.[pP][nN][gG]|*.[jJ][pP][gG]|*.[jJ][pP][eE][gG]|*.[gG][iI][fF]|*.[wW][eE][bB][pP]|*.[hH][eE][iI][cC]|*.[hH][eE][iI][fF]|*.[tT][iI][fF]|*.[tT][iI][fF][fF]|*.[bB][mM][pP]) return 0 ;; esac; return 1; }
 if [ "$src" = - ]; then
   out="$dest.png"
   if [ "$(uname -s)" = Darwin ]; then
-    f=$(osascript -e 'POSIX path of (the clipboard as «class furl»)' 2>/dev/null)
-    if [ -n "$f" ] && [ -f "$f" ] && pick "$f"; then
-      src=$f
-    else
-      osascript -e 'on run argv' -e 'set f to open for access (POSIX file (item 1 of argv)) with write permission' \\
-        -e 'try' -e 'write (the clipboard as «class PNGf») to f' -e 'on error m' -e 'close access f' -e 'error m' -e 'end try' \\
-        -e 'close access f' -e 'end run' "$out" >/dev/null 2>&1
-    fi
+    f=$(osascript -l JavaScript -e '${MAC_PASTE}
+      function run(argv) { return picture($.NSPasteboard.generalPasteboard, argv[0]) }' "$out" 2>/dev/null)
+    if [ -n "$f" ] && [ -f "$f" ]; then src=$f; fi
   else
     { wl-paste --no-newline --type image/png 2>/dev/null || xclip -selection clipboard -t image/png -o 2>/dev/null; } > "$out"
   fi
@@ -61,6 +83,14 @@ if [ -n "$redo" ]; then
     out=$small
   fi
 fi
+thumb="$dest-thumb.jpg"
+if command -v sips >/dev/null 2>&1; then
+  sips -s format jpeg -s formatOptions 65 -Z 144 "$out" --out "$thumb" >/dev/null 2>&1
+elif command -v magick >/dev/null 2>&1; then
+  magick "$out[0]" -auto-orient -thumbnail '144x144>' -strip -interlace none -quality 65 "$thumb" 2>/dev/null
+elif command -v convert >/dev/null 2>&1; then
+  convert "$out[0]" -auto-orient -thumbnail '144x144>' -strip -interlace none -quality 65 "$thumb" 2>/dev/null
+fi
 printf '%s\\n' "$out"
 `
 
@@ -74,6 +104,3 @@ export function imageType(bytes) {
   if (text(0, 'RIFF') && text(8, 'WEBP')) return 'image/webp'
   return null
 }
-
-/** Whether a file's name says it's a picture IMAGE_SH takes. */
-export const isImagePath = (path) => /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i.test(path)

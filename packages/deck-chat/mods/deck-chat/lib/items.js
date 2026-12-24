@@ -6,7 +6,7 @@
 //   { t: 'user', text, images? }              what the person sent; images: [{ mediaType, ref }]
 //   { t: 'text', md, streaming }              an answer block, growing while streaming
 //   { t: 'thinking', text, secs, live, since } thinking: live while it streams, then how long it took
-//   { t: 'tool', status, body }               a tool call: 'running' | 'ok' | 'err'; body as lib/tools.js
+//   { t: 'tool', status, body }               a tool call: status as lib/protocol.js, body as lib/tools.js
 //   { t: 'todo', todos }                      the agent's todo list: one card, where it last changed
 //   { t: 'plan', md }                         a plan the agent asks to carry out
 //   { t: 'status', text }                     a line in the agent's own words (a failed turn)
@@ -37,6 +37,8 @@ export const emptyChat = () => ({
   items: [],
   /** The turn in progress ({ since: ms }), or null. */
   turn: null,
+  /** Last turn's result, independent of whether the agent is now idle. */
+  outcome: null,
   /** How many turns have started. */
   turns: 0,
   /** How the CLI ended ({ code, signal, stderr, missing? }), or null while it runs. */
@@ -81,8 +83,8 @@ function inSubtask(items, id, fn) {
 const secs = (since, at) => (typeof since === 'number' && typeof at === 'number' ? Math.max(1, Math.round((at - since) / 1000)) : 0)
 
 /**
- * Its turn is over, however it ended: text stops streaming, thinking stops, a tool or Subtask still
- * running failed. A Subtask in the background runs on past its turn, until the agent ends (`all`).
+ * A turn ending says nothing about a command's exit. A later tool event may still settle it.
+ * A Subtask in the background runs on past its turn, until the agent ends (`all`).
  */
 function settle(items, at, all = false) {
   const busy = (x) => x.streaming || x.live || x.status === 'running'
@@ -91,7 +93,7 @@ function settle(items, at, all = false) {
     if (x.t === 'subtask') return x.status !== 'running' || (x.background && !all) ? x : { ...x, status: 'err', items: settle(x.items, at, true) }
     if (x.streaming) return { ...x, streaming: false }
     if (x.live) return { ...x, live: false, secs: secs(x.since, at) }
-    if (x.status === 'running') return { ...x, status: 'err' }
+    if (x.status === 'running') return { ...x, status: 'unknown' }
     return x
   })
 }
@@ -116,7 +118,7 @@ export function reduce(chat, e) {
     case 'status':
       return { ...chat, status: e.kind ? { state: e.state, kind: e.kind } : { state: e.state } }
     case 'turn_start':
-      return { ...chat, turn: { since: e.at ?? null }, turns: (chat.turns ?? 0) + 1 }
+      return { ...chat, turn: { since: e.at ?? null }, outcome: null, turns: (chat.turns ?? 0) + 1 }
     case 'user':
       return { ...chat, items: [...chat.items, ...packetItems({ t: 'user', id: e.id, text: e.text, ...(e.images?.length ? { images: e.images } : {}) })] }
     case 'meta': {
@@ -151,9 +153,10 @@ export function reduce(chat, e) {
     }
     case 'turn_end': {
       const items = settle(chat.items, e.at)
-      if (e.interrupted) return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, interrupted: true }] }
-      if (e.ok) return { ...chat, turn: null, items }
-      return { ...chat, turn: null, items: [...items, { t: 'status', id: `end-${e.seq}`, ...(e.error ? { text: e.error } : { failed: true }) }] }
+      const outcome = e.interrupted ? 'interrupted' : e.ok ? 'ok' : 'failed'
+      if (outcome === 'ok') return { ...chat, turn: null, outcome, items }
+      const detail = e.interrupted ? { interrupted: true } : e.error ? { text: e.error } : { failed: true }
+      return { ...chat, turn: null, outcome, items: [...items, { t: 'status', id: `end-${e.seq}`, ...detail }] }
     }
     case 'question': {
       // A plan to approve that the chat already shows as a plan card: its card asks without repeating it.
@@ -162,10 +165,19 @@ export function reduce(chat, e) {
       return { ...chat, items: shown ? update(items, e.id, (x) => ({ ...x, planShown: true })) : items }
     }
     case 'approval':
-    case 'answered':
-      return { ...chat, items: foldAsk(chat.items, e) }
+    case 'answered': {
+      const items = foldAsk(chat.items, e)
+      const denied = e.choice === 'deny' && items.find((x) => x.t === 'approval' && x.id === e.id)?.toolUseId
+      if (!denied) return { ...chat, items }
+      const decline = (x) => x.t === 'tool' && x.status === 'running' ? { ...x, status: 'declined' } : x
+      return { ...chat, items: update(items, denied, decline) }
+    }
     case 'exit':
-      return { ...chat, turn: null, items: settle(chat.items, e.at, true), ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '', ...(e.missing ? { missing: e.missing } : {}) } }
+      return {
+        ...chat, turn: null, status: { state: 'idle' }, outcome: chat.turn ? 'failed' : chat.outcome,
+        items: settle(chat.items, e.at, true),
+        ended: { code: e.code, signal: e.signal, stderr: e.stderr ?? '', ...(e.missing ? { missing: e.missing } : {}) },
+      }
     default:
       return chat
   }

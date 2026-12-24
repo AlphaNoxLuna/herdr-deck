@@ -5,7 +5,8 @@
 // can resume an existing session (resume.js). Every other copy is a chat pane split beside its
 // agent's host terminal.
 import { View, div } from 'gpui-kit'
-import { props, closeOverlay, checking, notify, focused, panes, run } from 'herdr'
+import { STARTER_KEY } from './lib/modes.js'
+import { shared, props, closeOverlay, checking, notify, focused, panes, run } from 'herdr'
 import { tr } from './ui.js'
 import { newChat } from './launch.js'
 import { continueChat } from './resume.js'
@@ -14,15 +15,16 @@ import { ChatPane } from './pane.js'
 /** Starts the chat props ask for: session `resume` taken over (of `kind`, else of whichever family
  * has it), else a new chat of `kind` (in folder `cwd`, on `model`, sending file `first` first, going
  * on with the work of agent `link`). */
-async function begin(cx, p) {
-  if (!p.resume) return newChat(cx, { kind: p.kind ?? 'claude', cwd: p.cwd, model: p.model, first: p.first, link: p.link })
-  const r = await continueChat(cx, { kind: p.kind ?? null, session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
+async function begin(cx, p, launch) {
+  if (!p.resume) return newChat(cx, { launch, kind: p.kind ?? 'claude', cwd: p.cwd, model: p.model, first: p.first, link: p.link })
+  const r = await continueChat(cx, { launch, kind: p.kind ?? null, session: p.resume, cfg: p.cfg ?? '', recent: p.recent ?? true })
   if (!r.ok && r.error) {
     notify({
       title: tr('Couldn’t continue the session'), body: r.error, level: 'error',
       ...(r.terminal ? { action: { name: 'pane.focus', args: { terminal: r.terminal } } } : {}),
     })
   }
+  return r.ok
 }
 
 export default class DeckChat extends View {
@@ -39,14 +41,16 @@ export default class DeckChat extends View {
       return
     }
     if (p.start) {
+      if (p.starter && p.starter !== shared(STARTER_KEY)) return
       if (checking()) return
       cx.spawn(async (cx) => {
         await cx.sleep(0)
         // This pane is the new tab's only one; the chat goes into that tab, and this pane goes.
-        const tab = focused()?.tab
-        const own = panes().find((x) => x.mod === 'deck-chat' && x.tab === tab)?.pane ?? null
-        await begin(cx, p)
-        if (own) run('pane.close', { pane: own })
+        const focus = focused()
+        const own = panes().find((x) => x.mod === 'deck-chat' && x.tab === focus?.tab)?.pane
+        if (!own) return
+        const result = await begin(cx, p, { focus, pane: own, claim: !p.starter })
+        if (result !== 'claimed') run('pane.close', { pane: own })
       })
       return
     }

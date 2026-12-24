@@ -87,8 +87,7 @@ export function handoffTo(cur, next, catalogs) {
   return { kind: next.kind, model: next.model, ...(effort ? { effort } : {}) }
 }
 
-/** The levels every family's permission modes come down to, least first (as Orca has them): what the
- * agent may do without asking. ask: nothing; edit: edit files; auto: what it judges safe; full: anything. */
+/** The levels used to map permissions across families, least first. Each family sets its own policy. */
 export const PERM_LEVELS = ['ask', 'edit', 'auto', 'full']
 
 /**
@@ -126,6 +125,8 @@ export function switchMode(session, to, carried = null, picked = null) {
 /** Check the level as well as the native id: agy's "default" can mean Ask first or Full access. */
 export function handoffState({ session, items, ended }, permission) {
   if (ended || items.some((item) => item.t === 'status')) return 'failed'
+  if (session.modelPending) return 'waiting'
+  if (session.unresolvedModel) return 'failed'
   if (!session.permissionMode) return 'waiting'
   const level = levelOf(session.kind, session.permissionMode, session)
   return level && level === permission.level && session.permissionMode === permission.mode ? 'ready' : 'mismatch'

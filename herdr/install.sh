@@ -23,7 +23,12 @@ if [ -f "$app/keys.json" ]; then
     let added = 0
     for (const [section, keys] of Object.entries(mine)) {
       theirs[section] ??= {}
-      for (const [key, action] of Object.entries(keys)) if (!(key in theirs[section])) { theirs[section][key] = action; added++ }
+      for (const [key, action] of Object.entries(keys)) {
+        if (key in theirs[section]) continue
+        if (action === "deck.terminal" && theirs.global?.[key] !== "tab.new") continue
+        theirs[section][key] = action
+        added++
+      }
     }
     if (added) fs.writeFileSync(process.argv[2], JSON.stringify(theirs, null, 2) + "\n")
     console.log(added ? `added ${added} deck keys to ${process.argv[2]}` : "deck keys already in place")

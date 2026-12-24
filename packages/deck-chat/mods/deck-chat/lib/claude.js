@@ -399,11 +399,8 @@ export function createClaude(opts, io) {
 
   function finished(m) {
     for (const id of [...pending.keys()]) withdraw(id)
-    // A turn stopped (the stop button, or a denial, which interrupts it) ends as `aborted_…`: not a
-    // failure. Only the person's stop leaves the interrupted mark.
-    const aborted = /^aborted/.test(m.terminal_reason ?? '')
-    const ok = !m.is_error || aborted
-    const interrupted = stopping && (aborted || Boolean(m.is_error))
+    const interrupted = /^aborted/.test(m.terminal_reason ?? '') || (stopping && Boolean(m.is_error))
+    const ok = !m.is_error && !interrupted
     busy = false
     stopping = false
     io.emit({

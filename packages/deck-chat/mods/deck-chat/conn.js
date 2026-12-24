@@ -4,10 +4,14 @@
 // replays what was missed. A bridge on another machine is reached through an ssh tunnel (tunnel.js),
 // made afresh for every connection.
 import net from 'net'
+import { randomUUID } from 'crypto'
 import { Buffer } from 'buffer'
 import { readTextFile, terminals, machines } from 'herdr'
 import { CONTROL, createLineReader } from './lib/protocol.js'
+import { BridgeWriter } from './lib/writer.js'
 import { emptyChat, reduce } from './lib/items.js'
+import { chatHost } from './lib/modes.js'
+import { fromHost } from './lib/host.js'
 import { Tunnel } from './tunnel.js'
 
 /** Chats by id, kept across reloads of the mod so a reloaded pane shows its chat at once and asks
@@ -22,16 +26,24 @@ const RETRY_MS = [250, 500, 1000, 2000, 4000]
 export class Connection {
   /** props: the chat pane's { id, hand, terminal, on }. */
   constructor(p) {
+    this.origin = p
     this.id = p.id
     this.hand = p.hand
-    this.terminal = p.terminal
+    const host = this.host()
+    this.props = host ? fromHost(p, host) : p
+    this.terminal = this.props.terminal
+    this.otherPending = 0
+    this.pending = 0
     /** The machine the bridge runs on (null: this computer), and the tunnel there. */
-    this.machine = p.on ?? null
+    this.machine = this.props.on ?? null
     this.tunnel = this.machine ? new Tunnel(this.id, this.machine) : null
     const k = kept().get(this.id)
+    k?.owner?.detach()
+    this.clientId = k?.clientId ?? randomUUID()
+    this.wantsControl = k?.control ?? !this.props.mirror
     this.chat = k?.chat ?? emptyChat()
     this.bridge = k?.bridge ?? null
-    /** starting (no bridge yet) | connecting | live | lost (trying again) | ended | replaced | failed */
+    /** starting (no bridge yet) | connecting | live (controller) | watching | legacy | lost (trying again) | ended | replaced | failed */
     this.state = 'starting'
     /** Why the last try to reach a bridge on another machine failed (ssh's words), or null. */
     this.problem = null
@@ -40,11 +52,26 @@ export class Connection {
     this.gone = false
   }
 
+  host() {
+    return chatHost(this.id, terminals(), this.hand)
+  }
+
+  bind() {
+    const host = this.host()
+    if (!host) return !this.id.startsWith('c-')
+    if (host.address === this.terminal && this.props !== this.origin) return true
+    this.props = fromHost(this.origin, host)
+    this.terminal = host.address
+    this.machine = this.props.on
+    this.wantsControl = kept().get(this.id)?.control ?? !this.props.mirror
+    this.tunnel = this.machine ? new Tunnel(this.id, this.machine) : null
+    return true
+  }
+
   /** Whether the host terminal is still running; while its machine is out of reach, it may be. */
   hostAlive() {
     if (this.machine && machines().find((m) => m.name === this.machine)?.layout !== 'ready') return true
-    const t = terminals().find((x) => x.address === this.terminal)
-    return t ? t.state === 'live' : false
+    return this.host()?.state === 'live'
   }
 
   /** Runs the connection for as long as the pane lives. `changed(cx)` after every batch of events. */
@@ -54,9 +81,13 @@ export class Connection {
       let tries = 0
       for (;;) {
         if (this.gone) return
-        const hand = await this.handshake()
+        const hand = this.bind() ? await this.handshake() : null
+        if (this.gone) return
+        if (hand && this.props.mirror && !hand.shared && !this.legacyTakeover) {
+          return this.stop(cx, changed, 'legacy')
+        }
         if (!hand) {
-          if (!this.hostAlive() && Date.now() - began > 2000) return this.stop(cx, changed, this.chat.seq ? 'ended' : 'failed')
+          if (!this.hostAlive() && this.chat.seq && Date.now() - began > 2000) return this.stop(cx, changed, 'ended')
           if (!this.chat.seq && Date.now() - began > START_MS) return this.stop(cx, changed, 'failed')
           await cx.sleep(250)
           continue
@@ -83,7 +114,9 @@ export class Connection {
   async handshake() {
     try {
       const h = JSON.parse((await readTextFile(this.hand, { on: this.machine })) ?? 'null')
-      return h?.port && h?.token ? h : null
+      if (!h?.port || !h?.token) return null
+      if (h.terminal && h.terminal.split('/').pop() !== this.terminal.split('/').pop()) return null
+      return h
     } catch {
       return null
     }
@@ -95,17 +128,30 @@ export class Connection {
     let sock
     try {
       const port = this.tunnel ? await this.tunnel.open(hand.port) : hand.port
+      if (this.gone) {
+        await this.tunnel?.close()
+        return 'failed'
+      }
       sock = await net.connect('127.0.0.1', port)
       await sock.write(`${hand.token}\n`)
-      await sock.write(JSON.stringify({ type: 'hello', after: this.chat.seq, bridge: this.bridge }) + '\n')
+      await sock.write(JSON.stringify({ type: 'hello', shared: true, clientId: this.clientId, control: this.wantsControl, after: this.chat.seq, bridge: this.bridge }) + '\n')
     } catch (e) {
+      try { sock?.close() } catch {}
       if (this.tunnel) this.problem = String(e?.message ?? e)
       await this.tunnel?.close()
       return 'failed'
     }
+    if (this.gone) {
+      sock.close()
+      await this.tunnel?.close()
+      return 'failed'
+    }
     this.sock = sock
+    this.writer = new BridgeWriter(sock)
     const lines = createLineReader((bytes) => Buffer.from(bytes).toString('utf8'))
     let how = 'failed'
+    let last = Infinity
+    let control = false
     for (;;) {
       let chunk
       try {
@@ -113,7 +159,7 @@ export class Connection {
       } catch {
         chunk = null
       }
-      if (chunk === null) break
+      if (chunk === null || this.gone) break
       // A chunk of pings only (they keep an idle line from timing out) changes nothing to draw.
       let news = false
       for (const line of lines(chunk)) {
@@ -124,13 +170,33 @@ export class Connection {
           continue
         }
         if (m.type === 'ping') continue
+        if (m.type === 'receipt') {
+          this.writer.received(m)
+          continue
+        }
         news = true
         if (CONTROL.has(m.type)) {
-          if (m.type === 'replaced') how = 'replaced'
+          if (m.type === 'replaced') {
+            how = 'replaced'
+            this.state = 'replaced'
+          }
+          if (m.type === 'control') {
+            control = Boolean(m.control)
+            if (!control && this.state === 'live') {
+              this.wantsControl = false
+              this.state = 'watching'
+              changed(cx)
+            }
+          }
+          if (m.type === 'pending') this.otherPending = m.count
           if (m.type === 'welcome') {
+            this.writer.receipts = m.receipts === true
             if (m.reset) this.chat = emptyChat()
             this.bridge = m.bridge
-            this.state = 'live'
+            control = m.control !== false
+            last = m.last
+            this.shared = m.receipts === true
+            if (this.shared && this.pending) this.write({ type: 'pending', count: this.pending })
             this.problem = null
             how = 'live'
           }
@@ -139,32 +205,58 @@ export class Connection {
         this.chat = reduce(this.chat, m)
       }
       if (!news) continue
-      if (how !== 'replaced') kept().set(this.id, { chat: this.chat, bridge: this.bridge })
+      if (how === 'live' && this.chat.seq >= last) {
+        this.wantsControl = control
+        this.state = control ? 'live' : 'watching'
+        kept().set(this.id, { chat: this.chat, bridge: this.bridge, clientId: this.clientId, control, owner: this })
+      }
+      changed(cx)
+    }
+    if (!this.gone && how === 'live') {
+      this.state = 'lost'
       changed(cx)
     }
     if (this.sock === sock) this.sock = null
-    try {
-      sock.close()
-    } catch {}
+    this.writer.close()
     await this.tunnel?.close()
     return how
   }
 
-  /** Sends a command to the bridge; false when there's no connection to send it on. */
+  notePending(count) {
+    if (this.pending === count) return
+    this.pending = count
+    if (this.shared && this.sock) this.write({ type: 'pending', count })
+  }
+
+  /** Connection controls can be sent by a viewer too. */
+  write(cmd) {
+    return this.writer?.write(cmd) ?? Promise.resolve(false)
+  }
+
+  /** Sends an action that doesn't carry a draft, such as an approval or an interrupt. */
   send(cmd) {
-    if (!this.sock || this.state !== 'live') return false
-    this.sock.write(JSON.stringify(cmd) + '\n').catch(() => {})
+    if (!this.writer?.sock || this.state !== 'live') return false
+    this.write(cmd)
     return true
+  }
+
+  /** The caller holds the message until the bridge accepts it. */
+  deliver(cmd, cx) {
+    if (!this.writer?.sock || this.state !== 'live') return Promise.resolve(false)
+    return this.writer.deliver(cmd, cx)
+  }
+
+  detach() {
+    this.gone = true
+    this.writer?.close()
+    this.sock = null
+    return this.tunnel?.close()
   }
 
   /** The pane is gone for good, or the chat went on with another agent: forget its chat, stop its tunnel. */
   forget() {
-    this.gone = true
-    kept().delete(this.id)
+    this.detach()
+    if (kept().get(this.id)?.owner === this) kept().delete(this.id)
     this.tunnel?.sweep()
-    try {
-      this.sock?.close()
-    } catch {}
-    this.sock = null
   }
 }

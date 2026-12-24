@@ -54,6 +54,8 @@ export const RU = {
   'Needs you': 'Ждёт',
   Working: 'Работает',
   Done: 'Готово',
+  Interrupted: 'Прервано',
+  Failed: 'Ошибка',
   Idle: 'Простой',
   All: 'Все',
   Status: 'Статус',
@@ -313,6 +315,7 @@ export const RU = {
   'Start {program}': 'Запустить {program}',
   'Started {program} with {n} items from {from}': 'Агент {program} запущен, элементов из {from}: {n}',
   // ---- new menu
+  'Chat folder unavailable. Opening {folder}.': 'Папка чата недоступна. Открывается {folder}.',
   Terminal: 'Терминал',
   Browser: 'Браузер',
   'Start an agent': 'Запустить агента',

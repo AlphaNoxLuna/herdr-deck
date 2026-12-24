@@ -64,7 +64,7 @@ function noNode(found, machine) {
  * { props, host }: the chat pane's props and the terminal's pane; or { cli, cwd } where no Node can
  * run the bridge (cli: what lib/remote.js parseProbe found). Throws with what went wrong.
  */
-export async function startHost(cx, { space, tab, kind, model, resume = undefined, until = undefined, cwd: folder, first = undefined, mode = undefined }) {
+export async function startHost(cx, { space, tab, launchPane, kind, model, resume = undefined, until = undefined, cwd: folder, first = undefined, mode = undefined }) {
   const machine = space.machine ?? null
   const id = `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   let where
@@ -80,12 +80,19 @@ export async function startHost(cx, { space, tab, kind, model, resume = undefine
   // The CLIs start with the person's own commands, as Deck's menu starts them in CLI Mode.
   const cli = ownCommands(machine, shared('deck.agentEntries'), shared('new-menu.agents')?.[machine ?? ''])
   const argv = hostArgv(where.found.shell, where.bridge, bridgeArgs({ kind, hand, model, resume, first, mode, cli, shell: where.found.shell }))
-  const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv, machine }))
+  const r = await hc(hcRunArgs({ space: space.id, tab, cwd, argv, machine, launchPane }))
   let terminal = null
   try {
     terminal = JSON.parse(r.stdout).address
   } catch {}
   if (r.code !== 0 || !terminal) {
+    if (launchPane) {
+      for (const stream of [r.stdout, r.stderr]) {
+        try {
+          if (JSON.parse(stream).error?.kind === 'name_taken') return { claimed: true }
+        } catch {}
+      }
+    }
     // No bridge will read the first message: it doesn't stay behind.
     if (first) exec('rm', ['-f', first], { on: machine }).catch(() => {})
     throw new Error(said(r) || tr('The agent’s terminal didn’t show up in the tab.'))
@@ -109,10 +116,10 @@ export async function startHost(cx, { space, tab, kind, model, resume = undefine
  * link: the agent whose work this chat goes on with ("Continue in another agent":
  * { from, fromName, toName }), linked both ways in Deck's handoffs to the host terminal.
  */
-export async function newChat(cx, { kind, model, resume, until, cwd: folder, first, link } = {}) {
+export async function newChat(cx, { launch, kind, model, resume, until, cwd: folder, first, link } = {}) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
-  const f = focused()
+  const f = launch?.focus ?? focused()
   const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active)
   const tab = f?.tab ?? space?.tabs.find((t) => t.active)?.id
   if (!space || !tab) return fail(tr('No tab is shown.'))
@@ -120,10 +127,11 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder, fir
   const machine = space.machine ?? null
   let started
   try {
-    started = await startHost(cx, { space, tab, kind, model, resume, until, cwd: folder || f?.cwd || '', first })
+    started = await startHost(cx, { space, tab, launchPane: launch?.claim ? launch.pane : undefined, kind, model, resume, until, cwd: folder || f?.cwd || '', first })
   } catch (e) {
     return fail(String(e?.message ?? e))
   }
+  if (started.claimed) return 'claimed'
   if (started.cli) {
     // Without Node 22, open the CLI with any resumed session and first message.
     const held = first ? await readTextFile(first, { on: machine }).catch(() => null) : null
@@ -135,6 +143,7 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder, fir
   }
 
   const { props, host } = started
+  if (launch?.pane) props.starterPane = launch.pane
   const id = props.id
   if (link?.from) setShared(HANDOFFS, linkHandoff(shared(HANDOFFS), { ...link, to: props.terminal }))
 
@@ -144,32 +153,32 @@ export async function newChat(cx, { kind, model, resume, until, cwd: folder, fir
   let before = []
   for (let tries = 1; ; tries++) {
     before = panes().map((p) => p.pane)
-    setShared(PENDING, { id, before, at: Date.now() })
+    setShared(PENDING, { id, tab, before, at: Date.now() })
     // Zoomed onto the terminal first, so the split happens behind the zoom and the chat takes it over
     // without a frame of the two side by side.
     if (!panes().find((p) => p.pane === host)?.zoomed) run('pane.zoom', { pane: host })
     run('pane.split', { direction: 'right', pane: host, mod: 'deck-chat', props })
-    if ((await stays(cx, before)) || tries === 3) break
+    if ((await stays(cx, before, tab)) || tries === 3) break
   }
   // A pane in a tab nobody looks at doesn't start until it is shown: the launch names the pane for
   // its chat, so it finds itself whenever it starts, and gives it its name and the zoom now.
-  const pane = newChatPane(panes(), before)
+  const pane = newChatPane(panes(), before, tab)
   if (pane) {
     setShared(PANES_KEY, { ...(shared(PANES_KEY) ?? {}), [pane]: id })
     run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[kind] ?? kind }) })
     if (!panes().find((p) => p.pane === pane)?.zoomed) run('pane.zoom', { pane })
   }
-  setShared(PENDING, null)
+  if (shared(PENDING)?.id === id) setShared(PENDING, null)
   return true
 }
 
 /** Whether the chat pane split after `before` (pane ids) shows up and is still there after a moment.
  * A dropped split may go before it ever shows. */
-async function stays(cx, before) {
+async function stays(cx, before, tab) {
   let seen = false
   for (let i = 0; i < 25; i++) {
     await cx.sleep(100)
-    const here = Boolean(newChatPane(panes(), before))
+    const here = Boolean(newChatPane(panes(), before, tab))
     if (seen && !here) return false
     seen ||= here
   }

@@ -274,9 +274,11 @@ export class Cards {
 
   // ---- tool calls
 
-  /** ✓, ✗, or turning while it runs. */
   mark(t, status) {
     if (status === 'running') return spinner(t, 11)
+    if (status === 'declined') return mono(t, tr('Declined · not run'), 11.5, t.warn).flex_none()
+    if (status === 'unknown') return mono(t, tr('Status unconfirmed'), 11.5, t.warn).flex_none()
+    if (status === 'stopped') return mono(t, tr('Stopped'), 11.5, t.warn).flex_none()
     return status === 'ok' ? icon('check', 12).text_color(t.add) : icon('x', 12).text_color(t.del)
   }
 
@@ -289,13 +291,15 @@ export class Cards {
     const dim = (text) => div().flex_none().text_color(t.dim).child(text)
     const error = () => (b.error ? mono(t, b.error, 11.5, t.del).whitespace_normal() : null)
     if (b.kind === 'command') {
-      // A command that succeeded says nothing of its exit code; one that failed shows it in red.
-      const badge = x.status !== 'running' && b.exit ? this.badge(t, tr('exit {code}', { code: b.exit })) : null
-      return this.fold(t, x.id, [k(tr('Ran')), code(b.cmd), grow, badge, this.mark(t, x.status)].filter(Boolean),
+      const exit = typeof b.exit === 'number' ? tr('exit {code}', { code: b.exit }) : null
+      const badge = exit ? (b.exit ? this.badge(t, exit) : dim(exit)) : null
+      return this.fold(t, x.id, [k(tr('Command')), code(b.cmd), grow, badge, this.mark(t, x.status)].filter(Boolean),
         () => outBox(t, `out-${x.id}`)
           .when(Boolean(b.earlier), (el) => el.child(div().text_color(t.dim).child(tr('… {n} earlier lines', { n: b.earlier }))))
           .child(h_flex().w_full().items_start().child(div().flex_none().text_color(t.dim).child('$ ')).child(div().flex_1().min_w(0).child(b.cmd)))
-          .child(x.status === 'running' ? div().child('…') : selectable(`out-text-${x.id}`, b.output || ' ')))
+          .when(x.status === 'running', (el) => el.child('…'))
+          .when(Boolean(b.output), (el) => el.child(selectable(`out-text-${x.id}`, b.output)))
+          .when(x.status === 'unknown', (el) => el.child(div().text_color(t.warn).child(tr('This command may still be running. Check before retrying.')))))
     }
     const link = (path) => h_flex().id(`open-${x.id}`).min_w(0).cursor_pointer().text_color(t.fg2)
       .hover((s) => s.text_color(t.accent))
@@ -307,7 +311,7 @@ export class Cards {
       .child(div().min_w(0).truncate().child(shownPath(path, ctx) || ' '))
     if (b.kind === 'edit') {
       return this.fold(t, x.id, [
-        k(tr('Edited')), link(b.path),
+        k(x.status === 'ok' ? tr('Edited') : tr('Edit')), link(b.path),
         div().flex_none().text_color(t.add).child(`+${b.add ?? 0}`), div().flex_none().text_color(t.del).child(`−${b.del ?? 0}`),
         grow, this.mark(t, x.status),
       ], b.diff || b.error ? () => v_flex().w_full().gap(6)

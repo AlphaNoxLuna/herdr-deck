@@ -1,11 +1,11 @@
 // The cards an agent waits on, drawn in the message list as in the prototype: an approval card (allow
 // once, always allow, deny) and a question card (its options, plus "other" in the person's own words;
-// a plan waiting for approval is one too). Clicks and number keys answer them (lib/asks.js); an
+// a plan waiting for approval is one too). Clicks answer them (lib/asks.js); an
 // answered card stays as a one-line record.
 import { div } from 'gpui-kit'
 import { h_flex, v_flex, Input, TextView } from 'gpui-base'
 import { Field, tr, MONO, mono, icon, mix } from './ui.js'
-import { APPROVAL_CHOICES, waitingCard, questionsOf, emptyDraft, current, choose, submit, complete, digit, answerText } from './lib/asks.js'
+import { questionsOf, emptyDraft, current, choose, submit, complete, answerText } from './lib/asks.js'
 import { PLAN_OPTIONS } from './lib/protocol.js'
 
 /** How a plan card's options read, by PLAN_OPTIONS. */
@@ -25,14 +25,10 @@ export class Asks {
     // One "other" field serves the question card at hand; a plan's asks what to change instead.
     this.other = new Field('Other…')
     this.change = new Field('Tell Claude what to change…')
-    /** Whether one of them has the keyboard, so number keys go into it. */
-    this.typing = false
     /** The question card the fields belong to now. */
     this.card = null
     for (const f of [this.other, this.change]) {
-      f.on('focus', (_e, cx) => { this.typing = true; cx.notify() })
-      f.on('blur', (_e, cx) => { this.typing = false; cx.notify() })
-      f.on('submit', (_e, cx) => { if (this.card) this.update(this.card, submit(this.card, this.draft(this.card), f.value()), cx) })
+      f.on('submit', (_e, cx) => { if (this.writable && this.card) this.update(this.card, submit(this.card, this.draft(this.card), f.value()), cx) })
     }
   }
 
@@ -52,7 +48,7 @@ export class Asks {
 
   /** A question card's new draft: sent once every question has its answer. */
   update(card, draft, cx) {
-    if (draft.answers.length > this.draft(card).answers.length) this.field(card).set_value('')
+    const advanced = draft.answers.length > this.draft(card).answers.length
     if (complete(card, draft)) {
       if (!this.send({ type: 'answer', id: card.id, answers: draft.answers })) return
       this.drafts.delete(card.id)
@@ -60,32 +56,20 @@ export class Asks {
     } else {
       this.drafts.set(card.id, draft)
     }
+    if (advanced && this.card?.id === card.id) this.field(card).set_value('')
     cx.notify()
   }
 
-  /** Number key `k` on the card waiting longest. true: the key answered (or went to "other"). */
-  key(items, k, cx) {
-    const card = waitingCard(items)
-    const r = card ? digit(card, this.draft(card), k) : null
-    if (!r) return false
-    if (r.choice) this.decide(card, r.choice, cx)
-    else if (r.draft) this.update(card, r.draft, cx)
-    else if (r.other && card.id === this.card?.id) this.field(card).focus()
-    return true
-  }
-
-  /** The line under the list while the agent waits: which keys answer. */
-  waiting(t, items) {
-    const card = waitingCard(items)
-    const n = !card ? 0 : card.t === 'approval' ? APPROVAL_CHOICES.length : (questionsOf(card)[current(this.draft(card))]?.options.length ?? 0) + 1
+  waiting(t) {
     return h_flex().gap(8).items_center().mt(6).mb(4).p(4).font_family(MONO).text_size(12).text_color(t.blocked)
       .child(div().size(7).flex_none().rounded_full().bg(t.blocked))
-      .child(n ? tr('Waiting for you · press 1–{n}', { n }) : tr('Waiting for you'))
+      .child(tr('Waiting for you'))
   }
 
   /** Before the chat's items are drawn: the fields go with the first question card still waiting
    * (another one waits its turn for them). */
-  sync(items) {
+  sync(items, writable) {
+    this.writable = writable
     this.card = items.find((x) => x.t === 'question' && !x.answer && !x.cancelled) ?? null
   }
 
@@ -102,18 +86,16 @@ export class Asks {
       .when(Boolean(x.about), (el) => el.child(div().mb(6).text_size(12.5).text_color(t.fg2).child(x.about)))
       .child(div().w_full().mb(10).px(12).py(9).rounded(7).border_1().border_color(t.border).bg(t.well)
         .font_family(MONO).text_size(11.5).text_color(t.fg2).child(x.detail))
-      .child(h_flex().flex_wrap().gap(6)
-        .child(choice(t, `ask-${x.id}-once`, 1, [tr('Allow once')], 'primary', (cx) => this.decide(x, 'once', cx)))
-        .child(choice(t, `ask-${x.id}-always`, 2, always, null, (cx) => this.decide(x, 'always', cx)))
-        .child(choice(t, `ask-${x.id}-deny`, 3, [tr('Deny')], 'danger', (cx) => this.decide(x, 'deny', cx))))
+      .when(this.writable, (el) => el.child(h_flex().flex_wrap().gap(6)
+        .child(choice(t, `ask-${x.id}-once`, [tr('Allow once')], 'primary', (cx) => this.decide(x, 'once', cx)))
+        .child(choice(t, `ask-${x.id}-always`, always, null, (cx) => this.decide(x, 'always', cx)))
+        .child(choice(t, `ask-${x.id}-deny`, [tr('Deny')], 'danger', (cx) => this.decide(x, 'deny', cx)))))
   }
 
   approvalRecord(t, x) {
     if (x.cancelled) return record(t, 'x', t.dim, [tr('Withdrawn · {tool}', { tool: x.tool }), code(t, x.detail)])
     if (x.answer === 'deny') {
-      return v_flex().gap(2)
-        .child(record(t, 'x', t.del, [tr('Denied · {tool}', { tool: x.tool }), code(t, x.detail)]))
-        .child(mono(t, tr('The agent stopped and waits for your next message.'), 11.5, t.dim).pl(23))
+      return record(t, 'x', t.del, [tr('Denied · {tool}', { tool: x.tool }), code(t, x.detail)])
     }
     const what = x.answer === 'always' ? (x.alwaysEdits ? tr('all edits this session') : x.always ?? x.detail) : x.detail
     const text = x.answer === 'always' ? tr('Always allowed · {tool}', { tool: x.tool }) : tr('Allowed once · {tool}', { tool: x.tool })
@@ -128,7 +110,7 @@ export class Asks {
     const plan = x.kind === 'plan'
     const label = (o) => (plan ? PLAN_LABELS[o.label]() : o.label)
     const head = plan ? tr('Approve the plan?') : qs.length > 1 ? tr('Question {n} of {total}', { n: at + 1, total: qs.length }) : tr('Question')
-    const mine = this.card?.id === x.id
+    const mine = this.writable && this.card?.id === x.id
     const field = this.field(x)
     const options = (q?.options ?? []).map((o, i) => {
       const ticked = draft.picks.includes(i)
@@ -136,13 +118,13 @@ export class Asks {
         .border_color(ticked ? t.accent : t.line2).bg(t.surface).cursor_pointer().hover((s) => s.border_color(t.accent + '99'))
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => this.update(x, choose(x, draft, i), cx))
-        .child(badge(t, i + 1, ticked ? 'ticked' : null).mt(1))
+        .when(Boolean(q.multi), (el) => el.child(div().size(14).flex_none().mt(2).rounded(3).border_1().border_color(ticked ? t.accent : t.line2)
+          .when(ticked, (b) => b.child(icon('check', 12).text_color(t.accent)))))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().text_size(13).text_color(t.foreground).child(label(o)))
           .when(Boolean(o.about), (el) => el.child(div().text_size(12).text_color(t.dim).child(o.about))))
     })
     const other = h_flex().w_full().gap(9).items_center().px(9).py(4).rounded(7).border_1().border_dashed().border_color(t.line2)
-      .child(badge(t, options.length + 1))
       .child(mine
         ? div().flex_1().min_w(0).h(24).child(Input.new(field.state()).h_full().text_size(13).text_color(t.foreground))
         : div().flex_1().text_size(13).text_color(t.dim).child(tr('Other…')))
@@ -151,9 +133,9 @@ export class Asks {
       .child(heading(t, head))
       .when(plan && !x.planShown, (el) => el.child(planText(t, x)))
       .when(Boolean(q?.text), (el) => el.child(div().mb(8).text_size(13.5).text_color(t.foreground).child(q.text)))
-      .child(v_flex().w_full().gap(4).children(options).child(other))
-      .when(Boolean(q?.multi), (el) => el.child(h_flex().mt(8).gap(8).items_center()
-        .child(choice(t, `ask-${x.id}-${at}-done`, null, [tr('Submit')], 'primary', (cx) => this.update(x, submit(x, draft, mine ? field.value() : ''), cx)))
+      .when(this.writable, (el) => el.child(v_flex().w_full().gap(4).children(options).child(other)))
+      .when(this.writable && Boolean(q?.multi), (el) => el.child(h_flex().mt(8).gap(8).items_center()
+        .child(choice(t, `ask-${x.id}-${at}-done`, [tr('Submit')], 'primary', (cx) => this.update(x, submit(x, draft, mine ? field.value() : ''), cx)))
         .child(mono(t, tr('Pick any that apply.'), 11.5, t.dim))))
   }
 
@@ -194,26 +176,14 @@ function planText(t, x) {
     .child(TextView.markdown(`ask-${x.id}-plan-md`, x.plan).selectable(true))
 }
 
-/** A number in a small square: the key that picks an option. */
-function badge(t, n, how) {
-  const on = how === 'ticked' || how === 'primary'
-  return h_flex().size(16).flex_none().items_center().justify_center().rounded(4).border_1()
-    .border_color(how === 'primary' ? t.accent_foreground + '40' : how === 'ticked' ? t.accent : t.line2)
-    .bg(how === 'ticked' ? t.accent : '#00000000')
-    .font_family(MONO).text_size(10).font_semibold().text_color(on ? t.accent_foreground : t.muted)
-    .child(String(n))
-}
-
-/** One of a card's buttons: its number key, then what it does. */
-function choice(t, id, n, children, how, click) {
+function choice(t, id, children, how, click) {
   const primary = how === 'primary'
-  return h_flex().id(id).h(28).pl(n ? 6 : 10).pr(10).gap(7).flex_none().items_center().rounded(7).border_1()
+  return h_flex().id(id).h(28).px(10).gap(7).flex_none().items_center().rounded(7).border_1()
     .border_color(primary ? t.accent : t.line2).bg(primary ? t.accent : t.surface)
     .text_size(12.5).text_color(primary ? t.accent_foreground : t.fg2).cursor_pointer()
     .hover((s) => (primary ? s.opacity(0.9) : s.border_color(how === 'danger' ? t.del + '99' : t.muted).text_color(how === 'danger' ? t.del : t.foreground)))
     .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => click(cx))
-    .when(Boolean(n), (el) => el.child(badge(t, n, primary ? 'primary' : null)))
     .children(children)
 }
 

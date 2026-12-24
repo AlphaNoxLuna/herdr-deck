@@ -38,9 +38,12 @@ test('a CLI’s last words: what it printed on stderr, its end kept', () => {
   assert.ok(kept.endsWith('line 299\n'))
 })
 
-test('the person’s message as the pane shows it: the words, and which pictures went without their bytes', () => {
+test('the message keeps the picture count but never echoes original bytes, paths or unsafe previews', () => {
   assert.deepEqual(userEcho('you-1', { text: 'Hi' }), { type: 'user', id: 'you-1', text: 'Hi' })
-  assert.deepEqual(userEcho('you-2', { text: 'See', images: [{ mediaType: 'image/png', data: 'AAAA', ref: 'r1' }] }), {
-    type: 'user', id: 'you-2', text: 'See', images: [{ mediaType: 'image/png', ref: 'r1' }],
+  const images = ['AAAA', '/9j/' + 'A'.repeat(100000), 'data:image/svg+xml,<svg/>'].map((preview) => ({
+    mediaType: 'image/png', data: 'private', ref: '/private/picture.png', preview,
+  }))
+  assert.deepEqual(userEcho('you-2', { text: 'See', images }), {
+    type: 'user', id: 'you-2', text: 'See', images: Array(3).fill({ mediaType: 'image/png' }),
   })
 })

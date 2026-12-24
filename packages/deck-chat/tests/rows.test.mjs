@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isProcess, isEdit, chatRows, processParts, liveStep, failedCount, editTotals } from '../mods/deck-chat/lib/rows.js'
+import { isProcess, isEdit, chatRows, processParts, liveStep, failedCount, editTotals, listPosition } from '../mods/deck-chat/lib/rows.js'
 
 const user = (id) => ({ t: 'user', id, text: 'go' })
 const text = (id) => ({ t: 'text', id, md: 'ok', streaming: false })
@@ -54,6 +54,14 @@ test('a Process Group sums up what it did, in the order each kind first came', (
   assert.deepEqual(processParts([think('k', 0), cmd('c')]), [{ k: 'thought', secs: 0 }, { k: 'commands', n: 1 }])
 })
 
+test('a declined, stopped or unconfirmed command stays visible without counting as run or failed', () => {
+  const calls = [cmd('a', 'declined'), cmd('b', 'unknown'), cmd('c', 'stopped')]
+  assert.deepEqual(chatRows([think('k'), ...calls]).map((r) => r.item.id), ['k', 'a', 'b', 'c'])
+  assert.equal(failedCount(calls), 0)
+  assert.equal(liveStep(calls), null)
+  assert.equal(isEdit(edit('f', 'a.ts', 1, 0, 'declined')), false)
+})
+
 test('a Process Group at work shows its newest step that is still going', () => {
   assert.equal(liveStep([cmd('c1'), read('r1')]), null)
   assert.equal(liveStep([cmd('c1'), read('r1', 'running')]).id, 'r1')
@@ -64,6 +72,26 @@ test('a Process Group at work shows its newest step that is still going', () => 
 test('failed steps are counted, so a group can say so without opening', () => {
   assert.equal(failedCount([cmd('c1'), cmd('c2', 'err', 2), read('r', 'err'), think('k')]), 2)
   assert.equal(failedCount([cmd('c1')]), 0)
+})
+
+test('reading older messages holds the scroll position and shows updates until the reader returns', () => {
+  const tail = text('last')
+  const first = listPosition(null, { shown: 'old', tail, end: true, view: 500 })
+  assert.equal(first.follow, true)
+  const expanded = listPosition(first, { shown: 'old', tail, end: false, view: 500 })
+  assert.deepEqual([expanded.end, expanded.follow, expanded.unread], [false, false, false])
+  const reading = listPosition(expanded, { shown: 'page', tail, end: false, view: 500, anchored: true })
+  assert.deepEqual([reading.follow, reading.unread], [false, false])
+  const answer = { ...tail, md: 'more' }
+  const news = listPosition(reading, { shown: 'update', tail: answer, end: false, view: 500 })
+  assert.deepEqual([news.follow, news.unread], [false, true])
+  const recap = listPosition(news, { shown: 'update', tail: answer, end: false, view: 450 })
+  assert.deepEqual([recap.follow, recap.unread], [false, true])
+  const latest = listPosition(recap, { shown: 'update', tail: answer, end: true, view: 450 })
+  assert.equal(latest.unread, false)
+  const next = listPosition(latest, { shown: 'new', tail: text('reply'), end: true, view: 450 })
+  assert.deepEqual([next.follow, next.unread], [true, false])
+  assert.equal(listPosition(next, { shown: 'new', tail: next.tail, end: false, view: 420 }).follow, true)
 })
 
 test('a run of edits counts each file once and sums the lines', () => {

@@ -160,6 +160,7 @@ function makeCx() {
   const intervals = []
   let stopped = false
   const cx = {
+    bind_keys: (bindings) => bindings.length,
     focus_handle: () => ({ focus() {}, is_focused: () => false }),
     notify: () => {},
     stop_propagation: () => { stopped = true },
@@ -311,6 +312,8 @@ test('the New menu starts agents in the focused chat’s folder, even with two h
   }
   assert.equal(start('antigravity').props.cwd, '/current')
   assert.equal(start('codex').folder, '/current')
+  click(new NewMenu(cx).render(), 'nm-terminal', cx)
+  assert.equal(herdrState.newTab.folder, '/current')
 
   herdrState.terminals[1].foreground = { cwd: '/current/subdir' }
   assert.equal(start('antigravity').props.cwd, '/current/subdir')

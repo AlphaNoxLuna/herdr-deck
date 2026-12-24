@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { emptyChat, reduce } from '../mods/deck-chat/lib/items.js'
-import { waitingCard, questionsOf, emptyDraft, current, choose, submit, complete, digit, answerText } from '../mods/deck-chat/lib/asks.js'
+import { waitingCard, questionsOf, emptyDraft, current, choose, submit, complete, answerText } from '../mods/deck-chat/lib/asks.js'
 import { PLAN_OPTIONS } from '../mods/deck-chat/lib/protocol.js'
 
 const fold = (events, chat = emptyChat()) => events.reduce(reduce, chat)
@@ -30,33 +30,25 @@ test('a card the agent withdrew is marked so, with no answer', () => {
   assert.equal(chat.items[0].answer, undefined)
 })
 
-// Answering, as the pane does it: clicks and number keys build a draft until every question has an answer.
 const card = (e) => fold(n([e])).items[0]
 const TWO = card({ type: 'question', id: 'q2', questions: [
   { text: 'Which colors?', options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }], multi: true },
   { text: 'Why?', options: [{ label: 'Taste' }, { label: 'Habit' }] },
 ] })
 
-test('number keys answer the oldest card still waiting', () => {
+test('the oldest unanswered card is first in line', () => {
   const chat = fold(n([BASH, COLOR]))
   assert.equal(waitingCard(chat.items).id, 'a1')
   assert.equal(waitingCard(fold(n([{ type: 'answered', id: 'a1', choice: 'once' }], 3), chat).items).id, 'q1')
   assert.equal(waitingCard(fold(n([{ type: 'answered', id: 'a1', cancelled: true }, { type: 'answered', id: 'q1', answers: [{ picks: [0] }] }], 3), chat).items), undefined)
 })
 
-test('on an approval card 1, 2 and 3 are allow once, always allow and deny; other keys do nothing', () => {
-  const a = card(BASH)
-  assert.deepEqual([1, 2, 3].map((k) => digit(a, emptyDraft(), k)), [{ choice: 'once' }, { choice: 'always' }, { choice: 'deny' }])
-  assert.equal(digit(a, emptyDraft(), 4), null)
-})
-
-test('on a question a number picks that option and answers it; the number after the options goes to "other"', () => {
+test('selecting a single option completes its question', () => {
   const q = card(COLOR)
-  const one = digit(q, emptyDraft(), 2)
-  assert.deepEqual(one.draft.answers, [{ picks: [1] }])
-  assert.ok(complete(q, one.draft))
-  assert.deepEqual(digit(q, emptyDraft(), 3), { other: true })
-  assert.equal(digit(q, emptyDraft(), 4), null)
+  const d = choose(q, emptyDraft(), 1)
+  assert.deepEqual(d.answers, [{ picks: [1] }])
+  assert.ok(complete(q, d))
+  assert.deepEqual(choose(q, emptyDraft(), 2), emptyDraft())
 })
 
 test('a multi-select question toggles picks until submitted; then the next question is the one at hand', () => {
@@ -70,7 +62,7 @@ test('a multi-select question toggles picks until submitted; then the next quest
   d = submit(TWO, d, '')
   assert.deepEqual(d.answers, [{ picks: [2] }])
   assert.equal(current(d), 1)
-  d = digit(TWO, d, 2).draft
+  d = choose(TWO, d, 1)
   assert.ok(complete(TWO, d))
   assert.deepEqual(d.answers, [{ picks: [2] }, { picks: [1] }])
 })
@@ -85,8 +77,8 @@ test('the person’s own words answer the question at hand, along with any picks
 test('a plan card is one question: start accepting edits, start asking before edits, keep planning', () => {
   const p = card({ type: 'question', id: 'p1', kind: 'plan', plan: '# Plan' })
   assert.deepEqual(questionsOf(p).map((q) => q.options.map((o) => o.label)), [PLAN_OPTIONS])
-  assert.deepEqual(digit(p, emptyDraft(), 1).draft.answers, [{ picks: [0] }])
-  assert.deepEqual(digit(p, emptyDraft(), 4), { other: true })
+  assert.deepEqual(choose(p, emptyDraft(), 0).answers, [{ picks: [0] }])
+  assert.deepEqual(submit(p, emptyDraft(), 'revise').answers, [{ picks: [], other: 'revise' }])
 })
 
 test('an answer reads as the picked labels, then the person’s own words', () => {

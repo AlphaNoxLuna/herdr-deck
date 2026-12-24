@@ -54,6 +54,8 @@ export const ES = {
   'Needs you': 'Espera',
   Working: 'Activo',
   Done: 'Terminado',
+  Interrupted: 'Interrumpido',
+  Failed: 'Fallido',
   Idle: 'Ocioso',
   All: 'Todos',
   Status: 'Estado',
@@ -313,6 +315,7 @@ export const ES = {
   'Start {program}': 'Iniciar {program}',
   'Started {program} with {n} items from {from}': 'Se inició {program} con {n} elementos de {from}',
   // ---- new menu
+  'Chat folder unavailable. Opening {folder}.': 'Carpeta del chat no disponible. Se abrirá {folder}.',
   Terminal: 'Terminal',
   Browser: 'Navegador',
   'Start an agent': 'Iniciar un agente',
