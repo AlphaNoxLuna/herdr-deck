@@ -21,11 +21,8 @@ const ROW = 26
 const KEYS = 'DeckChatModels'
 const rowAction = (n) => `deck-chat.model-row-${n}`
 
-/** Binds ⌘1…⌘9 to the panel's row actions, once while the app runs (the keymap is the app's). */
+/** Binds ⌘1…⌘9 to the panel's row actions each time it opens: Herdr's keymap can lose them (composer.js). */
 function bindRowKeys(cx) {
-  const done = Symbol.for('herdr.deck-chat.model-keys')
-  if (globalThis[done]) return
-  globalThis[done] = true
   cx.bind_keys(Array.from({ length: 9 }, (_, i) => ({ keystroke: `cmd-${i + 1}`, action: rowAction(i + 1), context: KEYS })))
 }
 
