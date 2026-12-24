@@ -86,6 +86,7 @@ if (opt.first) {
 
 function onCommand(cmd) {
   if (cmd.type === 'end') return shutdown('the chat pane ended this agent')
+  if (cmd.type === 'refresh_catalogs') return catalogs?.refresh(cmd.kind)
   if (cmd.type === 'send') log(`message sent (${cmd.text.length} characters${cmd.images?.length ? `, ${cmd.images.length} picture${cmd.images.length > 1 ? 's' : ''}` : ''})`)
   if (cmd.type === 'interrupt') log('stop pressed in the chat: interrupting the turn')
   if (cmd.type === 'clear') log('/clear: a new session in the same chat')
@@ -201,7 +202,7 @@ catalogs = createCatalogs({
   own: opt.kind,
   commands,
   shell: opt.shell,
-  emit: (found) => io.emit({ type: 'session', catalogs: found }),
+  emit: (found, catalogErrors) => io.emit({ type: 'session', catalogs: found, catalogErrors }),
   log,
 })
 
