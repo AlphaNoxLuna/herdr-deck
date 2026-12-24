@@ -4,18 +4,9 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 app=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 mkdir -p "$app/mods/deck" "$app/layouts" "$app/themes"
-rsync -a --delete --exclude jsconfig.json --exclude '*.d.ts' "$here/mods/deck/" "$app/mods/deck/"
-# The parts that are mods of their own (packages/<name>/mods/<mod>), which the layout uses too.
-for mod in "$here"/../packages/*/mods/*/; do
-  name=$(basename "$mod")
-  mkdir -p "$app/mods/$name"
-  rsync -a --delete --exclude jsconfig.json --exclude '*.d.ts' "$mod" "$app/mods/$name/"
-done
-cp "$here/layouts/deck.json" "$app/layouts/deck.json"
-[ -f "$here/layouts/deck.svg" ] && cp "$here/layouts/deck.svg" "$app/layouts/deck.svg"
-cp "$here/themes/deck.json" "$app/themes/deck.json"
-cp "$here/themes/deck-light.json" "$app/themes/deck-light.json"
-# The deck's keys go into the person's keys.json, added only where a key is still free.
+# The deck's keys go into the person's keys.json, added only where a key is still free. This comes
+# before the mods: Herdr rebuilds its keymap when keys.json changes, and the mods reloading after
+# that bind their own keys again (deck-chat's Enter).
 if [ -f "$app/keys.json" ]; then
   node -e '
     const fs = require("fs")
@@ -36,4 +27,15 @@ if [ -f "$app/keys.json" ]; then
 else
   echo "no keys.json yet: open Herdr once, then run this again for the deck keys"
 fi
+rsync -a --delete --exclude jsconfig.json --exclude '*.d.ts' "$here/mods/deck/" "$app/mods/deck/"
+# The parts that are mods of their own (packages/<name>/mods/<mod>), which the layout uses too.
+for mod in "$here"/../packages/*/mods/*/; do
+  name=$(basename "$mod")
+  mkdir -p "$app/mods/$name"
+  rsync -a --delete --exclude jsconfig.json --exclude '*.d.ts' "$mod" "$app/mods/$name/"
+done
+cp "$here/layouts/deck.json" "$app/layouts/deck.json"
+[ -f "$here/layouts/deck.svg" ] && cp "$here/layouts/deck.svg" "$app/layouts/deck.svg"
+cp "$here/themes/deck.json" "$app/themes/deck.json"
+cp "$here/themes/deck-light.json" "$app/themes/deck-light.json"
 echo "installed to $app"

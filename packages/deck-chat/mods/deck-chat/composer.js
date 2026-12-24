@@ -73,10 +73,9 @@ export class Composer {
   }
 
   /** Native Textarea inserts a newline *before* submit. Bind at Input depth, only under the
-   * relevant field, so the IME still gets first refusal and Shift+Enter stays native. */
+   * relevant field, so the IME still gets first refusal and Shift+Enter stays native. Every pane binds
+   * them as it starts: Herdr's keymap can lose them, as when keys.json changes. */
   bindKeys(cx) {
-    const bound = Symbol.for('herdr.deck-chat.composer-keys')
-    if (globalThis[bound]) return
     const bind = (context, keys) => keys.map((keystroke) => ({
       keystroke, action: action(keystroke.endsWith('enter') ? 'enter' : keystroke), context: `${context} > Input`,
     }))
@@ -85,7 +84,6 @@ export class Composer {
       ...bind('DeckChatMenu', MENU_KEYS),
       ...bind('DeckChatEdit', ['enter', 'escape']),
     ])
-    globalThis[bound] = true
   }
 
   draftChanged() {

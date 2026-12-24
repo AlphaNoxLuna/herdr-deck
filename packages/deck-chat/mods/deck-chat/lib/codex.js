@@ -24,8 +24,8 @@ const QUIET = [
   'thread/goal/cleared', 'thread/status/changed', 'turn/diff/updated', 'item/commandExecution/outputDelta',
   'item/fileChange/outputDelta', 'item/fileChange/patchUpdated', 'thread/started', 'warning', 'configWarning',
 ]
-/** The commands the / menu offers besides Deck's own: the app-server runs them itself. Codex says
- * nothing of what they do, so the pane words that (composer.js). */
+/** The commands the / menu offers besides Deck's own and the skills: the app-server runs them itself.
+ * Codex says nothing of what they do, so the pane words that (composer.js). */
 const COMMANDS = [{ name: 'compact', about: '', hint: '' }]
 /** Notifications of a thread not yet known to be a Subtask's, kept until its card names it. */
 const ORPHANS_KEEP = 500
@@ -59,6 +59,8 @@ export function createCodex(opts, io) {
   let ready = Promise.resolve()
   /** The models model/list gave, as codexModels makes them. */
   let models = []
+  /** The SKILL.md of each skill skills/list gave for the chat's folder, by name. */
+  let skills = new Map()
   /** The approval policy and sandbox policy each turn carries: what Codex reported, or the preset picked. */
   let policy = null
   /** The turn's latest token counts, for its turn_end. */
@@ -116,6 +118,25 @@ export function createCodex(opts, io) {
     }
   }
 
+  /** The skills Codex finds for the chat's folder join the / menu. */
+  async function listSkills() {
+    try {
+      const r = await request('skills/list', { cwds: [opts.cwd] })
+      const found = new Map()
+      const rows = []
+      for (const x of (r?.data ?? []).flatMap((e) => e.skills ?? [])) {
+        // A name Codex finds in more than one folder is the first it lists.
+        if (!x?.enabled || !x.name || !x.path || found.has(x.name)) continue
+        found.set(x.name, x.path)
+        rows.push({ name: x.name, about: x.interface?.shortDescription || x.shortDescription || x.description || '', hint: '' })
+      }
+      skills = found
+      tellSession({ commands: [...COMMANDS, ...rows] })
+    } catch (err) {
+      io.log(`couldn't list skills: ${err.message}`)
+    }
+  }
+
   /** The effort to run `model` at: `want` when it takes it, else its own default (null: it takes none). */
   function fit(model, want) {
     const m = modelOf(model)
@@ -138,9 +159,15 @@ export function createCodex(opts, io) {
     if (broken) return failTurn(broken)
     const model = cmd.model ?? session.model
     const effort = cmd.effort ?? fit(model, session.effort)
+    // A message starting with a skill's /name hands Codex that skill, named `$name` in the words as
+    // Codex's own input box names it.
+    const skill = /^\/(\S+)/.exec(cmd.text ?? '')?.[1]
+    const path = skill ? skills.get(skill) : null
+    const text = path ? `$${cmd.text.slice(1)}` : cmd.text
     const input = [
       ...(cmd.images ?? []).map((x) => ({ type: 'image', url: `data:${x.mediaType};base64,${x.data}` })),
-      ...(cmd.text ? [{ type: 'text', text: cmd.text }] : []),
+      ...(path ? [{ type: 'skill', name: skill, path }] : []),
+      ...(text ? [{ type: 'text', text }] : []),
     ]
     if (model) io.emit({ type: 'meta', model, effort: effort ?? null })
     // The reply names the turn too, but the chat takes its id from turn/started: Codex refuses to stop
@@ -515,6 +542,7 @@ export function createCodex(opts, io) {
       })
       notify('initialized')
       listModels()
+      listSkills()
       const r = opts.resume
         ? await request('thread/resume', { threadId: opts.resume, excludeTurns: true, cwd: opts.cwd, ...(opts.model ? { model: opts.model } : {}) })
         : await request('thread/start', { cwd: opts.cwd, ...(opts.model ? { model: opts.model } : {}), ...startPolicy(opts.mode) })
