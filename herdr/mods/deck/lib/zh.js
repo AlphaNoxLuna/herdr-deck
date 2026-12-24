@@ -54,6 +54,8 @@ export const ZH = {
   'Needs you': '需要你',
   Working: '工作中',
   Done: '已完成',
+  Interrupted: '已中断',
+  Failed: '失败',
   Idle: '空闲',
   All: '全部',
   Status: '状态',
@@ -313,6 +315,7 @@ export const ZH = {
   'Start {program}': '启动 {program}',
   'Started {program} with {n} items from {from}': '已启动 {program}，带上了 {from} 的 {n} 条内容',
   // ---- new menu
+  'Chat folder unavailable. Opening {folder}.': '无法读取聊天目录，将打开 {folder}。',
   Terminal: '终端',
   Browser: '浏览器',
   'Start an agent': '启动一个 Agent',

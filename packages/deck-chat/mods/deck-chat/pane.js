@@ -9,7 +9,8 @@
 // message (launch.js startHost), the old one ends, and this pane goes on with the new one, the old
 // conversation kept above, faded. Props never change, so the chats a pane handed off to are kept in
 // shared deck.chat.handed (lib/switch.js followHandoffs).
-import { v_flex } from 'gpui-base'
+import { div } from 'gpui-kit'
+import { h_flex, v_flex } from 'gpui-base'
 import { checking, panes, spaces, run, shared, setShared, nextCommand, window, terminals, exec, appHome, notify } from 'herdr'
 import { palette, tr } from './ui.js'
 import { Connection } from './conn.js'
@@ -22,11 +23,11 @@ import { Subtasks } from './subtask.js'
 import { PermissionPicker } from './permission.js'
 import { PENDING, startHost } from './launch.js'
 import { handoffMessage } from './switch.js'
-import { newChatPane, settling } from './lib/host.js'
-import { PANES_KEY } from './lib/modes.js'
-import { pickerFor, catalogsOf, FAMILIES, NAMES, productOf, handoffState } from './lib/models.js'
+import { newChatPane, paneForHost, orphanedHost, isStarter, settling } from './lib/host.js'
+import { OUTCOMES_KEY, PANES_KEY } from './lib/modes.js'
+import { catalogsOf, FAMILIES, NAMES, productOf, handoffState } from './lib/models.js'
 import { followHandoffs, handOn, forgetChain, withoutPacketLine } from './lib/switch.js'
-import { emptyQueue, route, enqueue, edit, remove, hold, sent, observe, due, take } from './lib/queue.js'
+import { restoreQueue, available, route, enqueue, editing, edit, remove, hold, resume, sent, delivered, observe, due, take, commandFor, targetFor } from './lib/queue.js'
 
 /** Each chat's queued messages, kept across reloads of the mod like its events (conn.js). */
 const QUEUES = Symbol.for('herdr.deck-chat.queues')
@@ -50,35 +51,57 @@ export class ChatPane {
     /** Every chat this pane has shown, to forget when it closes. */
     this.ids = new Set([p.id, ...chain.past.map((x) => x.id), this.p.id])
     this.conn = new Connection(this.p)
+    this.p = this.conn.props
     this.history = this.p.resume ? new History(this.p) : null
     this.past = this.pastOf(chain.past)
     /** The family the chat is being handed to now ({ kind, agent, model }), or null. */
     this.handing = null
-    this.asks = new Asks({ send: (cmd) => this.conn.send(cmd), answered: () => this.composer.focus() })
+    const send = (cmd) => {
+      if (!this.writable() || !this.conn.send(cmd)) return false
+      if (cmd.choice === 'deny') this.setQueue(hold(this.queue, 'denied'))
+      return true
+    }
+    this.asks = new Asks({ send, answered: () => this.composer.focus() })
     this.subtasks = new Subtasks({ onBack: () => this.composer.focus() })
     this.messages = new Messages({ asks: this.asks, subtasks: this.subtasks })
     this.models = new ModelPicker({ onClose: () => {
       if (!this.models.handoff(this.conn.chat.session)) this.permission.choice.cancel()
       this.composer.focus()
     } })
-    this.queue = queues().get(this.p.id) ?? emptyQueue()
-    this.queued = 0
+    this.queue = restoreQueue(queues().get(this.p.id))
+    this.conn.notePending(this.queue.items.length)
     this.composer = new Composer({
       chat: p.id,
       kind: this.p.kind,
+      draft: this.queue.draft,
+      onDraft: (draft) => this.setQueue({ ...this.queue, draft }),
+      editDraft: this.queue.editing,
       onSend: (msg, cx) => this.submit(msg, cx),
-      onCommand: (text, cx) => this.command(text, cx),
+      onPickModel: (cx) => this.models.show(cx),
       onStop: (cx) => this.stop(cx),
       queue: {
-        send: (id, cx) => this.sendNow(id, cx),
-        edit: (id, text, cx) => { this.setQueue(edit(this.queue, id, text)); cx.notify() },
-        remove: (id, cx) => { this.setQueue(remove(this.queue, id)); cx.notify() },
+        send: (id, cx) => this.drain(cx, id),
+        resume: (cx) => {
+          if (!this.ready() || !available(this.queue)) return
+          this.setQueue(resume(this.queue))
+          this.drain(cx, this.queue.items[0]?.id)
+        },
+        editing: (id, text) => {
+          this.setQueue(editing(this.queue, id, text))
+          return this.queue.editing?.id === id
+        },
+        finish: (id, text, cx) => {
+          this.setQueue(text === null ? editing(this.queue, null) : edit(this.queue, id, text))
+          this.drain(cx)
+        },
+        remove: (id, cx) => { this.setQueue(remove(this.queue, id)); this.drain(cx); cx.notify() },
       },
     })
-    this.permission = new PermissionPicker({ send: (cmd) => this.conn.send(cmd), onClose: () => this.composer.focus() })
+    this.permission = new PermissionPicker({ send, onClose: () => this.composer.focus() })
     this.pane = null
     this.dirty = false
     if (checking()) return
+    this.composer.bindKeys(cx)
     this.findPane(cx)
     const top = this.history ?? this.past[0]?.history
     if (top && !top.pages().length) cx.timer.after(0, (cx) => top.load(cx))
@@ -86,6 +109,7 @@ export class ChatPane {
     // Update the turn clock and catch up after the window was hidden.
     cx.timer.every(1000, (cx) => {
       if (window()?.visible === false) return
+      if (!this.pane && this.conn.state === 'watching') this.findPane(cx)
       if (this.dirty || this.conn.chat.turn) {
         this.dirty = false
         cx.notify()
@@ -103,6 +127,16 @@ export class ChatPane {
   listen(conn) {
     return (cx) => {
       if (conn !== this.conn) return
+      if (this.p !== conn.props) {
+        this.p = conn.props
+        if (this.p.resume) this.history = new History(this.p)
+      }
+      if (!this.pane) this.findPane(cx)
+      const outcome = conn.chat.outcome ?? null
+      if (this.outcome !== outcome) {
+        this.outcome = outcome
+        this.reportOutcome(outcome)
+      }
       this.permission.choice.observe(conn.chat.session)
       this.drain(cx)
       // A window nobody can see is drawn once it shows again (the clock below), not on every event.
@@ -130,18 +164,39 @@ export class ChatPane {
   findPane(cx) {
     const live = new Set(panes().map((x) => x.pane))
     const map = Object.fromEntries(Object.entries(shared(PANES_KEY) ?? {}).filter(([pane]) => live.has(pane)))
-    this.pane = Object.keys(map).find((pane) => map[pane] === this.p.id) ?? null
+    const known = Object.keys(map).find((pane) => map[pane] === this.p.id)
+    if (known) {
+      this.pane = known
+      this.tab = panes().find((p) => p.pane === known)?.tab
+      return
+    }
     const want = shared(PENDING)
-    if (this.pane || want?.id !== this.p.id) return
+    if (want?.id !== this.p.id) {
+      const host = this.conn.host()
+      if (!host) return
+      const pane = paneForHost(panes(), host.address, map, this.p.id, this.p.starterPane)
+      if (!pane) return
+      this.pane = pane
+      setShared(PANES_KEY, { ...map, [pane]: this.p.id })
+      const all = panes()
+      const own = all.find((p) => p.pane === pane)
+      this.tab = own?.tab
+      if (own && !own.zoomed && all.filter((p) => p.tab === own.tab && !isStarter(p, this.p.starterPane)).length === 2) {
+        run('pane.zoom', { pane })
+        if (all.some((p) => p.tab === own.tab && p.focused)) run('pane.focus', { pane })
+      }
+      return
+    }
     let tries = 0
     const look = (cx) => {
-      const pane = newChatPane(panes(), want.before)
+      const pane = newChatPane(panes(), want.before, want.tab)
       if (!pane) {
         if (++tries < 120) cx.timer.after(16, look)
         return
       }
       this.pane = pane
-      setShared(PANES_KEY, { ...map, [pane]: this.p.id })
+      this.tab = want.tab ?? panes().find((p) => p.pane === pane)?.tab
+      setShared(PANES_KEY, { ...shared(PANES_KEY), [pane]: this.p.id })
       run('pane.rename', { pane, name: tr('{agent} chat', { agent: NAMES[this.p.kind] ?? 'Claude' }) })
       if (!panes().find((x) => x.pane === pane)?.zoomed) run('pane.zoom', { pane })
       if (!this.p.quiet) {
@@ -153,92 +208,108 @@ export class ChatPane {
     look(cx)
   }
 
-  /** The agent can take a message now. */
+  reportOutcome(outcome) {
+    const outcomes = { ...(shared(OUTCOMES_KEY) ?? {}) }
+    if (outcome === 'interrupted' || outcome === 'failed') outcomes[this.p.id] = outcome
+    else if (this.p.id in outcomes) delete outcomes[this.p.id]
+    else return
+    setShared(OUTCOMES_KEY, outcomes)
+  }
+
+  writable() {
+    return !this.closed && !this.handing && this.conn.state === 'live' && !this.conn.chat.ended
+  }
+
+  blocked() {
+    const { chat, state } = this.conn
+    if (chat.ended || state === 'ended') return tr('Not sent · agent exited')
+    if (this.handing) return tr('Handing off to {agent}…', { agent: this.handing.agent })
+    if (state === 'watching' || state === 'replaced') return tr('Not sent · read-only')
+    if (state === 'starting' || state === 'connecting') return tr('Connecting…')
+    if (!this.writable()) return tr('Not sent · disconnected')
+    if (chat.session.modelPending) return tr('Looking for its models…')
+    if (this.models.needsPick(chat.session)) return tr('Choose a model before sending.')
+    return null
+  }
+
   ready() {
     const chat = this.conn.chat
-    return !this.handing && this.conn.state === 'live' && !chat.ended && !chat.turn && chat.status.state === 'idle'
+    return !this.blocked() && !chat.turn && chat.status.state === 'idle'
   }
 
   setQueue(q) {
+    if (this.closed) return
     this.queue = q
     queues().set(this.p.id, q)
+    this.conn.notePending(q.items.length)
   }
 
-  /** What the person sends from the input box: out now if the agent can take it, else into the queue. */
   submit(msg, cx) {
-    if (this.conn.state !== 'live' || this.conn.chat.ended) return false
-    if (route(this.queue, { ready: this.ready() }) === 'send') return this.dispatch(msg, cx)
-    this.setQueue(enqueue(this.queue, { id: `q${++this.queued}-${Date.now().toString(36)}`, ...msg }))
+    if (this.blocked()) return false
+    const s = this.conn.chat.session
+    const target = targetFor(s, this.models.handoff(s) ?? this.models.staged(s))
+    const id = `q${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    const q = route(this.queue, { ready: this.ready() }) === 'send' ? resume(this.queue) : this.queue
+    this.setQueue(enqueue(q, { ...msg, id, target, kind: s.kind ?? this.p.kind }))
+    this.drain(cx)
     return true
   }
 
-  /** Sends one message, or /clear, to the bridge now; the queue then waits for its turn to start. */
-  dispatch(msg, cx) {
-    const ok = msg.clear ? this.conn.send({ type: 'clear' }) : this.send(msg, cx)
-    if (ok) this.setQueue(sent(this.queue, this.conn.chat.turns))
-    return ok
-  }
-
-  /** A message to the agent, with its pictures and the model and effort staged for it; with a model of
-   * another family staged, the message hands the chat to that family instead. */
-  send(msg, cx) {
-    const { text, images = [] } = msg
-    const pictures = images.map(({ mediaType, data, ref }) => ({ mediaType, data, ref }))
-    const to = this.models.handoff(this.conn.chat.session)
-    if (to) {
-      const permission = this.permission.forSend(this.conn.chat.session, to.kind, cx)
-      if (!permission) return false
-      return this.handoff(msg, { text, images: pictures }, { ...to, permission }, cx)
-    }
-    return this.conn.send({ type: 'send', text, ...(pictures.length ? { images: pictures } : {}), ...this.models.staged(this.conn.chat.session) })
-  }
-
-  /** After the bridge's events: the next queued message goes out once its turn may. */
-  drain(cx) {
-    const q = observe(this.queue, { turns: this.conn.chat.turns ?? 0, live: this.conn.state === 'live' })
+  drain(cx, id) {
+    const { chat, state } = this.conn
+    const q = observe(this.queue, { turns: chat.turns, outcome: chat.outcome, ended: chat.ended, live: state === 'live' })
     if (q !== this.queue) this.setQueue(q)
-    const next = due(this.queue, { ready: this.ready() })
+    if (!this.ready()) return
+    const next = id ? take(q, id) : due(q, { ready: true })
     if (!next) return
-    const before = this.queue
-    this.setQueue(next.queue)
-    if (!this.dispatch(next.msg, cx)) this.setQueue(before)
-  }
-
-  /** "Send now" on a queued message, when the agent is free. */
-  sendNow(id, cx) {
-    const got = this.ready() && this.queue.waiting === null ? take(this.queue, id) : null
-    if (!got) return
-    const before = this.queue
-    this.setQueue(got.queue)
-    if (!this.dispatch(got.msg, cx)) this.setQueue(before)
-    cx.notify()
-  }
-
-  /**
-   * Hands the chat to family `to.kind` (`to`: { kind, model, effort?, permission }) with message `msg`
-   * (as the input box sent it; `out`: as it goes to the agent).
-   * The agent is done with its turn: the queue only sends when it is. If the handoff fails, the old
-   * agent stays and the message waits at the head of the queue.
-   */
-  handoff(msg, out, to, cx) {
-    if (this.handing) return false
-    const agent = NAMES[to.kind] ?? to.kind
-    const model = catalogsOf(this.conn.chat.session)[to.kind]?.find((m) => m.id === to.model)?.name ?? to.model
-    this.handing = { kind: to.kind, agent, model }
+    const { msg } = next
+    const s = chat.session
+    const target = msg.type === 'clear' ? { kind: msg.kind } : msg.target
+    const away = target?.kind && target.kind !== (s.kind ?? this.p.kind)
+    const picked = this.models.handoff(s)
+    if (away && (!target.model || picked?.kind !== target.kind || picked.model !== target.model)) {
+      this.setQueue(hold(q, 'target'))
+      return cx.notify()
+    }
+    if (!id && target?.permissionMode && target.permissionMode !== s.permissionMode) {
+      this.setQueue(hold(q, 'permission'))
+      return cx.notify()
+    }
+    const permission = away && this.permission.forSend(s, target.kind, cx)
+    if (away && !permission) {
+      this.setQueue(hold(q, 'permission'))
+      return cx.notify()
+    }
+    const conn = this.conn
+    const command = commandFor(msg, s, { legacy: !away && conn.writer?.receipts === false })
+    this.setQueue(sent(next.queue, chat.turns, msg))
     cx.spawn(async (cx) => {
-      try {
-        await this.handOver(cx, out, to)
-      } catch (e) {
-        notify({ title: tr('Couldn’t hand the chat to {agent}', { agent }), body: String(e?.message ?? e), level: 'error' })
-        const { clear: _c, ...back } = msg
-        this.setQueue({ ...this.queue, items: [{ id: `q${++this.queued}-${Date.now().toString(36)}`, ...back }, ...this.queue.items], held: true, waiting: null })
-      }
-      this.handing = null
-      this.composer.focus()
+      const accepted = this.writable() && this.conn === conn && (away
+        ? await this.handoff(cx, command, { ...target, permission })
+        : await conn.deliver(command, cx))
+      if (this.closed || this.queue.pending !== msg) return
+      this.setQueue(delivered(this.queue, accepted))
+      this.drain(cx)
       cx.notify()
     })
     cx.notify()
-    return true
+  }
+
+  async handoff(cx, command, to) {
+    const agent = NAMES[to.kind] ?? to.kind
+    const model = catalogsOf(this.conn.chat.session)[to.kind]?.find((m) => m.id === to.model)?.name ?? to.model
+    this.handing = { kind: to.kind, agent, model }
+    cx.notify()
+    try {
+      await this.handOver(cx, command, to)
+      return true
+    } catch (e) {
+      notify({ title: tr('Couldn’t hand the chat to {agent}', { agent }), body: String(e?.message ?? e), level: 'error' })
+      return false
+    } finally {
+      this.handing = null
+      this.composer.focus()
+    }
   }
 
   /** The handoff itself: the packet, the new agent in this tab, then the pane goes on with it. */
@@ -254,6 +325,8 @@ export class ChatPane {
       kind, session: s.sessionId ?? null, cfg: this.p.cfg ?? '', on: this.p.on ?? null, cwd,
       terminal: this.p.terminal, program: productOf(kind), model: s.model ?? '',
     }, msg, to)
+    const connected = () => !this.closed && old === this.conn && old.state === 'live' && !old.chat.ended
+    if (!connected()) throw new Error(tr('Not sent · disconnected'))
     const started = await startHost(cx, { space, tab, kind: to.kind, model: to.model, cwd, mode: to.permission.mode })
     if (started.cli) {
       throw new Error(tr('Chat needs Node 22 or newer on {machine}; its login shell finds none.', { machine: this.p.on ?? tr('this computer') }))
@@ -262,12 +335,12 @@ export class ChatPane {
     conn.start(cx, this.listen(conn))
     // The destination knows its machine's current settings. Never give it the packet on a mismatch.
     for (let waited = 0; waited < HANDOFF_MS; waited += 100) {
-      if (conn.state === 'failed' || conn.state === 'ended') break
+      if (!connected() || conn.state === 'failed' || conn.state === 'ended') break
       if (conn.state === 'live' && handoffState(conn.chat, to.permission) !== 'waiting') break
       await cx.sleep(100)
     }
     const state = handoffState(conn.chat, to.permission)
-    if (state !== 'ready' || !conn.send({ type: 'send', ...first })) {
+    if (!connected() || state !== 'ready' || !await conn.deliver({ type: 'send', ...first, requestId: msg.requestId }, cx)) {
       run('terminal.kill', { terminal: started.props.terminal })
       conn.forget()
       if (state === 'mismatch') {
@@ -304,46 +377,39 @@ export class ChatPane {
     if (this.pane) setShared(PANES_KEY, { ...(shared(PANES_KEY) ?? {}), [this.pane]: next.id })
     queues().delete(old.id)
     this.ids.add(next.id)
-    const host = this.p.terminal
+    const host = old.host()?.address
+    this.reportOutcome(null)
     this.p = next
     this.conn = conn
     this.history = null
     // The new agent's first turn starts after the queue's last wait began: the queue waits for it.
-    this.setQueue({ ...this.queue, waiting: 0 })
+    this.setQueue(sent({ ...this.queue, completed: null }, 0, this.queue.pending))
     this.models.next = {}
     this.composer.retarget(next.kind)
     if (this.pane) run('pane.rename', { pane: this.pane, name: tr('{agent} chat', { agent: NAMES[next.kind] ?? next.kind }) })
-    run('terminal.kill', { terminal: host })
+    if (host) run('terminal.kill', { terminal: host })
     old.forget()
   }
 
-  /** Stops the turn in progress; what waits in the queue stays until the person sends again. */
   stop(cx) {
+    if (!this.writable()) return
     this.setQueue(hold(this.queue))
     this.conn.send({ type: 'interrupt' })
     cx.notify()
   }
 
-  /** `/model` and `/effort` open their picker, `/clear` starts a new session here; none goes to the agent as text. */
-  command(text, cx) {
-    const which = pickerFor(text)
-    if (which) this.models.show(cx)
-    else if (text.trim() === '/clear') this.submit({ text: '/clear', images: [], clear: true }, cx)
-    else return false
-    return true
-  }
-
   render(cx) {
     const t = palette()
     const chat = this.conn.chat
-    const ready = this.ready()
-    const working = this.conn.state === 'live' && !chat.ended && Boolean(chat.turn || chat.status.state !== 'idle')
+    const blocked = this.blocked()
+    const ready = this.ready() && available(this.queue)
+    const working = this.writable() && Boolean(chat.turn || chat.status.state !== 'idle')
     const program = terminals().find((x) => x.address === this.p.terminal)?.program ?? null
     const s = chat.session
     const agent = { name: NAMES[s.kind ?? this.p.kind] ?? 'Claude', images: s.images === true, commands: s.commands ?? [], cwd: s.cwd ?? this.p.cwd, machine: this.p.on ?? null }
     this.models.sync(cx)
     const tools = [...this.models.render(t, chat.session, this.programs(program), this.p.on ?? null), ...this.permission.render(t, chat.session, this.models.handoff(chat.session)?.kind ?? null)]
-    this.asks.sync(chat.items)
+    this.asks.sync(chat.items, this.writable())
     const ctx = {
       cwd: this.p.cwd, on: this.p.on ?? null, session: chat.session, now: Date.now(), history: this.history, agent: agent.name,
       product: productOf(s.kind ?? this.p.kind), past: this.past, handing: this.handing,
@@ -355,8 +421,40 @@ export class ChatPane {
       .on_key_down((e, cx) => this.key(e, working, cx))
       .children(subtask ?? [
         this.messages.render(t, this.conn, ctx, cx),
-        this.composer.render(t, { ready, working, agent, queue: this.queue, tools }, cx),
+        ...this.ownership(t),
+        ...(this.writable() ? this.models.warning(t, s, (cmd) => this.conn.send(cmd)) : []),
+        this.composer.render(t, { ready, working, blocked, agent, queue: this.queue, tools }, cx),
       ])
+  }
+
+  ownership(t) {
+    const conn = this.conn
+    if (conn.chat.ended) return []
+    const legacy = conn.state === 'legacy'
+    const watching = conn.state === 'watching'
+    const count = conn.otherPending
+    if (!watching && !legacy && !count && conn.state !== 'failed') return []
+    const line = h_flex().w_full().max_w(780).mx_auto().gap(8).px(12).py(6).items_center()
+      .text_size(12).text_color(t.muted).bg(t.panel2).rounded(8)
+    if (watching || legacy) line.child(div().flex_1().child(legacy
+      ? tr('Older bridge. Taking control disconnects the other window.')
+      : tr('Viewing only. Drafts and queued messages stay on their device.')))
+    if (count) line.child(div().text_color(t.warn).child(tr('{n} queued elsewhere', { n: count })))
+    if (watching || legacy || conn.state === 'failed') {
+      line.child(div().id('chat-control').px(10).py(4).rounded(6).bg(t.accent).text_color(t.accent_foreground)
+        .cursor_pointer().child(watching || legacy ? tr('Take control') : tr('Reconnect'))
+        .on_click((_e, cx) => {
+          if (conn !== this.conn) return
+          if (conn.state === 'watching') conn.write({ type: 'takeover' })
+          else if (conn.state === 'legacy' || conn.state === 'failed') {
+            conn.legacyTakeover = conn.state === 'legacy'
+            conn.state = 'starting'
+            conn.start(cx, this.listen(conn))
+            cx.notify()
+          }
+        }))
+    }
+    return [line]
   }
 
   /** How Herdr shows each family's program, for the model picker's tiles: the agent's own as its terminal
@@ -372,11 +470,6 @@ export class ChatPane {
     return out
   }
 
-  /**
-   * Esc stops the turn (the input box's menu, when open, takes Esc first); in a Subtask's conversation
-   * it goes back instead. Number keys answer the card the agent waits on, but only while the input box
-   * is empty and shown.
-   */
   key(e, working, cx) {
     if (e.key === 'escape' && this.subtasks.path.length) {
       cx.stop_propagation()
@@ -386,19 +479,17 @@ export class ChatPane {
       cx.stop_propagation()
       return this.stop(cx)
     }
-    if (!/^[1-9]$/.test(e.keystroke) || this.asks.typing || this.subtasks.path.length || this.composer.field.value() !== '') return
-    if (this.asks.key(this.conn.chat.items, Number(e.keystroke), cx)) cx.stop_propagation()
   }
 
   async close(cx) {
+    this.closed = true
     // close() runs both when this pane closes and when the app quits. Only a closed pane is gone
     // from panes() a moment later; then the agent ends with it. A tunnel to another machine goes
     // either way: the pane makes a new one when it comes back.
-    const chatPanes = () => panes().filter((x) => x.mod === 'deck-chat').length
-    const before = chatPanes()
     await cx.sleep(0)
-    const gone = this.pane ? !panes().some((x) => x.pane === this.pane) : chatPanes() < before
-    if (!gone) return this.conn.tunnel?.close()
+    const all = panes()
+    if (!this.pane || all.some((x) => x.pane === this.pane)) return this.conn.detach()
+    if (this.p.on && !all.some((x) => x.tab === this.tab) && !this.conn.host()) return this.conn.detach()
     this.messages.release()
     this.subtasks.release()
     const map = { ...(shared(PANES_KEY) ?? {}) }
@@ -407,14 +498,19 @@ export class ChatPane {
     if (this.past.length) setShared(HANDED, forgetChain(shared(HANDED), [...this.ids]))
     // Herdr dropped the split before it settled (launch.js): the launch splits again, and that pane
     // carries on with the agent.
-    if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.tunnel?.close()
-    if (this.conn.hostAlive()) run('terminal.kill', { terminal: this.p.terminal })
+    if (settling(shared(PENDING), this.p.id, Date.now())) return this.conn.detach()
+    const host = this.conn.host()
+    if (host?.state === 'live' && host.address === this.p.terminal && orphanedHost(all, this.tab, host.address)) {
+      run('terminal.kill', { terminal: host.address })
+    }
+    this.reportOutcome(null)
     this.conn.forget()
     this.history?.forget()
     for (const x of this.past) x.history?.forget()
     pasts().delete(this.p.id)
     queues().delete(this.p.id)
     // The pictures this chat sent or meant to send, kept for its thumbnails, before and after handoffs.
-    exec('rm', ['-rf', ...[...this.ids].map((id) => `${appHome()}/data/deck-chat/images/${id}`)]).catch(() => {})
+    const folders = [...this.ids].filter((id) => /^[a-zA-Z0-9_-]+$/.test(id)).map((id) => `${appHome()}/data/deck-chat/images/${id}`)
+    if (folders.length) exec('rm', ['-rf', ...folders]).catch(() => {})
   }
 }

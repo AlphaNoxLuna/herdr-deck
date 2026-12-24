@@ -22,10 +22,11 @@ export function hostArgv(shell, bridge, args) {
  * `machine` it starts there; that machine's space and tab ids come as `<machine>/<id>`, and its
  * herdr-core knows them by the id alone.
  */
-export function hcRunArgs({ space, tab, cwd, argv, machine = null }) {
+export function hcRunArgs({ space, tab, cwd, argv, machine = null, launchPane }) {
   const own = (id) => (machine && id.startsWith(`${machine}/`) ? id.slice(machine.length + 1) : id)
   return [
     'run', '--bg', '--json', '--keep', '--no-parent', ...(machine ? ['--on', machine] : []),
+    ...(launchPane ? ['--name', `deck-${own(launchPane).slice(-27)}`] : []),
     '--label', `herdr.space=${own(space)}`, '--label', `herdr.tab=${own(tab)}`, '--cwd', cwd, '--', ...argv,
   ]
 }
@@ -68,9 +69,9 @@ export const SETTLE_MS = 10_000
 export const settling = (pending, id, now) => Boolean(pending && pending.id === id && now - pending.at < SETTLE_MS)
 
 /** The deck-chat pane among `panes` that isn't in `before` (pane ids), or null. */
-export function newChatPane(panes, before) {
+export function newChatPane(panes, before, tab) {
   const had = new Set(before)
-  return panes.find((p) => p.mod === 'deck-chat' && !had.has(p.pane))?.pane ?? null
+  return panes.find((p) => p.mod === 'deck-chat' && (!tab || p.tab === tab) && !had.has(p.pane))?.pane ?? null
 }
 
 /** The arguments that make agent `kind`'s terminal UI go on with session `id`. */
@@ -98,4 +99,32 @@ export function ownCommands(machine, entries, known = []) {
 
 export function cliArgv(kind, machine, entries, known = []) {
   return resolveMachineEntries(machine, Array.isArray(known) ? known : [], entries ?? {}).find((e) => e.key === kind)?.run ?? [kind]
+}
+
+/** Either direction can be remote: an agent started from a different computer can be local here. */
+export function fromHost(p, host) {
+  const terminal = host.address
+  const cut = terminal.indexOf('/')
+  const on = cut < 0 ? null : terminal.slice(0, cut)
+  const mirror = p.terminal !== terminal || (p.on ?? null) !== on
+  return { ...p, terminal, on, mirror }
+}
+
+export function orphanedHost(all, tab, terminal) {
+  if (!tab || !terminal) return false
+  const here = all.filter((p) => p.tab === tab)
+  return here.some((p) => p.terminal === terminal) && !here.some((p) => p.mod === 'deck-chat')
+}
+
+export const isStarter = (pane, starter) => Boolean(starter && pane.mod === 'deck-chat' &&
+  pane.pane.split('/').pop() === starter.split('/').pop())
+
+export function paneForHost(all, terminal, map, id, starter) {
+  const host = all.find((x) => x.terminal === terminal)
+  if (!host) return null
+  const chats = all.filter((x) => x.tab === host.tab && x.mod === 'deck-chat' && !isStarter(x, starter))
+  const known = chats.find((x) => map[x.pane] === id)
+  if (known) return known.pane
+  const free = chats.filter((x) => !map[x.pane])
+  return free.length === 1 ? free[0].pane : null
 }

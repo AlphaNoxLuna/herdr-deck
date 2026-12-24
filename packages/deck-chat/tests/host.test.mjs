@@ -120,3 +120,59 @@ test('a chat pane that goes away while its launch is still placing it isn’t th
   // A launch cut short doesn't spare its agent for good.
   assert.equal(settling(pending, 'c-1', 60_000), false)
 })
+
+test('machine aliases in stored props cannot select or kill an unrelated terminal with the same short id', async () => {
+  const { chatHost } = await import('../mods/deck-chat/lib/modes.js')
+  const { fromHost, paneForHost } = await import('../mods/deck-chat/lib/host.js')
+  const hand = '/test/hand/c-first.json'
+  const host = { argv: ['node', '/cache/bridge.mjs', '--hand', hand], state: 'live', address: 'studio/t5' }
+  const terms = [{ address: 't5', state: 'live', argv: ['zsh'] }, host]
+  const p = { id: 'c-first', terminal: 't5', on: null, hand }
+  assert.equal(chatHost(p.id, terms.slice(0, 1), hand), null)
+  assert.equal(chatHost(p.id, terms, '/other/c-first.json'), null)
+  const mirrored = fromHost(p, chatHost(p.id, terms, hand))
+  assert.deepEqual(mirrored, { ...p, terminal: 'studio/t5', on: 'studio', mirror: true })
+  assert.deepEqual(fromHost(mirrored, { ...host, address: 't5' }), { ...p, mirror: true })
+  const all = [{ tab: 'tab', terminal: 't5' }, { tab: 'studio/tab', terminal: 'studio/t5' },
+    { tab: 'tab', pane: 'a', mod: 'deck-chat' }, { tab: 'studio/tab', pane: 'studio/b', mod: 'deck-chat' }]
+  assert.equal(paneForHost(all, mirrored.terminal, {}, p.id), 'studio/b')
+  assert.equal(paneForHost(all, 'missing', {}, p.id), null)
+})
+
+test('two clients starting the same unmarked pane contend for the same live terminal name', () => {
+  const own = (machine, launchPane) => {
+    const args = hcRunArgs({ machine, space: 'sp', tab: 'tab', launchPane, cwd: '/space with spaces', argv: ['cmd'] })
+    assert.ok(args.includes('--name'))
+    return args[args.indexOf('--name') + 1]
+  }
+  const pane = 'p10ced50d372a38912e27030a413ed66f'
+  assert.match(own(null, pane), /^[a-z0-9_-]{1,32}$/)
+  assert.equal(own(null, pane), own('studio', 'studio/' + pane))
+  assert.notEqual(own(null, pane), own(null, pane.slice(0, -1) + '3'))
+})
+
+test('a simultaneous split in another tab cannot become this chat', () => {
+  const added = ['elsewhere','mine'].map((tab) => ({ tab, pane: tab + '-new', mod: 'deck-chat' }))
+  assert.equal(newChatPane(added, [], 'mine'), 'mine-new')
+  assert.equal(newChatPane(added, [], 'missing'), null)
+})
+
+test('a hidden remote layout, a moved terminal or another chat in the split is not evidence of closing the agent', async () => {
+  const { orphanedHost } = await import('../mods/deck-chat/lib/host.js')
+  const host = { tab: 'studio/a', terminal: 'studio/t7' }
+  const mod = { tab: host.tab, mod: 'deck-chat', pane: 'studio/pane' }
+  const orphan = (all) => orphanedHost(all, host.tab, host.terminal)
+  assert.equal(orphan([]), false)
+  assert.equal(orphan([{ ...host, tab: 'studio/b' }]), false)
+  assert.equal(orphan([host, mod]), false)
+  assert.equal(orphan([host]), true)
+  assert.equal(orphan([host, { ...mod, tab: 'studio/b' }]), true)
+})
+
+test('a mirror can zoom the real chat before its temporary starter pane disappears', async () => {
+  const { paneForHost } = await import('../mods/deck-chat/lib/host.js')
+  const tab = 'alias/tab'
+  const all = [{ tab, mod: 'deck-chat', pane: 'alias/start' }, { tab, terminal: 'alias/t4' }, { tab, mod: 'deck-chat', pane: 'alias/chat' }]
+  assert.equal(paneForHost(all, 'alias/t4', {}, 'c-test', 'other/start'), 'alias/chat')
+  assert.equal(paneForHost(all, 'alias/t4', {}, 'c-test'), null)
+})

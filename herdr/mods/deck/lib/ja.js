@@ -54,6 +54,8 @@ export const JA = {
   'Needs you': '要対応',
   Working: '作業中',
   Done: '完了',
+  Interrupted: '中断',
+  Failed: '失敗',
   Idle: 'アイドル',
   All: 'すべて',
   Status: 'ステータス',
@@ -313,6 +315,7 @@ export const JA = {
   'Start {program}': '{program} を起動',
   'Started {program} with {n} items from {from}': '{from} の {n} 件の項目を渡して {program} を起動しました',
   // ---- new menu
+  'Chat folder unavailable. Opening {folder}.': 'チャットのフォルダを取得できません。{folder} を開きます。',
   Terminal: 'ターミナル',
   Browser: 'ブラウザ',
   'Start an agent': 'Agent を起動',

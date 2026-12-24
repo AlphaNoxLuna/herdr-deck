@@ -230,7 +230,7 @@ test('a file edit offers no rule, so always allowing it accepts edits for the re
   assert.deepEqual(sentBack(r, id).response.updatedPermissions, [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
 })
 
-test('denying refuses the tool and stops the turn; the stopped turn ends quietly and the agent waits for the next message', () => {
+test('denying refuses the tool and interrupts the turn until the next message', () => {
   const r = asked(ASK.Bash)
   const id = idOf(ASK.Bash)
   r.adapter.command({ type: 'answer', id, choice: 'deny' })
@@ -241,7 +241,7 @@ test('denying refuses the tool and stops the turn; the stopped turn ends quietly
   r.adapter.line(ASK.Stopped)
   assert.deepEqual(r.events.map((e) => e.type), ['answered', 'turn_end'])
   assert.equal(r.events[0].choice, 'deny')
-  assert.deepEqual(r.events[1], { type: 'turn_end', ok: true, costUsd: 0.00330397, ms: 2193 })
+  assert.deepEqual(r.events[1], { type: 'turn_end', ok: false, interrupted: true, costUsd: 0.00330397, ms: 2193 })
   assert.equal(r.states.at(-1), 'idle')
 })
 
@@ -427,7 +427,7 @@ test('stopping a turn asks the CLI to interrupt it, and the turn ends as interru
   assert.deepEqual([ask.type, ask.request], ['control_request', { subtype: 'interrupt' }])
   r.adapter.line(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: ask.request_id, response: { still_queued: [] } } }))
   for (const line of INTERRUPTED.slice(-3)) r.adapter.line(line)
-  assert.deepEqual(r.events.filter((e) => e.type === 'turn_end').map(({ ok, interrupted, error }) => ({ ok, interrupted, error })), [{ ok: true, interrupted: true, error: undefined }])
+  assert.deepEqual(r.events.filter((e) => e.type === 'turn_end').map(({ ok, interrupted, error }) => ({ ok, interrupted, error })), [{ ok: false, interrupted: true, error: undefined }])
   assert.equal(r.events.filter((e) => e.type === 'user').length, 0)
   assert.deepEqual(r.states, ['idle'])
 })
@@ -472,7 +472,7 @@ test('pictures go to the CLI as image blocks before the text; the pane hears whi
     { type: 'text', text: 'What color?' },
   ] })
   const shown = r.events.find((e) => e.type === 'user')
-  assert.deepEqual([shown.text, shown.images], ['What color?', [{ mediaType: 'image/png', ref: 'data/deck-chat/images/c1/1.png' }]])
+  assert.deepEqual([shown.text, shown.images], ['What color?', [{ mediaType: 'image/png' }]])
 })
 
 test('a picture alone is a message too', () => {

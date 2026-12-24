@@ -60,10 +60,10 @@ async function refusal(busy, on) {
  * known. cfg: Claude's config folder ("" = ~/.claude). Set recent to false if the caller just ended
  * the process that wrote the session.
  */
-export async function continueChat(cx, { kind = null, session, cfg = '', recent = true }) {
+export async function continueChat(cx, { launch, kind = null, session, cfg = '', recent = true }) {
   // A host call made before the palette's click returns never settles: wait a tick first.
   await cx.sleep(0)
-  const f = focused()
+  const f = launch?.focus ?? focused()
   const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active)
   const on = space?.machine ?? null
   let t = null
@@ -87,5 +87,5 @@ export async function continueChat(cx, { kind = null, session, cfg = '', recent 
   }
   const busy = occupied(t, recent ? {} : { recent: 0 })
   if (busy) return { ok: false, ...(await refusal(busy, on)) }
-  return { ok: await newChat(cx, { kind: found, resume: session, until: t.lines, cwd: t.cwd }) }
+  return { ok: await newChat(cx, { launch, kind: found, resume: session, until: t.lines, cwd: t.cwd }) }
 }

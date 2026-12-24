@@ -2,14 +2,14 @@
 // A built-in agent whose kind Deck settings put in Chat Mode starts as a chat (the deck-chat mod).
 import { div } from 'gpui-kit'
 import { h_flex, v_flex } from 'gpui-base'
-import { spaces, panes, terminals, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from 'herdr'
+import { spaces, panes, terminals, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking, notify } from 'herdr'
 import { palette, MONO, icon, tile, agentEntriesConfig, tr } from './ui.js'
 import { showMain } from './nav.js'
 import { openBrowserTab } from './browser.js'
 import { deckSettingsSpec } from './settings.js'
 import { MENU_WIDTH, MENU_PAD, ROW_H, HEADER_H, STATUS_H, MAX_HEIGHT, newMenuLayout, formatShortcut } from './lib/newmenu.js'
 import { enabledMenuAgents } from './lib/entries.js'
-import { MODES_KEY, PANES_KEY, chatIdOf, readModes } from './lib/modes.js'
+import { MODES_KEY, PANES_KEY, STARTER_KEY, chatFolder, readModes } from './lib/modes.js'
 
 // Reuses Herdr's agent cache key so each machine's installed list shows immediately on open.
 const KNOWN = 'new-menu.agents'
@@ -20,6 +20,31 @@ export const newMenuSpec = () => ({ mod: 'deck', kind: 'popup', width: MENU_WIDT
 function shortcut(name) {
   const k = keys().find((b) => b.section === 'global' && b.action === name)
   return formatShortcut(k?.keys, window()?.platform === 'macos')
+}
+
+function focusedChatFolder() {
+  const all = panes()
+  const pane = all.find((p) => p.focused)
+  if (pane?.mod === 'deck-chat') return chatFolder(pane, all, terminals(), shared(PANES_KEY))
+}
+
+export function startTerminal() {
+  const space = spaces().find((s) => s.active)
+  if (!space) return
+  const folder = focusedChatFolder()
+  if (!folder && panes().some((p) => p.focused && p.mod === 'deck-chat')) {
+    notify({ title: tr('Terminal'), body: tr('Chat folder unavailable. Opening {folder}.', { folder: space.folder || '~' }), level: 'warning' })
+  }
+  showMain()
+  run('tab.new', { space: space.id, ...(folder ? { folder } : {}) })
+}
+
+export function chatStart() {
+  const current = shared(STARTER_KEY)
+  if (current) return { start: true, starter: current }
+  const starter = Math.random().toString(36).slice(2)
+  setShared(STARTER_KEY, starter)
+  return { start: true, starter }
 }
 
 export class NewMenu {
@@ -94,18 +119,14 @@ export class NewMenu {
     const pane = all.find((p) => p.focused)
     const folder = pane?.cwd || space?.folder
     const hasSpace = Boolean(space)
-    const startTerminal = () => { showMain(); run('tab.new', { space: space?.id }) }
     const startBrowser = () => openBrowserTab({ space: space?.id, machine: space?.machine ?? null })
     const startAgent = (agent) => {
-      // A chat pane has no cwd. Inherit the folder of its own bridge, as shown in the pane header.
-      const chat = pane?.mod === 'deck-chat' ? shared(PANES_KEY)?.[pane.pane] : null
-      const host = chat && terminals().find((t) => chatIdOf(t.argv) === chat)
-      const chatCwd = host && (host.foreground?.cwd || all.find((p) => p.terminal === host.address)?.cwd || host.cwd)
+      const chatCwd = focusedChatFolder()
       showMain()
       // The deck-chat pane opened as the new tab starts the chat there and then takes the tab.
       if (agent.source === 'builtin' && readModes(shared(MODES_KEY))[agent.key] === 'chat') {
         const cwd = chatCwd || folder
-        run('tab.new', { space: space?.id, mod: 'deck-chat', props: { start: true, kind: agent.key, ...(cwd ? { cwd } : {}) } })
+        run('tab.new', { space: space?.id, mod: 'deck-chat', props: { ...chatStart(), kind: agent.key, ...(cwd ? { cwd } : {}) } })
       } else run('tab.new', { space: space?.id, argv: agent.run, ...(chatCwd ? { folder: chatCwd } : {}) })
     }
     const openWorktree = (action, width, height) => () => openOverlay({

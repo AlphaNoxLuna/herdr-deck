@@ -221,7 +221,7 @@ test('pictures go as data URLs ahead of the words; the pane is told which, witho
   const r = harness()
   await boot(r)
   send(r, { text: 'What color is this image? One word.', images: [{ mediaType: 'image/png', data: 'iVBORw0K', ref: '/pane/1.png' }] })
-  assert.deepEqual(r.events[1], { type: 'user', id: 'you-1', text: 'What color is this image? One word.', images: [{ mediaType: 'image/png', ref: '/pane/1.png' }] })
+  assert.deepEqual(r.events[1], { type: 'user', id: 'you-1', text: 'What color is this image? One word.', images: [{ mediaType: 'image/png' }] })
   await tick()
   assert.deepEqual(turnStart(r).params.input, [
     { type: 'image', url: 'data:image/png;base64,iVBORw0K' },
@@ -276,7 +276,7 @@ test('a command Codex asks about is an approval card; allowing it once tells Cod
   assert.deepEqual(r.states, ['blocked:permission', 'working', 'idle'])
 })
 
-test('“always” approves it again for this session only; “deny” cancels, which stops the turn without the stopped mark', async () => {
+test('“always” approves for this session only; “deny” interrupts the turn and leaves a declined command', async () => {
   const r = harness()
   await boot(r)
   await play(r, 'session1', (m) => {
@@ -296,9 +296,9 @@ test('“always” approves it again for this session only; “deny” cancels, 
     assert.deepEqual(r3.writes, [{ id: m.id, result: { decision: 'cancel' } }])
   })
   const end = r3.events.find((e) => e.type === 'turn_end')
-  assert.equal(end.ok, true)
-  assert.ok(!end.interrupted)
-  assert.equal(r3.events.filter((e) => e.type === 'tool').at(-1).status, 'err')
+  assert.equal(end.ok, false)
+  assert.equal(end.interrupted, true)
+  assert.equal(r3.events.filter((e) => e.type === 'tool').at(-1).status, 'declined')
 })
 
 test('an edit Codex asks about names its file; its card is the patch’s diff', async () => {
@@ -414,13 +414,81 @@ test('stop before Codex says the turn started waits for it: then turn/interrupt,
   const stop = r.writes.find((w) => w.method === 'turn/interrupt')
   assert.deepEqual(stop.params, { threadId: T1, turnId: '01a2762f-8c88-7b42-9504-d07e1c9131dc' })
   const end = r.events.find((e) => e.type === 'turn_end')
-  assert.equal(end.ok, true)
+  assert.equal(end.ok, false)
   assert.equal(end.interrupted, true)
   assert.equal(fold([{ type: 'turn_start' }, ...r.events]).items.at(-1).interrupted, true)
   // Nothing running: stop does nothing.
   r.writes.length = 0
   r.adapter.command({ type: 'interrupt' })
   assert.deepEqual(r.writes, [])
+})
+
+test('interrupt only targets terminals of commands still open in that turn and a late exit remains authoritative', async () => {
+  const r = harness()
+  await boot(r)
+  const turn = { id: 't' }
+  const event = (method, item) => feed(r, { method, params: { threadId: T1, turnId: 't', turn, item } })
+  const command = { type: 'commandExecution', id: 'cmd', command: 'sleep 90', status: 'inProgress', processId: '71' }
+  event('turn/started')
+  event('item/started', command)
+  event('item/started', { ...command, id: 'done', processId: '72' })
+  event('item/started', { ...command, id: 'stale', processId: '73' })
+  r.adapter.command({ type: 'interrupt' })
+  turn.status = 'interrupted'
+  event('turn/completed')
+  const stopped = fold(r.events)
+  assert.equal(stopped.outcome, 'interrupted')
+  assert.equal(stopped.items[0].status, 'unknown')
+  event('item/completed', { ...command, id: 'done', status: 'completed', exitCode: 0 })
+  const list = await reply(r, 'thread/backgroundTerminals/list', {
+    data: [{ itemId: 'done', processId: '72' }, { itemId: 'other', processId: '70' }, { itemId: 'stale', processId: '74' }],
+    nextCursor: 'more',
+  })
+  assert.equal(list.params.threadId, T1)
+  await reply(r, 'thread/backgroundTerminals/list', { data: [{ itemId: 'cmd', processId: '71' }] })
+  assert.deepEqual(r.writes.filter((w) => w.method.endsWith('/terminate')).map((w) => w.params), [{ threadId: T1, processId: '71' }])
+  await reply(r, 'thread/backgroundTerminals/terminate', { terminated: true })
+  assert.equal(fold(r.events).items[0].status, 'stopped')
+  event('item/completed', { ...command, status: 'completed', exitCode: 0 })
+  const chat = fold(r.events)
+  assert.equal(chat.outcome, 'interrupted')
+  assert.equal(chat.items.at(-1).interrupted, true)
+  assert.deepEqual(chat.items.map((x) => x.status), ['ok', 'ok', 'unknown', undefined])
+  assert.equal(chat.items[0].body.exit, 0)
+})
+
+test('without terminal support a stopped command is unconfirmed until Codex reports its exit', async () => {
+  const r = harness()
+  await boot(r)
+  feed(r, { method: 'turn/started', params: { threadId: T1, turn: { id: 't' } } })
+  const item = { type: 'commandExecution', id: 'cmd', command: 'sleep 90', status: 'inProgress' }
+  feed(r, { method: 'item/started', params: { threadId: T1, turnId: 't', item } })
+  r.adapter.command({ type: 'interrupt' })
+  feed(r, { method: 'turn/completed', params: { threadId: T1, turn: { id: 't', status: 'interrupted' } } })
+  await reply(r, 'thread/backgroundTerminals/list', null, { message: 'Method not found' })
+  assert.equal(fold(r.events).items[0].status, 'unknown')
+  assert.ok(!r.writes.some((w) => w.method.endsWith('/terminate') || w.method.endsWith('/clean')))
+  feed(r, { method: 'item/completed', params: { threadId: T1, item: { ...item, status: 'failed', exitCode: 9 } } })
+  assert.equal(fold(r.events).items[0].status, 'err')
+  assert.equal(fold(r.events).items[0].body.exit, 9)
+})
+
+test('an earlier turn cannot stop the current one, and a late stop reply cannot overwrite an exit', async () => {
+  const r = harness()
+  await boot(r)
+  const event = (method, params) => feed(r, { method, params: { threadId: T1, ...params } })
+  const item = { type: 'commandExecution', id: 'run', command: 'sleep 90', status: 'inProgress', processId: '22' }
+  event('turn/started', { turn: { id: 'current' } })
+  event('item/started', { turnId: 'current', item })
+  r.adapter.command({ type: 'interrupt' })
+  event('turn/completed', { turn: { id: 'old', status: 'interrupted' } })
+  assert.equal(r.writes.length, 1)
+  assert.ok(fold(r.events).turn)
+  event('turn/completed', { turn: { id: 'current', status: 'interrupted' } })
+  await reply(r, 'thread/backgroundTerminals/list', { data: [{ itemId: 'run', processId: '22' }] })
+  event('item/completed', { turnId: 'current', item: { ...item, status: 'completed', exitCode: 0 } })
+  await reply(r, 'thread/backgroundTerminals/terminate', { terminated: true })
+  assert.equal(fold(r.events).items[0].status, 'ok')
 })
 
 test('a turn that fails ends with Codex’s own words; its retries go to the log', async () => {

@@ -11,6 +11,18 @@ export const DECK_COMMANDS = ['model', 'effort', 'clear']
 /** How many rows a menu shows at most. */
 const ROWS = 40
 
+/** Resolve the focused menu before submitting the draft. A pending file search still owns Enter. */
+export function menuAction(key, menu, rows, at, loading = false) {
+  if (!rows.length && !loading) return null
+  if (key === 'escape') return { close: true }
+  if (!rows.length) return { wait: true }
+  if (key === 'down' || key === 'up') return { at: (at + (key === 'down' ? 1 : -1) + rows.length) % rows.length }
+  if (key !== 'tab' && key !== 'enter') return null
+  const pick = rows[Math.min(at, rows.length - 1)]
+  if (key === 'enter' && pick.from === 'agent' && menu.query === pick.name.toLowerCase()) return null
+  return { pick }
+}
+
 /**
  * The menu the text calls up with the cursor at `cursor`, or null:
  *   { kind: 'slash', query }               the whole text is `/word`

@@ -104,7 +104,10 @@ const io = {
     const e = server.emit(event.type === 'exit' && missing ? { ...event, missing } : event)
     sessionFile.note(e)
     if (e.type === 'session' && e.models) catalogs?.own(e.models)
-    if (e.type === 'turn_end') log(`turn ended · ${e.ok ? 'ok' : e.interrupted ? 'interrupted' : `failed: ${e.error}`}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
+    if (e.type === 'turn_end') {
+      const outcome = e.interrupted ? 'interrupted' : e.ok ? 'ok' : e.error ? `failed: ${e.error}` : 'failed'
+      log(`turn ended · ${outcome}${e.ms !== undefined ? ` · ${(e.ms / 1000).toFixed(1)} s` : ''}${e.costUsd !== undefined ? ` · $${e.costUsd.toFixed(4)}` : ''}`)
+    }
   },
   write: (obj) => { if (cli.stdin.writable) cli.stdin.write(JSON.stringify(obj) + '\n') },
   log,
@@ -124,7 +127,7 @@ const adapter = family.create({
 
 const port = await server.listen()
 mkdirSync(dirname(opt.hand), { recursive: true, mode: 0o700 })
-writeFileSync(`${opt.hand}.tmp`, JSON.stringify({ bridge: server.id, port, token, pid: process.pid, terminal: process.env.HC_TERMINAL_ID ?? null }), { mode: 0o600 })
+writeFileSync(`${opt.hand}.tmp`, JSON.stringify({ bridge: server.id, shared: true, port, token, pid: process.pid, terminal: process.env.HC_TERMINAL_ID ?? null }), { mode: 0o600 })
 renameSync(`${opt.hand}.tmp`, opt.hand)
 log(`deck-chat bridge · node ${process.version} · pid ${process.pid}`)
 log(`listening on 127.0.0.1:${port} · token required`)

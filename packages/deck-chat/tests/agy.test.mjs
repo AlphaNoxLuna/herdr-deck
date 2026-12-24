@@ -105,7 +105,7 @@ test('a chat runs `agy acp`, says it takes question forms, and opens a new sessi
   const r = harness()
   assert.deepEqual(r.adapter.spawn, { command: 'agy', args: ['acp'] })
   r.adapter.start()
-  assert.deepEqual(r.events[0], { type: 'session', kind: 'antigravity', app: 'antigravity', cwd: '/work' })
+  assert.deepEqual(r.events[0], { type: 'session', kind: 'antigravity', app: 'antigravity', cwd: '/work', modelPending: true })
   assert.deepEqual(r.states, ['idle'])
   const init = r.req('initialize')
   assert.equal(init.jsonrpc, '2.0')
@@ -114,7 +114,8 @@ test('a chat runs `agy acp`, says it takes question forms, and opens a new sessi
   assert.deepEqual(r.events.at(-1), { type: 'session', images: true })
   assert.deepEqual(r.req('session/new').params, { cwd: '/work', mcpServers: [] })
   await r.answer('session/new', NEW)
-  const s = r.events.at(-1)
+  const s = fold(r.events).session
+  assert.equal(s.modelPending, false)
   assert.equal(s.sessionId, NEW.sessionId)
   assert.equal(s.model, 'gemini-4-neon')
   assert.equal(s.effort, 'high')
@@ -148,7 +149,7 @@ test('a message is a prompt of its words and pictures; a command streams as its 
   await flush()
   assert.deepEqual(r.since(from).slice(0, 2), [
     { type: 'turn_start' },
-    { type: 'user', id: 'you-1', text: 'What color is this image? One word.', images: [{ mediaType: 'image/png', ref: '/img/1.png' }] },
+    { type: 'user', id: 'you-1', text: 'What color is this image? One word.', images: [{ mediaType: 'image/png' }] },
   ])
   assert.deepEqual(r.events.at(-1), { type: 'meta', model: 'gemini-4-neon', effort: 'high' })
   assert.deepEqual(r.req('session/prompt').params, {
@@ -203,7 +204,7 @@ test('stop cancels the turn: the prompt ends cancelled, and the turn as interrup
   assert.deepEqual(r.writes.at(-1), { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: NEW.sessionId } })
   await r.answer('session/prompt', rec.result)
   assert.deepEqual(r.events.slice(-2).map((e) => e.type), ['text_end', 'turn_end'])
-  assert.equal(r.events.at(-1).ok, true)
+  assert.equal(r.events.at(-1).ok, false)
   assert.equal(r.events.at(-1).interrupted, true)
   // Nothing running: stop does nothing.
   const n = r.writes.length
@@ -280,8 +281,8 @@ test('an approval card allows once or always, or denies and stops the turn', asy
   ask(9)
   await r.answer('session/prompt', { stopReason: 'cancelled' })
   assert.deepEqual(r.writes.at(-1), { jsonrpc: '2.0', id: 9, result: { outcome: { outcome: 'cancelled' } } })
-  assert.deepEqual(r.events.slice(-2).map((e) => [e.type, e.cancelled ?? e.ok]), [['answered', true], ['turn_end', true]])
-  assert.equal(r.events.at(-1).interrupted, undefined)
+  assert.deepEqual(r.events.slice(-2).map((e) => [e.type, e.cancelled ?? e.ok]), [['answered', true], ['turn_end', false]])
+  assert.equal(r.events.at(-1).interrupted, true)
 })
 
 test('a picked model and effort are switched to before the message, and the turn says what it ran on', async () => {
@@ -317,7 +318,8 @@ test('a new session starts on the model and effort agy’s settings name, as its
   await r.answer('session/set_config_option', { configOptions: cfg('gemini-4-hydrogen', 'high') })
   assert.deepEqual(r.req('session/set_config_option').params, { sessionId: NEW.sessionId, configId: 'thought_level', value: 'xhigh' })
   await r.answer('session/set_config_option', { configOptions: cfg('gemini-4-hydrogen', 'xhigh') })
-  assert.deepEqual(r.events.at(-1), { type: 'session', model: 'gemini-4-hydrogen', effort: 'xhigh' })
+  const chosen = fold(r.events).session
+  assert.deepEqual([chosen.model, chosen.effort, chosen.modelPending], ['gemini-4-hydrogen', 'xhigh', false])
 
   // By id; a level the session is on already isn't set again.
   const i = await opened({ home: homeWith({ model: 'gemini-4-neon-xhigh' }) })
@@ -338,6 +340,87 @@ test('a new session starts on the model and effort agy’s settings name, as its
   const u = await opened({ home: homeWith({ model: 'Gemini 9' }) })
   assert.equal(u.req('session/set_config_option'), undefined)
   assert.ok(u.logs.some((l) => l.includes('Gemini 9')))
+})
+
+test('an old display name resolves to its exact listed ID before the first prompt', async () => {
+  const r = harness({ home: homeWith({ model: 'Gemini 4 Neon (XHigh)' }) })
+  r.adapter.start()
+  r.adapter.command({ type: 'send', text: 'first' })
+  await r.answer('initialize', INIT)
+  const availableModels = NEW.models.availableModels.map((m) => ({ ...m, name: m.name.replace('Gemini 4 Neon', 'Gemini Neon') }))
+  await r.answer('session/new', { ...NEW, models: { ...NEW.models, availableModels } })
+  assert.equal(r.req('session/prompt'), undefined)
+  assert.equal(r.req('session/set_config_option').params.value, 'xhigh')
+  assert.equal(fold(r.events).session.modelPending, true)
+  const configOptions = NEW.configOptions.map((o) => o.id === 'thought_level' ? { ...o, currentValue: 'xhigh' } : o)
+  await r.answer('session/set_config_option', { configOptions })
+  const { session } = fold(r.events)
+  assert.deepEqual([session.modelPending, session.model, session.effort], [false, 'gemini-4-neon', 'xhigh'])
+  assert.ok(!session.unresolvedModel)
+  assert.equal(r.req('session/prompt').params.prompt[0].text, 'first')
+})
+
+test('ambiguous or missing names never pick a different tier, and a retained first message needs explicit confirmation', async () => {
+  for (const name of ['Gemini 9 Neon (XHigh)', 'Shared alias']) {
+    const r = harness({ home: homeWith({ model: name }) })
+    r.adapter.start()
+    const image = { mediaType: 'image/png', data: 'AAAA', ref: '/img/1.png' }
+    r.adapter.command({ type: 'send', text: 'handoff', images: [image] })
+    await r.answer('initialize', INIT)
+    const availableModels = NEW.models.availableModels.map((m) => ({ ...m, name: 'Shared alias' }))
+    await r.answer('session/new', { ...NEW, models: { ...NEW.models, availableModels } })
+    const { session, outcome } = fold(r.events)
+    assert.equal(r.req('session/prompt'), undefined)
+    assert.equal(r.req('session/set_config_option'), undefined)
+    assert.deepEqual([session.modelPending, session.unresolvedModel, session.effort], [false, name, 'high'])
+    assert.equal(outcome, 'failed')
+    assert.ok(session.unsentModelMessage)
+    r.adapter.command({ type: 'resolve_model', id: session.unsentModelMessage, model: session.model, effort: 'high' })
+    await flush()
+    assert.deepEqual(r.req('session/prompt').params.prompt, [{ type: 'text', text: 'handoff' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }])
+    assert.equal(fold(r.events).session.unresolvedModel, null)
+    assert.equal(fold(r.events).session.unsentModelMessage, null)
+    assert.equal(r.events.filter((e) => e.type === 'user').length, 1)
+  }
+})
+
+test('an alias with extra qualifiers cannot match an id by dropping words', async () => {
+  const name = 'Gemini 4 Neon (XHigh) 实验版'
+  const r = await opened({ home: homeWith({ model: name }) })
+  assert.equal(r.req('session/set_config_option'), undefined)
+  assert.equal(fold(r.events).session.unresolvedModel, name)
+})
+
+test('a refused or ignored effort change holds the message until a fresh pick or discard', async () => {
+  for (const refused of [true, false]) {
+    const r = await opened()
+    r.adapter.command({ type: 'send', text: 'do not send', effort: 'xhigh' })
+    await flush()
+    if (refused) await r.fail('session/set_config_option', { message: 'not available' })
+    else await r.answer('session/set_config_option', { configOptions: NEW.configOptions })
+    const { session } = fold(r.events)
+    assert.equal(r.req('session/prompt'), undefined)
+    assert.equal(session.effort, 'high')
+    assert.match(session.unresolvedModel, /xhigh/)
+    r.adapter.command({ type: 'resolve_model', id: 'stale', model: session.model })
+    r.adapter.command({ type: 'resolve_model', id: session.unsentModelMessage, discard: true })
+    assert.equal(fold(r.events).session.unsentModelMessage, null)
+    r.adapter.command({ type: 'send', text: 'use high', model: session.model, effort: 'high' })
+    await flush()
+    assert.equal(r.req('session/prompt').params.prompt[0].text, 'use high')
+    assert.equal(fold(r.events).session.unresolvedModel, null)
+  }
+})
+
+test('a handoff waits for the requested model, and fails if the provider refuses it', async () => {
+  const r = await opened({ model: 'gemini-4-neon-xhigh' })
+  const target = { mode: 'default', level: 'ask' }
+  assert.equal(handoffState(fold(r.events), target), 'waiting')
+  await r.fail('session/set_config_option', { message: 'not available' })
+  const chat = fold(r.events)
+  assert.equal(chat.session.unresolvedModel, 'gemini-4-neon-xhigh')
+  assert.equal(handoffState(chat, target), 'failed')
+  assert.equal(r.req('session/prompt'), undefined)
 })
 
 test('with always-proceed in agy’s settings, the session says agy never asks', async () => {

@@ -5,7 +5,7 @@ import { h_flex } from 'gpui-base'
 import { panes, props, run, home, spaces, window, shared } from 'herdr'
 import { palette, MONO, icon, iconButton, tile, programFor, machineTag, pill, statusLabel, chatTag, tr } from './ui.js'
 import { agentList, contextOf, rev } from './data.js'
-import { chatIdOf, PANES_KEY } from './lib/modes.js'
+import { chatIdOf, chatStatus, OUTCOMES_KEY, PANES_KEY } from './lib/modes.js'
 import { kfmt, machineOf, tildify, duration, num } from './lib/format.js'
 import { BROWSER_TABS, browserTabKey } from './browser.js'
 
@@ -43,7 +43,7 @@ export class PaneHead {
     const cwd = p.cwd ?? (chat ? agent?.cwd : null)
     const branch = p.branch ?? (chat ? agent?.branch : null)
     const where = cwd ? (machine ? cwd : tildify(cwd, home())) : ''
-    const st = p.status ?? (chat ? agent?.status : null)
+    const st = chat ? chatStatus(p.status ?? agent?.status, shared(OUTCOMES_KEY)?.[chat]) : p.status
     const ink = p.focused ? t.foreground : t.muted
     return h_flex().id(`deck-pane-${id}`).size_full().pl(12).pr(6).gap(10).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .font_family(MONO).text_size(11.5).text_color(t.muted).overflow_hidden()

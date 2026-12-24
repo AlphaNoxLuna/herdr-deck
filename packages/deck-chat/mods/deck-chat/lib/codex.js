@@ -74,6 +74,7 @@ export function createCodex(opts, io) {
   const thoughts = new Map()
   /** File changes seen, by item id, for the approval card that asks about them. */
   const changes = new Map()
+  const commands = new Map()
   let sent = 0
   let stderr = ''
 
@@ -170,6 +171,42 @@ export function createCodex(opts, io) {
 
   function interrupt() {
     request('turn/interrupt', { threadId: thread, turnId: turn }).catch((e) => io.log(`interrupt: ${e.message}`))
+  }
+
+  /** Unified exec can outlive turn/interrupt. Only stop a terminal Codex still associates with
+   * the exact item this turn started. Never target a PID or clean the thread's other terminals. */
+  async function stopCommands(threadId, turnId) {
+    const live = (id) => commands.get(id)?.turnId === turnId
+    try {
+      const targets = new Map()
+      let cursor = null
+      do {
+        const page = await request('thread/backgroundTerminals/list', { threadId, ...(cursor ? { cursor } : {}) })
+        for (const { itemId, processId } of page.data) {
+          if (!live(itemId) || !processId) continue
+          const { item } = commands.get(itemId)
+          if (!item.processId || item.processId === processId) targets.set(itemId, processId)
+        }
+        cursor = page.nextCursor
+      } while (cursor)
+      await Promise.all([...targets].map(async ([id, processId]) => {
+        if (!live(id)) return
+        try {
+          const { terminated } = await request('thread/backgroundTerminals/terminate', { threadId, processId })
+          // An item/completed notification, including one during this request, wins over the stop.
+          if (terminated && live(id)) {
+            const [card] = codexCards(commands.get(id).item)
+            io.emit({ type: 'tool', ...card, status: 'stopped' })
+          }
+        } catch (e) {
+          io.log(`couldn't confirm command stop: ${e.message}`)
+        }
+      }))
+    } catch (e) {
+      io.log(`couldn't list background terminals: ${e.message}`)
+    } finally {
+      for (const id of commands.keys()) if (live(id)) commands.delete(id)
+    }
   }
 
   // ---- cards the person answers
@@ -347,13 +384,16 @@ export function createCodex(opts, io) {
 
   /** The chat's turn ended, however: what still streams stops, cards still open are withdrawn. */
   function turnCompleted(t) {
+    if (turn && t?.id && t.id !== turn) return
     for (const id of [...pending.keys()]) withdraw(id)
     // A Subtask's thread may run on past the turn; only the chat's own stop here.
     for (const [id, x] of texts) if (!x.under.parent && texts.delete(id)) io.emit({ type: 'text_end', id })
     for (const [id, x] of thoughts) if (!x.under.parent && thoughts.delete(id)) io.emit({ type: 'thinking_end', id })
     const status = t?.status
-    const ok = status !== 'failed'
-    const interrupted = stopping && status === 'interrupted'
+    const ok = status === 'completed'
+    const interrupted = status === 'interrupted'
+    if (turn && stopping && interrupted && [...commands.values()].some((c) => c.turnId === turn)) stopCommands(thread, turn)
+    else for (const [id, c] of commands) if (c.turnId === turn) commands.delete(id)
     const error = t?.error ? [t.error.message, t.error.additionalDetails].filter(Boolean).join('\n') : ''
     busy = false
     stopping = false
@@ -401,8 +441,13 @@ export function createCodex(opts, io) {
       case 'turn/completed':
         return turnCompleted(p.turn)
       case 'item/started':
+        if (p.item?.type === 'commandExecution' && p.item.id && turn && p.turnId === turn &&
+            p.item.source !== 'unifiedExecInteraction' && p.item.source !== 'userShell') {
+          commands.set(p.item.id, { turnId: turn, item: p.item })
+        }
         return itemStarted(p.item ?? {}, main)
       case 'item/completed':
+        commands.delete(p.item?.id)
         return itemCompleted(p.item ?? {}, main, tid)
       case 'item/agentMessage/delta':
         return delta(p, main, p.delta)

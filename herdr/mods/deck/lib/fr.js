@@ -54,6 +54,8 @@ export const FR = {
   'Needs you': 'À vous',
   Working: 'Actif',
   Done: 'Terminé',
+  Interrupted: 'Interrompu',
+  Failed: 'Échec',
   Idle: 'Inactif',
   All: 'Tous',
   Status: 'Statut',
@@ -313,6 +315,7 @@ export const FR = {
   'Start {program}': 'Lancer {program}',
   'Started {program} with {n} items from {from}': '{program} lancé avec {n} éléments de {from}',
   // ---- new menu
+  'Chat folder unavailable. Opening {folder}.': 'Dossier de discussion indisponible. Ouverture de {folder}.',
   Terminal: 'Terminal',
   Browser: 'Navigateur',
   'Start an agent': 'Lancer un agent',

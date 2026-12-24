@@ -1,7 +1,7 @@
 // What the panels know about agents beyond Herdr's live model: their session logs (tokens,
 // context, tools, prompts) and the accounts and limits on each machine. One store for every
 // copy of the mod; each copy's timer takes the stalest due job, so a closed copy strands nothing.
-import { exec, hc, agents, terminals, panes, window, checking } from 'herdr'
+import { exec, hc, agents, terminals, panes, window, checking, shared } from 'herdr'
 import {
   CLAUDE_AWK, CODEX_AWK, ANTIGRAVITY_AWK,
   parseClaudeSummary, parseCodexSummary, parseAntigravitySummary,
@@ -14,6 +14,7 @@ import {
   INSTALL_ANTIGRAVITY_STATUSLINE_SH, antigravityInstallArgs,
 } from './lib/statusline.js'
 import { machineOf } from './lib/format.js'
+import { chatIdOf, chatStatus, OUTCOMES_KEY } from './lib/modes.js'
 import { resolveEntryProtocol } from './lib/entries.js'
 import { agentEntriesConfig, tr } from './ui.js'
 
@@ -54,13 +55,16 @@ export function agentList() {
   const byAddress = new Map(all.map((k) => [k.address, k]))
   const paneOf = new Map(panes().map((p) => [p.pane, p]))
   const listed = agents()
+  const outcomes = shared(OUTCOMES_KEY)
   const out = listed.map((a) => {
     const rec = byAddress.get(a.address)
     const pane = paneOf.get(a.pane)
     const machine = machineOf(a.address)
     const argv = Array.isArray(rec?.argv) ? rec.argv : null
+    const status = chatStatus(a.status, outcomes?.[chatIdOf(argv)])
     return {
       ...a,
+      status: status === 'failed' || status === 'interrupted' ? 'idle' : a.status,
       machine,
       argv,
       cwd: rec?.foreground?.cwd ?? pane?.cwd ?? rec?.cwd ?? null,

@@ -12,9 +12,12 @@ import { NAMES, permModes, levelOf, ChatPermissions } from './lib/models.js'
 const LEVEL_ICON = { ask: 'lock', edit: 'pencil', auto: 'shield-check', full: 'shield-off' }
 
 /** A level's name and what it allows. */
-function levelWords(level) {
-  if (level === 'ask') return [tr('Ask first'), tr('Ask before edits and commands.')]
-  if (level === 'edit') return [tr('Edit freely'), tr('Allow edits without prompts; ask before commands.')]
+function levelWords(kind, level) {
+  if (kind === 'codex' && level === 'ask') return [tr('Read-only · ask as needed'), tr('Codex can run allowed read-only commands directly and request approval for more access.')]
+  if (kind === 'codex' && level === 'auto') return [tr('Workspace write'), tr('Codex can edit workspace files and run commands in the sandbox. It can request more access.')]
+  if (kind === 'antigravity' && level === 'ask') return [tr('Ask first'), tr('Antigravity asks according to your permission settings.')]
+  if (level === 'ask') return [tr('Ask first'), tr('Claude follows your permission rules. Allowed actions can run without asking.')]
+  if (level === 'edit') return [tr('Edit freely'), tr('Allow edits without prompts. Commands follow your permission rules.')]
   if (level === 'auto') return [tr('Auto'), tr('Allow safe commands and edits; ask before risky ones.')]
   return [tr('Full access'), tr('Allow commands and edits without prompts.')]
 }
@@ -56,7 +59,7 @@ export class PermissionPicker {
       about: tr('Ask first is unavailable for {agent}. Choose a level before sending.', { agent: NAMES[kind] }),
     }
     // Plan mode is none of the levels, and a Codex config may be none of its presets: the chip names it.
-    const [name, about] = level ? levelWords(level) : mode === 'plan' ? [tr('Plan only'), tr('Reads and plans, changes nothing')] : [mode ?? '–', '']
+    const [name, about] = level ? levelWords(kind, level) : mode === 'plan' ? [tr('Plan only'), tr('Reads and plans, changes nothing')] : [mode ?? '–', '']
     return { away, kind, modes, level, name, about }
   }
 
@@ -82,7 +85,7 @@ export class PermissionPicker {
             .bg(on ? t.selected : '#00000000').text_color(on ? t.foreground : t.fg2)
             .when(on, (el) => el.border_1().border_color(t.line2))
             .cursor_pointer().hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
-            .tooltip(levelWords(m.level)[0])
+            .tooltip(levelWords(v.kind, m.level)[0])
             .on_click((_e, cx) => this.pick(m, v.away, cx))
             .child(icon(LEVEL_ICON[m.level], 14))
         })))

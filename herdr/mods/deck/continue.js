@@ -8,6 +8,7 @@ import { exec, hc, run, knownAgents, notify, shared, setShared, checking, writeT
 import { MONO, label, mono, note, seg, tile, programForAgent, agentEntriesConfig, icon, tr, Field } from './ui.js'
 import { usageEntry } from './data.js'
 import { enabledMenuAgents } from './lib/entries.js'
+import { chatStart } from './newmenu.js'
 import { MODES_KEY, readModes } from './lib/modes.js'
 import { GIT_SNAPSHOT_SH } from './lib/collect.js'
 import {
@@ -243,7 +244,7 @@ export class ContinueCard {
         const link = { from: a.address, fromName: a.program?.name ?? a.kind, toName: target.name }
         run('tab.new', {
           name, mod: 'deck-chat',
-          props: { start: true, kind: chat, first, link, ...(model ? { model } : {}), ...(a.cwd ? { cwd: a.cwd } : {}) },
+          props: { ...chatStart(), kind: chat, first, link, ...(model ? { model } : {}), ...(a.cwd ? { cwd: a.cwd } : {}) },
           ...(a.space ? { space: a.space } : {}),
         })
         if (stop) await hc(['interrupt', a.address]).catch(() => null)

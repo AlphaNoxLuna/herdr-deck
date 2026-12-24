@@ -1,14 +1,11 @@
 // The cards an agent waits on, approvals and questions (lib/protocol.js `approval`, `question`,
-// `answered`): how they fold into the chat's items, and how the person's clicks and number keys
+// `answered`): how they fold into the chat's items, and how the person's choices
 // become an answer. Pure, like lib/items.js, which hands these events here.
 //
 // Items:
 //   { t: 'approval', id, tool, detail, about?, always? | alwaysEdits?, answer?: 'once' | 'always' | 'deny', cancelled? }
 //   { t: 'question', id, questions | kind: 'plan' + plan, answer?: [{ picks, other? }], cancelled? }
 import { PLAN_OPTIONS } from './protocol.js'
-
-/** An approval card's choices, in the order of their number keys. */
-export const APPROVAL_CHOICES = ['once', 'always', 'deny']
 
 /** The chat's items with approval, question and answered event `e` folded in. */
 export function foldAsk(items, e) {
@@ -24,7 +21,7 @@ export function foldAsk(items, e) {
   return next
 }
 
-/** The card number keys answer: the oldest one still waiting. */
+/** The oldest card still waiting for a response. */
 export const waitingCard = (items) => items.find((x) => (x.t === 'approval' || x.t === 'question') && !x.answer && !x.cancelled)
 
 const PLAN_QUESTION = { options: PLAN_OPTIONS.map((label) => ({ label })) }
@@ -58,20 +55,6 @@ export function submit(card, draft, other) {
   const words = (other ?? '').trim()
   if (!questionsOf(card)[current(draft)] || (!words && !draft.picks.length)) return draft
   return { answers: [...draft.answers, { picks: draft.picks, ...(words ? { other: words } : {}) }], picks: [] }
-}
-
-/**
- * What number key `k` does on a waiting card: an approval's choice ({ choice }), a question's new
- * draft ({ draft }), or going to the question's "other" field ({ other: true }, the number after its
- * options). null: the key means nothing here.
- */
-export function digit(card, draft, k) {
-  if (card.t === 'approval') return APPROVAL_CHOICES[k - 1] ? { choice: APPROVAL_CHOICES[k - 1] } : null
-  const q = questionsOf(card)[current(draft)]
-  if (!q || k < 1) return null
-  if (k <= q.options.length) return { draft: choose(card, draft, k - 1) }
-  if (k === q.options.length + 1) return { other: true }
-  return null
 }
 
 /** How an answer reads in the card's record: the picked labels, then the person's own words. */

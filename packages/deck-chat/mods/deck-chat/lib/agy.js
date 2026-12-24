@@ -178,6 +178,7 @@ export function createAgy(opts, io) {
   let failed = null
   /** Do not run the next message under the previous permissions after a refused pick. */
   let modeError = null
+  let unsent = null
   /** Resolves once the session is open (or failed to), and the end of the last turn handed over. */
   let ready = Promise.resolve()
   let chain = Promise.resolve()
@@ -225,6 +226,7 @@ export function createAgy(opts, io) {
     tellSession({
       sessionId: sid,
       models: agyModels(config, available),
+      unresolvedModel: null,
       ...modelNow(),
       permissionMode: mode,
       modes: modes.map((m) => ({ id: m.id, name: m.name ?? m.id, about: m.description ?? '' })),
@@ -234,23 +236,25 @@ export function createAgy(opts, io) {
     io.log(`session ${sid}`)
   }
 
-  /** Switches to `model` (a family of the picker) and `effort`; what agy refuses goes to the log. */
-  async function switchTo({ model, effort }) {
+  /** Verify the effective family and level, even when the provider accepted the RPC. */
+  async function switchTo({ model = session.model, effort }, want = [model, effort].filter(Boolean).join('-')) {
     const set = async (category, value) => {
       const o = optionOf(config, category)
       if (!o || o.currentValue === value) return
       const r = await request('session/set_config_option', { sessionId: sid, configId: o.id, value })
       if (Array.isArray(r?.configOptions)) config = r.configOptions
     }
+    let accepted = false
     try {
       if (model) await set('model', model)
-      const efforts = agyModels(config, available).find((m) => m.id === optionOf(config, 'model')?.currentValue)?.efforts ?? []
-      if (effort && efforts.includes(effort)) await set('thought_level', effort)
-      io.log(`switched to ${[model, effort].filter(Boolean).join(' · ')}`)
+      if (effort && modelNow().model === model) await set('thought_level', effort)
+      const actual = modelNow()
+      accepted = actual.model === model && (!effort || actual.effort === effort)
+      io.log(accepted ? `switched to ${want}` : `model ${want} was not applied`)
     } catch (err) {
-      io.log(`couldn't switch to ${[model, effort].filter(Boolean).join(' · ')}: ${words(err)}`)
+      io.log(`couldn't switch to ${want}: ${words(err)}`)
     }
-    tellSession(modelNow())
+    tellSession({ ...modelNow(), unresolvedModel: accepted ? null : want })
   }
 
   /** agy's own model id (a family, or `<family>-<level>`) as the picker's model and effort. */
@@ -264,8 +268,17 @@ export function createAgy(opts, io) {
     return best
   }
 
-  /** The id of a model agy lists, from its id or the name agy shows for it; else `want` as it is. */
-  const listed = (want) => available.find((m) => m.modelId === want || m.name === want)?.modelId ?? want
+  function listed(want) {
+    const exact = pickOf(want)
+    if (exact) return exact
+    const named = available.filter((m) => m.name === want)
+    if (named.length) return named.length === 1 ? pickOf(named[0].modelId) : null
+    const alias = /^([a-z0-9]+(?:[ -][a-z0-9]+)*) \(([a-z]+)\)$/i.exec(want)
+    if (!alias) return null
+    const id = `${alias[1]}-${alias[2]}`.toLowerCase().replace(/ /g, '-')
+    const matches = available.filter((m) => m.modelId === id)
+    return matches.length === 1 ? pickOf(matches[0].modelId) : null
+  }
 
   /**
    * Opens the chat's session: the conversation it goes on with, on the model it last used; or a new
@@ -294,10 +307,14 @@ export function createAgy(opts, io) {
       }
       const want = opts.resume
         ? lastModel(readTail(transcriptOf(opts.home ?? homedir(), opts.resume)))
-        : opts.model ?? (own.model ? listed(own.model) : null)
-      const pick = want ? pickOf(want) : null
-      if (pick) await switchTo(pick)
-      else if (want) io.log(`model ${want} isn't listed: staying on ${session.model}`)
+        : opts.model ?? own.model
+      const pick = want ? listed(want) : null
+      if (pick) await switchTo(pick, want)
+      else if (want) {
+        io.log(`model ${want} isn't listed: awaiting a choice`)
+        tellSession({ unresolvedModel: want })
+      }
+      tellSession({ modelPending: false })
     } catch (err) {
       failed = words(err)
       io.log(`couldn't open the session: ${failed}`)
@@ -484,8 +501,8 @@ export function createAgy(opts, io) {
     close()
     withdrawAll(true)
     const stop = r?.stopReason
-    const ok = !err && (stop === 'end_turn' || stop === 'cancelled' || !stop)
-    const interrupted = stopping && (stop === 'cancelled' || Boolean(err))
+    const interrupted = stop === 'cancelled' || (stopping && Boolean(err))
+    const ok = !err && !session.unresolvedModel && (stop === 'end_turn' || !stop)
     busy = false
     stopping = false
     calls.clear()
@@ -502,10 +519,16 @@ export function createAgy(opts, io) {
   }
 
   /** One message, once the session is open and the turn before it ended. */
-  async function turn(cmd) {
+  async function turn(cmd, id) {
     if (!sid) return finished(null, new Error(failed ?? 'no session'))
     if (modeError) return finished(null, modeError)
-    if (cmd.model || cmd.effort) await switchTo(cmd)
+    if (cmd.model || (cmd.effort && !session.unresolvedModel)) await switchTo(cmd)
+    if (session.unresolvedModel) {
+      unsent = { id, cmd }
+      tellSession({ unsentModelMessage: id })
+      return finished(null)
+    }
+    if (stopping) return finished({ stopReason: 'cancelled' })
     if (session.model) io.emit({ type: 'meta', model: session.model, effort: session.effort ?? null })
     const prompt = [
       ...(cmd.text ? [{ type: 'text', text: cmd.text }] : []),
@@ -561,7 +584,7 @@ export function createAgy(opts, io) {
     spawn: { command: 'agy', args: ['acp'] },
 
     start() {
-      tellSession({ kind: 'antigravity', app: AGY_APP, cwd: opts.cwd })
+      tellSession({ kind: 'antigravity', app: AGY_APP, cwd: opts.cwd, modelPending: true })
       io.status('idle')
       ready = open()
     },
@@ -585,11 +608,18 @@ export function createAgy(opts, io) {
 
     command(cmd) {
       if (cmd.type === 'send') {
+        if (unsent) return
         const id = `you-${++sent}`
-        begin(() => turn(cmd))
+        begin(() => turn(cmd, id))
         io.emit(userEcho(id, cmd))
+      } else if (cmd.type === 'resolve_model') {
+        if (!unsent || cmd.id !== unsent.id || busy || (!cmd.discard && !cmd.model)) return
+        const held = unsent
+        unsent = null
+        if (!cmd.discard) begin(() => turn({ ...held.cmd, model: cmd.model, effort: cmd.effort }, held.id))
+        tellSession({ unsentModelMessage: null })
       } else if (cmd.type === 'clear') {
-        if (!busy) begin(cleared)
+        if (!busy && !unsent) begin(cleared)
       } else if (cmd.type === 'interrupt') {
         // Harmless when nothing runs; only a running turn ends as interrupted.
         if (!busy) return

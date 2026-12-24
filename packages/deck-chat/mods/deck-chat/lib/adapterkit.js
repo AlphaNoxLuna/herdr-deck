@@ -1,6 +1,7 @@
 // What every adapter (lib/claude.js, lib/codex.js, lib/agy.js) does the same way, whatever its CLI's
 // protocol: telling the pane what changed about the session, waiting for answers to its own
 // requests, keeping the CLI's last words for the exit event, and echoing the person's message. Pure.
+import { previewBytes } from './previews.js'
 
 /** How much of a CLI's stderr is kept for the exit event: its last words, not its whole life. */
 export const STDERR_KEEP = 2000
@@ -46,7 +47,8 @@ export function waitList() {
   }
 }
 
-/** The person's message (`send`: { text, images? }) as the pane shows it: the pictures without their bytes. */
+/** The replay log needs only the words and small previews, never the original pictures or paths. */
 export function userEcho(id, { text, images = [] }) {
-  return { type: 'user', id, text, ...(images.length ? { images: images.map(({ mediaType, ref }) => ({ mediaType, ref })) } : {}) }
+  const picture = ({ mediaType, preview }) => previewBytes(preview) ? { mediaType, preview } : { mediaType }
+  return { type: 'user', id, text, ...(images.length ? { images: images.map(picture) } : {}) }
 }

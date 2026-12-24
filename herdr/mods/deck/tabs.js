@@ -4,7 +4,7 @@ import { h_flex, ScrollHandle } from 'gpui-base'
 import { spaces, panes, agents, machines, shared, run, openOverlay, nextCommand, checking, window } from 'herdr'
 import { palette, MONO, icon, dot, lightsRoom, windowButtons, tr } from './ui.js'
 import { boardActive, boardOpen, needsLayoutAccentSync, onBoardStage, selectTab, shown, showBoard, showMain, showPanel, syncLayoutAccent, toggle } from './nav.js'
-import { newMenuSpec } from './newmenu.js'
+import { newMenuSpec, startTerminal } from './newmenu.js'
 import { BROWSER_TABS, browserTabKey, openBrowserTab } from './browser.js'
 import { reconcileNewTabs } from './lib/order.js'
 
@@ -57,6 +57,7 @@ export class Tabs {
       for (;;) {
         const c = await nextCommand()
         if (c === 'files' || c === 'git' || c === 'agent') showPanel(c)
+        else if (c === 'terminal') startTerminal()
         else if (c === 'browser') openBrowserTab()
         else if (c === 'left') toggle('deck-left')
         else if (c === 'right') toggle('deck-right')

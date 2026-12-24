@@ -1,43 +1,41 @@
 // The input box under the chat, as in the prototype: the messages waiting for their turn above it, a
 // growing multi-line field (Enter sends, Shift+Enter starts a new line), the pictures going with the
 // next message, the `/` and `@` menus over it, and a bar with the paperclip, the pane's pickers and the
-// send button, or the stop button while the agent works.
+// send button, next to Stop while the agent works.
 import { div, image } from 'gpui-kit'
-import { h_flex, v_flex, Textarea, Popup, ScrollHandle, InputState, Input } from 'gpui-base'
+import { h_flex, v_flex, Textarea, TextareaState, Popup, ScrollHandle } from 'gpui-base'
 import { exec, appHome, pickFiles, settings } from 'herdr'
 import * as fs from 'fs/promises'
 import { Buffer } from 'buffer'
-import { Field, tr, MONO, mono, icon } from './ui.js'
-import { menuFor, slashRows, fileRows, insertMention } from './lib/menus.js'
+import { randomUUID } from 'crypto'
+import { Field, tr, MONO, mono, icon, spinner } from './ui.js'
+import { pickerFor, NAMES } from './lib/models.js'
+import { menuAction, menuFor, slashRows, fileRows, insertMention } from './lib/menus.js'
 import { FILES_SH, FILES_MAX, parseFiles } from './lib/files.js'
 import { IMAGE_SH, IMAGE_MAX, imageType, isImagePath } from './lib/images.js'
+import { jpegPreview } from './lib/previews.js'
 
 const COLUMN = 780
+const MENU_KEYS = ['up', 'down', 'tab', 'escape']
+const action = (key) => `deck-chat.composer-${key}`
 /** The `@` menu asks the agent's machine for its files again after this long. */
 const FILES_FRESH_MS = 30_000
 /** How long a note under the box stays. */
 const NOTE_MS = 5000
 
+const pictureReady = (slot) => Boolean(slot.ref) && !slot.awaitingPreview
+
 export class Composer {
-  /**
-   * chat: the chat's id (its pictures are kept under it); kind: its agent's family.
-   * onSend({ text, images }, cx): true if the pane took the message (sent, or queued behind the turn).
-   * onCommand(text, cx): true if the pane took the text as its own command (`/model`, `/clear`); then it
-   *   isn't sent, the field is cleared, and this works while the agent is busy too.
-   * onStop(cx): stop the turn in progress.
-   * queue: { send(id, cx), edit(id, text, cx), remove(id, cx) } for the messages waiting their turn.
-   * kind: the agent's family, which the empty field names.
-   */
-  constructor({ chat, onSend, onCommand, onStop, queue, kind }) {
+  /** onSend accepts a draft into the pane's queue. A false return leaves it in the field. */
+  constructor({ chat, onSend, onPickModel, onStop, queue, kind, draft, onDraft, editDraft }) {
     this.chat = chat
     this.onSend = onSend
-    this.onCommand = onCommand
+    this.onPickModel = onPickModel
+    this.onDraft = onDraft
     this.onStop = onStop
     this.queue = queue
     this.focused = false
-    /** Pictures going with the next message: [{ ref (under Herdr's folder), mediaType, data (base64) }]. */
-    this.attach = []
-    this.pictures = 0
+    this.attach = draft?.images ?? []
     /** The menu the text calls up (lib/menus.js), the row picked in it, and the menu Esc closed. */
     this.menu = null
     this.menuKey = ''
@@ -48,8 +46,8 @@ export class Composer {
     this.files = null
     /** A short word under the box: { text, until }. */
     this.note = null
-    /** The queued message being edited: { id, input }. */
-    this.editing = null
+    this.editor = null
+    if (editDraft) this.edit(editDraft)
     /** What render was last told about the agent: { name, images, commands, cwd, machine }. */
     this.agent = { name: 'Claude', images: false, commands: [] }
     this.width = 0
@@ -66,12 +64,32 @@ export class Composer {
       this.field.s.set_auto_grow(1, 8)
     }
     this.field.s.set_auto_grow(1, 8)
-    this.field.on('submit', (e, cx) => { if (!e.shift) this.submit(cx) })
+    if (draft?.text) this.field.set_value(draft.text)
     this.field.on('change', (_e, cx) => this.typed(cx))
     // A paste with no text in it: a picture, read from the clipboard (the event carries none).
-    this.field.on('paste_other', (_e, cx) => this.addPicture('-', cx))
-    this.field.on('focus', (_e, cx) => { this.focused = true; cx.notify() })
+    this.field.on('paste_other', (_e, cx) => this.addPictures(['-'], cx))
+    this.field.on('focus', (_e, cx) => { this.focused = true; this.typed(cx); cx.notify() })
     this.field.on('blur', (_e, cx) => { this.focused = false; cx.notify() })
+  }
+
+  /** Native Textarea inserts a newline *before* submit. Bind at Input depth, only under the
+   * relevant field, so the IME still gets first refusal and Shift+Enter stays native. */
+  bindKeys(cx) {
+    const bound = Symbol.for('herdr.deck-chat.composer-keys')
+    if (globalThis[bound]) return
+    const bind = (context, keys) => keys.map((keystroke) => ({
+      keystroke, action: action(keystroke.endsWith('enter') ? 'enter' : keystroke), context: `${context} > Input`,
+    }))
+    cx.bind_keys([
+      ...bind('DeckChatComposer', ['enter', 'cmd-enter', 'ctrl-enter']),
+      ...bind('DeckChatMenu', MENU_KEYS),
+      ...bind('DeckChatEdit', ['enter', 'escape']),
+    ])
+    globalThis[bound] = true
+  }
+
+  draftChanged() {
+    this.onDraft({ text: this.field.value(), images: this.attach.filter(pictureReady) })
   }
 
   focus() {
@@ -91,6 +109,7 @@ export class Composer {
 
   /** The text changed: which menu it calls up now. Plain typing redraws only when the box turns empty or not. */
   typed(cx) {
+    this.draftChanged()
     const value = this.field.value()
     const m = menuFor(value, this.field.state().selected_range().end)
     const key = m ? `${m.kind}:${m.start ?? 0}:${m.query}` : ''
@@ -135,9 +154,8 @@ export class Composer {
   /** Picks a menu row: Deck's command runs, the agent's goes in the box to be finished, a file goes in at the `@`. */
   pick(row, cx) {
     if (row.kind === 'slash' && row.from === 'deck') {
-      this.field.set_value('')
-      this.typed(cx)
-      this.onCommand?.(`/${row.name}`, cx)
+      if (row.name === 'clear' && this.field.value() !== '/clear') this.put('/clear', 6, cx)
+      else this.submit(cx, `/${row.name}`)
     } else if (row.kind === 'slash') {
       this.put(`/${row.name} `, `/${row.name} `.length, cx)
     } else if (this.menu?.kind === 'mention') {
@@ -154,31 +172,34 @@ export class Composer {
     this.typed(cx)
   }
 
-  /** ↑ ↓ move in the open menu, Tab picks, Esc closes it. Other keys go on to the pane. */
-  key(e, cx) {
-    const rows = this.rows()
-    if (!rows.length || e.modifiers?.shift || e.modifiers?.control || e.modifiers?.platform || e.modifiers?.alt) return
-    if (e.key === 'down') this.at = (this.at + 1) % rows.length
-    else if (e.key === 'up') this.at = (this.at - 1 + rows.length) % rows.length
-    else if (e.key === 'tab') this.pick(rows[Math.min(this.at, rows.length - 1)], cx)
-    else if (e.key === 'escape') this.shut = this.menuKey
-    else return
-    this.menuScroll.scroll_to_item(this.at)
+  loadingFiles() {
+    return this.menu?.kind === 'mention' && this.shut !== this.menuKey && this.files?.loading
+  }
+
+  key(key, cx) {
     cx.stop_propagation()
+    const result = menuAction(key, this.menu, this.rows(), this.at, this.loadingFiles())
+    if (!result) return key === 'enter' ? this.submit(cx) : undefined
+    if (result.pick) return this.pick(result.pick, cx)
+    if (result.close) this.shut = this.menuKey
+    if (result.at !== undefined) {
+      this.at = result.at
+      this.menuScroll.scroll_to_item(this.at)
+    }
     cx.notify()
   }
 
-  submit(cx) {
-    const rows = this.rows()
-    if (rows.length) {
-      const row = rows[Math.min(this.at, rows.length - 1)]
-      // An agent's command typed out in full goes as a message; otherwise Enter picks the row.
-      const whole = row.kind === 'slash' && row.from === 'agent' && this.menu?.query === row.name.toLowerCase()
-      if (!whole) return this.pick(row, cx)
-    }
-    const text = this.field.value().trim()
+  submit(cx, text = this.field.value().trim()) {
     if (!text && !this.attach.length) return
-    if (!this.attach.length && this.onCommand?.(text, cx)) return this.clear(cx)
+    if (pickerFor(text)) {
+      this.field.set_value('')
+      this.typed(cx)
+      this.onPickModel(cx)
+      return cx.notify()
+    }
+    if (this.blocked || !this.attach.every(pictureReady)) return
+    if (this.attach.length && text === '/clear') return this.say(tr('Remove pictures before clearing.'), cx)
+    if (this.attach.length && !this.agent.images) return this.say(tr('{agent} doesn’t take pictures.', { agent: this.agent.name }), cx)
     if (this.onSend({ text, images: this.attach }, cx)) this.clear(cx)
     cx.notify()
   }
@@ -200,9 +221,7 @@ export class Composer {
   dropped(paths, cx) {
     const pictures = (paths ?? []).filter(isImagePath)
     if (pictures.length < (paths ?? []).length) this.say(tr('Only pictures can be added to a message.'), cx)
-    cx.spawn(async (cx) => {
-      for (const p of pictures) await this.addPicture(p, cx)
-    })
+    this.addPictures(pictures, cx)
   }
 
   /** The paperclip: pictures from the system's file picker. */
@@ -213,51 +232,73 @@ export class Composer {
     })
   }
 
-  /**
-   * Copies a picture (a file, or `-` for the clipboard) under Herdr's folder, where the thumbnail can
-   * draw it, and reads it for sending (lib/images.js).
-   */
-  async addPicture(src, cx) {
+  addPictures(sources, cx) {
+    if (!sources.length) return
     if (!this.agent.images) return this.say(tr('{agent} doesn’t take pictures.', { agent: this.agent.name }), cx)
-    const dest = `${appHome()}/data/deck-chat/images/${this.chat}/${Date.now().toString(36)}-${++this.pictures}`
-    const r = await exec('sh', ['-c', IMAGE_SH, 'deck', src, dest, String(IMAGE_MAX)]).catch(() => null)
-    if (!r || r.code !== 0) {
-      // Pasting text that isn't text (a file list, say) with no picture on the clipboard: nothing to add.
-      if (src === '-' && r?.code === 3) return
-      return this.say(tr('Couldn’t read that picture.'), cx)
-    }
-    const path = r.stdout.trim()
-    const bytes = await fs.readFile(path).catch(() => null)
-    const mediaType = bytes && imageType(bytes)
-    if (!mediaType) return this.say(tr('Pictures go as PNG, JPEG, GIF or WebP.'), cx)
-    if (bytes.length > IMAGE_MAX) return this.say(tr('That picture is too large to send.'), cx)
-    this.attach = [...this.attach, { ref: path.slice(appHome().length + 1), mediaType, data: Buffer.from(bytes).toString('base64') }]
+    const slots = sources.map(() => ({}))
+    this.attach = [...this.attach, ...slots]
+    cx.notify()
+    cx.spawn(async (cx) => {
+      for (const [i, slot] of slots.entries()) {
+        if (!this.attach.includes(slot)) continue
+        const picture = await this.readPicture(sources[i]).catch(() => null)
+        if (!this.attach.includes(slot)) continue
+        if (!picture?.ref) {
+          this.removePicture(slot, cx)
+          this.say(picture?.error ?? tr('Couldn’t read that picture.'), cx)
+          continue
+        }
+        Object.assign(slot, picture, { awaitingPreview: true })
+        cx.notify()
+      }
+    })
+  }
+
+  removePicture(slot, cx) {
+    this.attach = this.attach.filter((a) => a !== slot)
+    this.draftChanged()
     cx.notify()
   }
 
-  /**
-   * ready: the agent can take a message now. working: a turn is running (the stop button shows).
-   * agent: { name, images, commands, cwd, machine }. queue: { items, held }. tools: the pane's pickers.
-   */
-  render(t, { ready, working, agent, queue, tools = [] }, cx) {
+  async readPicture(src) {
+    const dest = `${appHome()}/data/deck-chat/images/${this.chat}/${randomUUID()}`
+    const r = await exec('sh', ['-c', IMAGE_SH, 'deck', src, dest, String(IMAGE_MAX)]).catch(() => null)
+    if (r?.code !== 0) return null
+    const path = r.stdout.trim()
+    const [bytes, thumb] = await Promise.all([fs.readFile(path), fs.readFile(dest + '-thumb.jpg').catch(() => null)])
+    const mediaType = imageType(bytes)
+    if (!mediaType) return { error: tr('Pictures go as PNG, JPEG, GIF or WebP.') }
+    if (bytes.length > IMAGE_MAX) return { error: tr('That picture is too large to send.') }
+    return { ref: path.slice(appHome().length + 1), mediaType, data: Buffer.from(bytes).toString('base64'), preview: jpegPreview(thumb) }
+  }
+
+  render(t, { ready, working, blocked, agent, queue, tools = [] }, cx) {
     this.agent = agent
+    this.blocked = blocked
     this.field.sync(cx)
     const rows = this.rows()
     if (this.at >= rows.length) this.at = 0
+    const menu = rows.length > 0 || this.loadingFiles()
+    let input = div().w_full().key_context(menu ? 'DeckChatComposer DeckChatMenu' : 'DeckChatComposer')
+      .on_action(action('enter'), (_e, cx) => this.key('enter', cx))
+    if (menu) {
+      for (const key of MENU_KEYS) input = input.on_action(action(key), (_e, cx) => this.key(key, cx))
+    }
     const empty = !this.field.value().trim() && !this.attach.length
-    const action = working
-      ? h_flex().id('chat-stop').size(26).flex_none().rounded(7).items_center().justify_center().bg(t.foreground).cursor_pointer()
-        .tooltip(tr('Stop (Esc)'))
+    const disabled = Boolean(blocked || empty || !this.attach.every(pictureReady))
+    const queueing = !blocked && (!ready || queue.items.length > 0)
+    const send = h_flex().id('chat-send').h(26).flex_none().rounded(7).items_center().justify_center()
+      .bg(disabled ? t.raised : t.accent).text_color(disabled ? t.dim : t.accent_foreground)
+      .tooltip(blocked || (queueing ? tr('Add to queue (Enter)') : tr('Send (Enter)')))
+      .when(!disabled, (el) => el.cursor_pointer()
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => this.onStop(cx))
-        .child(div().size(9).rounded(2).bg(t.background))
-      : h_flex().id('chat-send').size(26).flex_none().rounded(7).items_center().justify_center()
-        .bg(empty ? t.raised : t.accent).text_color(empty ? t.dim : t.accent_foreground).text_size(14).font_bold()
-        .when(!empty, (el) => el.cursor_pointer())
-        .tooltip(tr('Send (Enter)'))
-        .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => this.submit(cx))
-        .child('↑')
+        .on_click((_e, cx) => this.key('enter', cx)))
+      .child(queueing ? div().px(8).text_size(11.5).font_medium().child(tr('Queue')) : div().px(8).text_size(14).font_bold().child('↑'))
+    const stop = h_flex().id('chat-stop').size(26).flex_none().rounded(7).mr(4).items_center().justify_center().bg(t.foreground).cursor_pointer()
+      .tooltip(tr('Stop (Esc)'))
+      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => this.onStop(cx))
+      .child(div().size(9).rounded(2).bg(t.background))
     const clip = h_flex().id('chat-attach').size(24).flex_none().rounded(6).items_center().justify_center()
       .text_color(agent.images ? t.muted : t.dim).when(!agent.images, (el) => el.opacity(0.5))
       .when(agent.images, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
@@ -275,34 +316,42 @@ export class Composer {
         }
       })
       .when(this.attach.length > 0, (el) => el.child(this.thumbs(t)))
-      .child(div().w_full().on_key_down((e, cx) => this.key(e, cx))
+      .child(input
         .child(Textarea.new(this.field.state()).w_full().text_size(13.5).text_color(t.foreground)))
       .child(h_flex().w_full().mt(6).gap(2).items_center()
         .child(clip)
         .children(tools)
         .child(div().flex_1())
-        .child(action))
-    const note = this.note && this.note.until > Date.now() ? this.note.text : null
+        .when(working, (el) => el.child(stop))
+        .child(send))
+    const note = this.note && this.note.until > Date.now() ? this.note.text
+      : blocked && (!empty || queue.items.length) ? blocked : queue.pending ? tr('Sending…') : null
     return div().w_full().flex_none().px(20).pt(6).pb(14)
       .child(v_flex().w_full().max_w(COLUMN).mx_auto()
-        .when(queue.items.length > 0, (el) => el.child(this.queued(t, queue, ready)))
+        .when(queue.items.length > 0, (el) => el.child(this.queued(t, queue, ready, blocked)))
         .child(Popup.new('chat-menu', box).w_full().anchor('bottom_left')
           .when(rows.length > 0, (el) => el.content(this.list(t, rows))))
-        .when(Boolean(note), (el) => el.child(mono(t, note ?? '', 11.5, t.warn).px(12).pt(5))))
+        .when(Boolean(note), (el) => el.child(h_flex().w_full().items_center().px(12).pt(5)
+          .child(mono(t, note ?? '', 11.5, t.warn).flex_1())
+          .when(Boolean(blocked && this.field.value()), (e) => e.child(this.copy(t, 'draft'))))))
   }
 
   /** The pictures going with the next message, each with a button to take it off. */
   thumbs(t) {
     return h_flex().w_full().flex_wrap().gap(6).mb(8).children(this.attach.map((a, i) => div().relative().size(52).flex_none()
-      .child(div().size(52).rounded(6).border_1().border_color(t.line2).bg(t.raised).overflow_hidden().child(image(a.ref).size(50)))
+      .child(h_flex().size(52).items_center().justify_center().rounded(6).border_1().border_color(t.line2).bg(t.raised).overflow_hidden()
+        .child(!a.ref ? div().tooltip(tr('Preparing picture…')).child(spinner(t, 16)) : div().id(`chat-preview-${a.ref}`).size(50).child(image(a.ref).size(50))
+          .when(a.awaitingPreview, (el) => el.on_size_change((_size, cx) => {
+            if (!a.awaitingPreview || !this.attach.includes(a)) return
+            delete a.awaitingPreview
+            this.draftChanged()
+            cx.notify()
+          }))))
       .child(h_flex().id(`chat-thumb-x-${i}`).absolute().top(-5).right(-5).size(16).rounded(8).items_center().justify_center()
         .bg(t.foreground).text_color(t.background).cursor_pointer()
         .tooltip(tr('Remove'))
         .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => {
-          this.attach = this.attach.filter((x) => x !== a)
-          cx.notify()
-        })
+        .on_click((_e, cx) => this.removePicture(a, cx))
         .child(icon('x', 10)))))
   }
 
@@ -331,73 +380,104 @@ export class Composer {
       .children(rows.map(row))
   }
 
-  /** The messages waiting for their turn, above the box: each can be edited, sent now when the agent is free, or removed. */
-  queued(t, queue, ready) {
+  copy(t, id, text) {
+    return button(t, `chat-q-${id}-copy`, tr('Copy'), (cx) => {
+      cx.write_to_clipboard(text ?? this.field.value())
+      this.say(tr('Copied'), cx)
+    }, 'copy')
+  }
+
+  queued(t, queue, ready, blocked) {
     const row = (m) => {
-      const editing = this.editing?.id === m.id
-      return h_flex().id(`chat-q-${m.id}`).w_full().min_h(24).gap(6).items_center().text_size(12.5).text_color(t.fg2)
-        .child(div().flex_none().font_family(MONO).text_color(t.dim).child('↳'))
+      const id = `chat-q-${m.id}`
+      const editing = queue.editing?.id === m.id
+      const target = m.type === 'clear' ? { kind: m.kind } : m.target
+      const name = [NAMES[target?.kind], target?.model, target?.effort].filter(Boolean).join(' · ')
+      const save = (cx) => this.finishEdit(m, true, cx)
+      const cancel = (cx) => this.finishEdit(m, false, cx)
+      return h_flex().id(id).w_full().min_h(26).gap(5).items_center().text_size(12.5).text_color(t.fg2)
+        .when(Boolean(name), (el) => el.child(div().max_w(155).min_w(0).truncate().text_size(10.5).text_color(t.dim).tooltip(name).child(name)))
         .children(m.images.map((x) => div().flex_none().size(18).rounded(3).overflow_hidden().border_1().border_color(t.line2)
           .child(image(x.ref).size(16))))
         .child(editing
-          ? div().flex_1().min_w(0).h(22).px(6).flex().items_center().rounded(5).border_1().border_color(t.line2).bg(t.background)
-            .on_key_down((e, cx) => {
-              if (e.key !== 'escape') return
-              cx.stop_propagation()
-              this.stopEditing(cx)
-            })
-            .child(Input.new(this.editing.input).w_full().text_size(12.5).text_color(t.foreground))
-          : div().id(`chat-q-${m.id}-text`).flex_1().min_w(0).truncate()
-            .tooltip(tr('Double-click to edit'))
+          ? div().flex_1().min_w(0).py(3).px(6).rounded(5).border_1().border_color(t.accent).bg(t.background)
+            .key_context('DeckChatEdit')
+            .on_action(action('enter'), (_e, cx) => save(cx))
+            .on_action(action('escape'), (_e, cx) => cancel(cx))
+            .child(Textarea.new(this.editor).w_full().text_size(12.5).text_color(t.foreground))
+          : div().id(`${id}-text`).flex_1().min_w(0).truncate()
+            .tooltip(m.text || tr('Double-click to edit'))
             .on_click((e, cx) => { if (e.click_count >= 2) this.edit(m, cx) })
             .child(m.text || ' '))
-        .when(ready && !editing, (el) => el.child(h_flex().id(`chat-q-${m.id}-send`).flex_none().px(6).py(4).rounded(5)
-          .text_size(11.5).font_medium().text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.queue.send(m.id, cx))
-          .child(tr('Send now'))))
-        .child(h_flex().id(`chat-q-${m.id}-x`).flex_none().size(20).rounded(5).items_center().justify_center()
-          .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(tr('Remove'))
-          .on_click((_e, cx) => this.queue.remove(m.id, cx))
-          .child(icon('x', 12)))
+        .when(editing, (el) => el.child(button(t, `${id}-save`, tr('Save'), save))
+          .child(button(t, `${id}-cancel`, tr('Cancel'), cancel)))
+        .when(ready, (el) => el.child(button(t, `${id}-send`, tr('Send now'), (cx) => this.queue.send(m.id, cx))))
+        .when(!queue.editing, (el) => el.child(button(t, `${id}-edit`, tr('Edit'), (cx) => this.edit(m, cx), 'pencil')))
+        .when(!editing && Boolean(m.text), (el) => el.child(this.copy(t, m.id, m.text)))
+        .when(!editing, (el) => el.child(button(t, `${id}-x`, tr('Remove'), (cx) => this.queue.remove(m.id, cx), 'x')))
     }
     return v_flex().w_full().px(10)
-      .child(v_flex().w_full().border_t(1).border_x(1).border_color(t.line2).rounded_t(10).bg(t.panel2).px(10).pt(8).pb(6)
-        .child(div().mb(6).font_family(MONO).text_size(10).font_medium().text_color(t.muted)
-          .child((queue.held ? tr('Paused after the stop · resumes when you send') : tr('Queued · sends when this turn ends')).toUpperCase()))
-        .children(queue.items.map(row)))
+      .child(v_flex().w_full().border_t(1).border_x(1).border_color(t.line2).rounded_t(10).bg(t.panel2).px(10).pt(6).pb(5)
+        .child(h_flex().w_full().items_center().mb(3)
+          .child(div().flex_1().min_w(0).text_size(11.5).font_medium().text_color(blocked || queue.held ? t.warn : t.muted)
+            .child(queueStatus(queue, blocked)))
+          .when(ready && Boolean(queue.held), (el) => el.child(button(t, 'chat-q-resume', tr('Resume queue'), this.queue.resume))))
+        .child(v_flex().id('chat-queue').w_full().max_h(180).overflow_y_scrollbar().children(queue.items.map(row))))
   }
 
-  /** Edits a queued message in place: Enter or leaving the field keeps the change, Esc drops it. */
   edit(m, cx) {
-    this.stopEditing(cx)
-    const input = InputState.new({ value: m.text })
-    this.editing = { id: m.id, input }
-    const keep = (cx) => {
-      if (this.editing?.input !== input) return
-      this.queue.edit(m.id, input.value().trim() || m.text, cx)
-      this.stopEditing(cx)
-    }
-    input.on('submit', (_e, cx) => keep(cx))
-    input.on('blur', (_e, cx) => keep(cx))
+    if (this.editor || (cx && !this.queue.editing(m.id, m.text))) return
+    const input = TextareaState.new({ value: m.text, rows: 1 })
+    input.set_auto_grow(1, 4)
+    this.editor = input
+    input.on('change', () => {
+      if (input === this.editor) this.queue.editing(m.id, input.value())
+    })
+    if (!cx) return
     input.focus()
     cx.notify()
   }
 
-  /** Leaves the queued message's field; its state is freed after the frame that may still draw it. */
-  stopEditing(cx) {
-    const e = this.editing
-    if (!e) return
-    this.editing = null
-    cx.spawn(async () => e.input.release())
+  finishEdit(m, save, cx) {
+    const input = this.editor
+    if (!input) return
+    const text = save ? input.value().trim() : null
+    if (save && !text && !m.images.length) return this.say(tr('Enter a message or remove it.'), cx)
+    if (save && text === '/clear' && m.images.length) return this.say(tr('Remove pictures before clearing.'), cx)
+    if (save && pickerFor(text)) return this.say(tr('Use the model picker below.'), cx)
+    this.editor = null
+    this.queue.finish(m.id, text, cx)
+    cx.spawn(async () => input.release())
     this.field.focus()
     cx.notify()
   }
 
   release() {
     this.field.release()
-    this.editing?.input.release()
+    this.editor?.release()
   }
+}
+
+function button(t, id, label, click, glyph) {
+  return h_flex().id(id).flex_none().h(22).px(glyph ? 4 : 6).rounded(5).items_center().justify_center()
+    .text_size(11.5).font_medium().text_color(glyph ? t.muted : t.accent).cursor_pointer().hover((s) => s.bg(t.hover))
+    .tooltip(label)
+    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => click(cx))
+    .child(glyph ? icon(glyph, 12) : label)
+}
+
+function queueStatus(queue, blocked) {
+  const n = queue.items.length
+  if (blocked) return tr('Unsent · {n}', { n })
+  if (queue.editing) return tr('Editing · queue paused')
+  if (queue.held === 'denied') return tr('Denied · {n} pending', { n })
+  if (queue.held === 'failed') return tr('Turn failed · queue paused')
+  if (queue.held === 'delivery') return tr('Check delivery before retrying.')
+  if (queue.held === 'target') return tr('Select the queued model to continue.')
+  if (queue.held === 'permission') return tr('Permissions changed. Check the permission level before sending again.')
+  if (queue.held) return tr('Paused · {n} pending', { n })
+  return tr('Queued · sends after a successful turn')
 }
 
 /** What a command the agent lists without saying what it does does: Codex's /compact (lib/codex.js). */

@@ -54,6 +54,8 @@ export const KO = {
   'Needs you': '응답 필요',
   Working: '작업 중',
   Done: '완료',
+  Interrupted: '중단됨',
+  Failed: '실패',
   Idle: '유휴',
   All: '전체',
   Status: '상태',
@@ -313,6 +315,7 @@ export const KO = {
   'Start {program}': '{program} 시작',
   'Started {program} with {n} items from {from}': '{from}의 항목 {n}개와 함께 {program}을(를) 시작했습니다',
   // ---- new menu
+  'Chat folder unavailable. Opening {folder}.': '채팅 폴더를 찾을 수 없습니다. {folder}을 엽니다.',
   Terminal: '터미널',
   Browser: '브라우저',
   'Start an agent': 'Agent 시작',

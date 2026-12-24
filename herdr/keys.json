@@ -1,5 +1,7 @@
 {
   "layout:deck": {
+    "cmd-t": "deck.terminal",
+    "ctrl-shift-t": "deck.terminal",
     "cmd-b": "deck.left",
     "cmd-j": "deck.right",
     "cmd-alt-1": "deck.files",

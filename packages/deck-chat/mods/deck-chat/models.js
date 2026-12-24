@@ -99,6 +99,11 @@ export class ModelPicker {
   staged(session) {
     const { kind, model, effort } = stage(current(session), this.next, {}, catalogsOf(session))
     if (kind) return {}
+    if (session.unresolvedModel && this.confirmed === session.unresolvedModel) {
+      const id = model ?? session.model
+      const level = this.effortFor(session, session.kind, id)
+      return { model: id, ...(level ? { effort: level } : {}) }
+    }
     const carried = model ? this.effortFor(session, session.kind, model) : null
     const e = effort ?? (carried && carried !== session.effort ? carried : null)
     return { ...(model ? { model } : {}), ...(e ? { effort: e } : {}) }
@@ -113,10 +118,36 @@ export class ModelPicker {
   }
 
   pick(session, p, cx) {
+    this.confirmed = session.unresolvedModel
     this.next = stage(current(session), { ...this.next, effort: undefined }, p, catalogsOf(session))
     if (!this.next.effort) delete this.next.effort
     this.close()
     cx.notify()
+  }
+
+  needsPick(session) {
+    return Boolean(session.unsentModelMessage || (session.unresolvedModel && this.confirmed !== session.unresolvedModel))
+  }
+
+  warning(t, s, send) {
+    if (!this.needsPick(s) || !s.unresolvedModel || s.modelPending) return []
+    const name = (id, effort) => [s.models?.find((m) => m.id === id)?.name ?? id, effort && levelName(effort)].filter(Boolean).join(' · ')
+    const current = name(s.model, s.effort)
+    const id = s.unsentModelMessage
+    const selected = this.confirmed === s.unresolvedModel ? this.staged(s) : {}
+    const model = selected.model ?? s.model
+    const effort = selected.model ? selected.effort : s.effort
+    const action = (key, text, run) => h_flex().id(`chat-model-${key}`).h(24).px(8).rounded(6).items_center()
+      .text_color(t.fg2).bg(t.raised).cursor_pointer().hover((el) => el.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { run(cx); cx.notify() }).child(text)
+    return [v_flex().w_full().max_w(780).mx_auto().flex_none().px(16).py(6).gap(5).text_size(12)
+      .child(div().text_color(t.warn).child(tr('Couldn’t apply {requested}. Current model is {current}.', { requested: s.unresolvedModel, current })))
+      .child(h_flex().flex_wrap().gap(6).items_center()
+        .child(action('choose', tr('Choose model'), (cx) => this.show(cx)))
+        .when(Boolean(model), (el) => el.child(id
+          ? action('retry', tr('Send unsent message with {model}', { model: name(model, effort) }), () => send({ type: 'resolve_model', id, model, effort }))
+          : action('accept', tr('Use current model'), (cx) => this.pick(s, { kind: s.kind, model, effort }, cx))))
+        .when(Boolean(id), (el) => el.child(action('discard', tr('Discard unsent message'), () => send({ type: 'resolve_model', id, discard: true })))))]
   }
 
   /**
@@ -126,7 +157,9 @@ export class ModelPicker {
    */
   render(t, session, programs = {}, machine = null) {
     if (!session.kind) return []
-    const cats = catalogsOf(session)
+    if (!session.unresolvedModel) this.confirmed = null
+    else if (this.confirmed !== session.unresolvedModel) this.next = {}
+    const cats = session.unsentModelMessage ? { [session.kind]: session.models } : catalogsOf(session)
     const cur = current(session)
     this.next = stage(cur, this.next, {}, cats)
     const kind = this.next.kind ?? cur.kind
@@ -192,7 +225,7 @@ export class ModelPicker {
     const rail = v_flex().w(38).h_full().flex_none().py(5).gap(3).border_r_1().border_color(t.border)
       .child(railButton('chat-rail-fav', view === 'fav' && !query, tr('Favorites'), icon('star', 15), showView('fav')))
       .child(h_flex().w(38).justify_center().child(div().w(20).h(1).my(2).bg(t.border)))
-      .children(RAIL.map((k) => {
+      .children(RAIL.filter((k) => !session.unsentModelMessage || k === session.kind).map((k) => {
         const f = FAMILIES.find((x) => x.kind === k) ?? { kind: k, name: k }
         return railButton(`chat-rail-${k}`, view === k && !query, f.name, tile(t, f, programs[k], 16), showView(k))
       }))

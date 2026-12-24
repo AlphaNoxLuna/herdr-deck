@@ -71,15 +71,36 @@ test('folding never changes the chat it was given', () => {
   assert.deepEqual(before, copy)
 })
 
-test('a stopped turn leaves an interrupted mark, and a tool still running then counts as failed', () => {
+test('a stopped turn leaves an interrupted mark, and a tool still running has no result yet', () => {
   const running = { ...fold(TURN), items: [...fold(TURN).items, { t: 'tool', id: 'toolu_1', status: 'running', name: 'Bash' }] }
   const chat = fold(n([{ type: 'turn_end', ok: false, interrupted: true }, { type: 'status', state: 'idle' }], 10), running)
   assert.deepEqual(chat.items.slice(-2), [
-    { t: 'tool', id: 'toolu_1', status: 'err', name: 'Bash' },
+    { t: 'tool', id: 'toolu_1', status: 'unknown', name: 'Bash' },
     { t: 'status', id: 'end-10', interrupted: true },
   ])
   assert.equal(chat.items.find((x) => x.t === 'text').streaming, false)
   assert.equal(chat.turn, null)
+})
+
+test('an idle notification cannot turn a failed or interrupted turn into a success', () => {
+  assert.equal(emptyChat().outcome, null)
+  for (const [event, outcome] of [[{ ok: true }, 'ok'], [{ ok: false }, 'failed'], [{ ok: true, interrupted: true }, 'interrupted']]) {
+    const chat = fold(n([{ type: 'turn_end', ...event }, { type: 'status', state: 'idle' }], 10), fold(TURN))
+    assert.equal(chat.outcome, outcome)
+    assert.equal(reduce(chat, { type: 'turn_start' }).outcome, null)
+  }
+})
+
+test('a denial settles just the matching unfinished tool if the agent omits the result', () => {
+  const chat = fold(n([
+    { type: 'tool', id: 'a', status: 'running', body: { kind: 'command', cmd: 'a' } },
+    { type: 'tool', id: 'b', status: 'running', body: { kind: 'command', cmd: 'b' } },
+    { type: 'approval', id: 'req', toolUseId: 'b', tool: 'shell', detail: 'b' },
+    { type: 'answered', id: 'req', choice: 'deny' },
+    { type: 'turn_end', ok: false, interrupted: true },
+  ]))
+  assert.deepEqual(chat.items.slice(0, 2).map((x) => x.status), ['unknown', 'declined'])
+  assert.equal(chat.items[2].answer, 'deny')
 })
 
 test('the chat counts the turns that started, so the pane can tell its message was taken', () => {
@@ -143,14 +164,14 @@ test('a plan is a plan card', () => {
   assert.deepEqual(chat.items.at(-1), { t: 'plan', id: 'p1', md: '# Plan' })
 })
 
-test('when the turn ends nothing is left thinking or running', () => {
+test('a failed turn settles thinking without inventing a tool result', () => {
   const chat = fold(n([
     { type: 'thinking_start', id: 'm2:0' },
     { type: 'tool', id: 't1', status: 'running', body: { kind: 'command', cmd: 'sleep 9', output: '' } },
     { type: 'turn_end', ok: false, error: 'aborted' },
   ], 10), fold(TURN))
   assert.equal(chat.items.find((x) => x.t === 'thinking').live, false)
-  assert.equal(chat.items.find((x) => x.t === 'tool').status, 'err')
+  assert.equal(chat.items.find((x) => x.t === 'tool').status, 'unknown')
 })
 
 test('a real turn with tools folds into the items the pane draws, in order', async () => {
@@ -271,13 +292,13 @@ test('a turn that ends stops a Subtask still running in it, but not one in the b
   const turned = fold(n([{ type: 'turn_end', ok: false, error: 'aborted' }], 30), running)
   const [fg, bg] = turned.items.filter((x) => x.t === 'subtask')
   assert.equal(fg.status, 'err')
-  assert.equal(fg.items.find((x) => x.id === 'b3').status, 'err')
+  assert.equal(fg.items.find((x) => x.id === 'b3').status, 'unknown')
   assert.equal(bg.status, 'running')
   assert.equal(bg.items[0].status, 'running')
   const gone = fold(n([{ type: 'exit', code: 0, signal: null, stderr: '' }], 40), turned)
   const [, bgEnded] = gone.items.filter((x) => x.t === 'subtask')
   assert.equal(bgEnded.status, 'err')
-  assert.equal(bgEnded.items[0].status, 'err')
+  assert.equal(bgEnded.items[0].status, 'unknown')
 })
 
 test('a real session with Subtasks folds into cards that hold what their subagents did', async () => {

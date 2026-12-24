@@ -73,10 +73,11 @@ function commandCard(item) {
 function commandDone(item) {
   const card = commandCard(item)
   if (item.status === 'inProgress' || !item.status) return { status: 'running', body: card }
-  // Turned down (by the person, or by the policy): nothing ran, the approval card says why.
-  if (item.status === 'declined') return { status: 'err', body: card }
+  if (item.status === 'declined') return { status: 'declined', body: card }
   const said = String(item.aggregatedOutput ?? '')
   const exit = typeof item.exitCode === 'number' ? item.exitCode : undefined
+  if (card.kind === 'command') return shellResult(card, said, exit, item.status === 'failed')
+  if (exit === undefined && item.status !== 'failed') return { status: 'unknown', body: card }
   if (card.kind === 'search') {
     // grep and rg exit 1 when nothing matched: no hits, not a failure.
     if (exit === 0 || (exit === 1 && !said.trim())) {
@@ -85,15 +86,17 @@ function commandDone(item) {
     }
     return { status: 'err', body: { ...card, error: said.trim() } }
   }
-  if (card.kind === 'read') {
-    if (exit !== 0) return { status: 'err', body: { ...card, error: said.trim() } }
-    const n = said.replace(/\n$/, '').split('\n').length
-    return { status: 'ok', body: { ...card, ...(said ? { lines: n } : {}) } }
-  }
+  if (exit !== 0) return { status: 'err', body: { ...card, error: said.trim() } }
+  const n = said.replace(/\n$/, '').split('\n').length
+  return { status: 'ok', body: { ...card, ...(said ? { lines: n } : {}) } }
+}
+
+/** A command can have partial output without an exit code, including in older rollouts. */
+function shellResult(card, said, exit, failed) {
   const { text: output, earlier } = tail(said)
   return {
-    status: exit === 0 ? 'ok' : 'err',
-    body: { ...card, output, ...(exit !== undefined ? { exit } : {}), ...(earlier ? { earlier } : {}) },
+    status: failed ? 'err' : exit == null ? 'unknown' : exit === 0 ? 'ok' : 'err',
+    body: { ...card, output, ...(exit == null ? {} : { exit }), ...(earlier ? { earlier } : {}) },
   }
 }
 
@@ -110,7 +113,7 @@ function changeDiff(c) {
 }
 
 /** An item's status as a card's. */
-const statusOf = (s) => (s === 'completed' ? 'ok' : s === 'inProgress' || !s ? 'running' : 'err')
+const statusOf = (s) => (s === 'completed' ? 'ok' : s === 'declined' ? 'declined' : s === 'inProgress' || !s ? 'running' : 'err')
 
 /** A file change item's cards, one per file: the first goes by the item's id, the others by `<id>:<n>`. */
 function changeCards(item) {
@@ -145,7 +148,7 @@ function otherCard(item, name, output, error) {
 }
 
 /**
- * The cards an item shows as, live or from history: [{ id, status ('running' | 'ok' | 'err'), body }].
+ * The cards an item shows as, live or from history: [{ id, status, body }].
  * [] for an item that is no card (messages, thinking, Subtasks, compaction: they are items of their own).
  */
 export function codexCards(item) {
@@ -384,7 +387,7 @@ export function codexEntries(text) {
     }
     const p = d.type === 'event_msg' ? d.payload : null
     if (!p) return
-    const m = d.timestamp ? { at: d.timestamp } : {}
+    const m = { ...(d.timestamp ? { at: d.timestamp } : {}), ...(p.turn_id ? { turnId: p.turn_id } : {}) }
     if (p.type === 'item_completed') {
       const item = fromRollout(p.item)
       const ms = typeof p.started_at_ms === 'number' && typeof p.completed_at_ms === 'number' ? p.completed_at_ms - p.started_at_ms : undefined
@@ -439,9 +442,7 @@ function legacyDone(e, r) {
   const card = legacyCard(e)
   if (card.kind === 'command') {
     const { exitCode, output } = commandResult(r.text)
-    const { text, earlier } = tail(output)
-    const exit = exitCode ?? (r.isError ? undefined : 0)
-    return { status: r.isError || (exit !== undefined && exit !== 0) ? 'err' : 'ok', body: { ...card, output: text, ...(exit !== undefined ? { exit } : {}), ...(earlier ? { earlier } : {}) } }
+    return shellResult(card, output, exitCode, r.isError)
   }
   const { text, more } = head(r.text)
   return { status: r.isError ? 'err' : 'ok', body: { ...card, output: text, ...(more ? { more } : {}) } }
@@ -459,6 +460,8 @@ export function codexItems(entries) {
   const calls = new Map()
   /** Subtasks by the thread their subagent runs in. */
   const subs = new Map()
+  /** A command can finish after its own turn_aborted and even after the next turn. */
+  const interrupted = new Map()
   const todo = (todos, line) => putTodo(items, { t: 'todo', id: 'h:todo', todos, line })
   for (const e of entries) {
     const id = `h:${e.id}`
@@ -499,15 +502,23 @@ export function codexItems(entries) {
           subs.set(thread, x.id)
         }
       } else {
-        for (const c of codexCards(x)) items.push({ t: 'tool', id: c.id, status: c.status, body: c.body, line })
+        const end = interrupted.get(e.turnId)
+        for (const c of codexCards(x)) {
+          const card = { t: 'tool', ...c, line: end?.line ?? line }
+          if (end) items.splice(items.indexOf(end), 0, card)
+          else items.push(card)
+        }
       }
     } else if (e.kind === 'user') items.push({ t: 'user', id, text: e.text, line })
     else if (e.kind === 'handoff') items.push({ t: 'divider', id, kind: 'handoff', from: e.program ?? e.from, model: e.model, line })
     else if (e.kind === 'agent') items.push({ t: 'text', id, md: e.text, streaming: false, line })
     else if (e.kind === 'thinking') items.push({ t: 'thinking', id, text: e.text, secs: 0, live: false, line })
     else if (e.kind === 'boundary') items.push({ t: 'divider', id, kind: e.boundary, line })
-    else if (e.kind === 'error' && !e.aborted && e.text) items.push({ t: 'status', id, text: e.text, line })
-    else if (e.kind === 'tool') {
+    else if (e.kind === 'error') {
+      const end = { t: 'status', id, line, ...(e.aborted ? { interrupted: true } : e.text ? { text: e.text } : { failed: true }) }
+      if (e.aborted && e.turnId) interrupted.set(e.turnId, end)
+      items.push(end)
+    } else if (e.kind === 'tool') {
       // An older rollout: patches and plans are known by their tool's name.
       const input = e.input ?? {}
       const patch = e.name === 'apply_patch' ? (typeof input === 'string' ? input : input.input) : null
@@ -535,6 +546,5 @@ export function codexItems(entries) {
       }
     }
   }
-  // A call whose result never came was cut short; a Subtask that never reported ended with its agent.
-  return items.map((x) => ((x.t === 'tool' || x.t === 'subtask') && x.status === 'running' ? { ...x, status: 'err' } : x))
+  return items.map((x) => (x.status === 'running' ? { ...x, status: x.t === 'tool' ? 'unknown' : 'err' } : x))
 }

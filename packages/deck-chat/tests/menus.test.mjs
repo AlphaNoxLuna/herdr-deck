@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { menuFor, slashRows, fileRows, insertMention, DECK_COMMANDS } from '../mods/deck-chat/lib/menus.js'
+import { menuAction, menuFor, slashRows, fileRows, insertMention, DECK_COMMANDS } from '../mods/deck-chat/lib/menus.js'
 
 test('a / at the start of an otherwise empty box opens the commands, until a space is typed', () => {
   assert.deepEqual(menuFor('/', 1), { kind: 'slash', query: '' })
@@ -54,4 +54,27 @@ test('picking a file puts it in place of the @ word, with a space after, and the
   const text = 'see @src/ma please'
   assert.deepEqual(insertMention(text, menuFor(text, 11), 'src/main.js'), { text: 'see @src/main.js please', cursor: 17 })
   assert.deepEqual(insertMention('@x', menuFor('@x', 2), 'my notes.md'), { text: '@"my notes.md" ', cursor: 15 })
+})
+
+test('a highlighted filename consumes Enter or Tab before submission, including after Chinese text', () => {
+  const text = '请核对 @mar'
+  const menu = menuFor(text, text.length)
+  const rows = [{ kind: 'file', path: 'marker.txt' }]
+  for (const key of ['enter', 'tab']) {
+    const choice = menuAction(key, menu, rows, 0)
+    assert.equal(insertMention(text, menu, choice.pick.path).text, '请核对 @marker.txt ')
+  }
+  assert.deepEqual(menuAction('enter', menu, [], 0, true), { wait: true })
+  assert.equal(menuAction('enter', menu, [], 0, false), null)
+  assert.equal(menuAction('shift-enter', menu, rows, 0), null)
+})
+
+test('slash navigation takes priority over sending a partial command; Escape closes first', () => {
+  const menu = menuFor('/c', 2)
+  const rows = slashRows(AGENT, 'c').map((r) => ({ ...r, kind: 'slash' }))
+  const { at } = menuAction('down', menu, rows, 0)
+  assert.equal(menuAction('enter', menu, rows, at).pick.name, 'compact')
+  assert.equal(menuAction('up', menu, rows, at).at, 0)
+  assert.deepEqual(menuAction('escape', menu, rows, at), { close: true })
+  assert.equal(menuAction('enter', menuFor('/compact', 8), rows, at), null)
 })
